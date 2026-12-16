@@ -1,0 +1,59 @@
+name: Bug Report / 反馈 Bug
+description: 报告功能异常、桌面端适配问题或识图/去重错误
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请填写下方关键环境信息，能帮我们最快定位并修复问题。
+  - type: dropdown
+    id: component
+    attributes:
+      label: 问题所属模块 / Component
+      options:
+        - 核心插件 & MCP 服务 (Core Plugin / MCP)
+        - 静默 Hook 零工具直出 (Instant Palette Hook)
+        - 侧边栏 Studio 工作台 (Studio UI)
+        - 批量导入 / 像素交叉去重 / GIF 识图 (Import / Dedup / Vision)
+        - 可选桌面 UI 增强 (Optional Desktop Enhancer)
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统 / OS
+      options:
+        - Windows 11 / 10
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: 环境版本 / Versions
+      description: Antigravity 版本、Node.js 版本（`node -v`）与插件版本
+      placeholder: "Antigravity 2.41.1 / Node v22.x / agy-stickers v1.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 复现步骤与现象 / Steps to Reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        期望结果：...
+        实际现象：...
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: 桌面端诊断输出（如涉及桌面增强请粘贴）/ Desktop Status Output
+      description: 运行 `node dist/cli.mjs desktop status` 的输出（无隐私信息）
+      render: json
+    validations:
+      required: false

@@ -1,0 +1,45 @@
+{
+  "name": "agy-stickers",
+  "version": "1.0.0",
+  "description": "Zero-image-token personal sticker studio and MCP App plugin for Antigravity, with zero-tool-call instant palette hooks, zero-API-key cinema-filmstrip vision tagging, 4-stage pixel cross-verification dedup, and optional desktop UI enhancement.",
+  "author": "Vortex",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://github.com/Vort3x-k/agy-stickers#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Vort3x-k/agy-stickers.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Vort3x-k/agy-stickers/issues"
+  },
+  "keywords": [
+    "antigravity",
+    "mcp",
+    "mcp-apps",
+    "stickers",
+    "emoji",
+    "gif",
+    "vision",
+    "plugin",
+    "nodejs"
+  ],
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "release": "node scripts/build.mjs && node scripts/release.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.1",
+    "fflate": "^0.8.2",
+    "jpeg-js": "^0.4.4",
+    "omggif": "^1.0.10",
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
