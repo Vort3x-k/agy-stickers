@@ -350,16 +350,22 @@ test('Non-destructive Shadow DOM manual-slot bubble projection preserves Light D
   );
   bBacktick.appendChild(pBacktick);
 
-  // Bubble 6: Pure fenced code block containing only :问号狗: must NOT attach a ShadowRoot at all
+  // Bubble 6: Pure fenced code block (3-open / 4-close + internal ``` string literal) & split-span double backticks must NOT render stickers
   const bCodeOnly = doc.createElement('div');
   bCodeOnly.setAttribute('data-testid', 'user-message-content');
   const pCodeOnly1 = doc.createElement('p');
   pCodeOnly1.appendChild(doc.createTextNode('```js'));
   const pCodeOnly2 = doc.createElement('p');
-  pCodeOnly2.appendChild(doc.createTextNode('const x = ":问号狗:";'));
+  pCodeOnly2.appendChild(doc.createTextNode('const fence = "```"; const x = ":问号狗:";'));
   const pCodeOnly3 = doc.createElement('p');
-  pCodeOnly3.appendChild(doc.createTextNode('```'));
-  bCodeOnly.append(pCodeOnly1, pCodeOnly2, pCodeOnly3);
+  pCodeOnly3.appendChild(doc.createTextNode('````'));
+  const pSplitInline = doc.createElement('p');
+  const s1 = doc.createElement('span');
+  s1.appendChild(doc.createTextNode('``foo '));
+  const s2 = doc.createElement('span');
+  s2.appendChild(doc.createTextNode(':问号狗: bar``'));
+  pSplitInline.append(s1, s2);
+  bCodeOnly.append(pCodeOnly1, pCodeOnly2, pCodeOnly3, pSplitInline);
 
   doc.body.append(bSolo, bRow, bInline, bForeign, bBacktick, bCodeOnly);
 
@@ -443,7 +449,8 @@ test('Non-destructive Shadow DOM manual-slot bubble projection preserves Light D
   const btImgs = pBacktick.shadowRoot.querySelectorAll('img');
   assert.equal(btImgs.length, 2, 'Only outside ok:点赞猫: and post-unclosed-backtick :问号狗: should render');
   assert.deepEqual(btImgs.map((im) => im.alt), [':点赞猫:', ':问号狗:']);
-  assert.equal(pCodeOnly2.shadowRoot, null, 'Multiline fenced code block across paragraphs must not project stickers');
+  assert.equal(pCodeOnly2.shadowRoot, null, '3-open/4-close fenced block with internal ``` must not project stickers');
+  assert.equal(s2.shadowRoot, null, 'Double backtick span split across inline <span> siblings must stay masked');
 
   // 4. React text reuse restoration: bubble text changes to plain text -> manual slot restores native children!
   tSolo.nodeValue = '现在变成普通纯文本了';
@@ -607,6 +614,28 @@ test('CDP HTTP overlay respects shared DOM IPC guard, retries failed poll refres
   assert.ok(seenUrls.some((u) => u === 'http://127.0.0.1:49999/api/list'));
   assert.ok(seenHeaders.includes('tok_2'));
   assert.match(p2.shadowRoot.querySelectorAll('img')[0].src, /FROM_tok_2/, 'New isolated world must reclaim existing bubble shadowRoot');
+
+  // Delayed /api/list from torn-down World #1 resolving AFTER World #2 takeover MUST NOT overwrite World #2 bubbles!
+  let resolveSlowList = null;
+  const slowSandbox1 = makeIsolatedSandbox({ trackCleanup: false });
+  const origFetch = slowSandbox1.fetch;
+  slowSandbox1.fetch = async (url, init) => {
+    if (url.endsWith('/api/list')) {
+      return new Promise((resolve) => {
+        resolveSlowList = () => resolve({ ok: true, json: async () => [{ id: 'stale', name: '侧车狗', category: '疑惑思考', keywords: 'old', hash: 'd'.repeat(64), ext: 'png', animated: false }] });
+      });
+    }
+    return origFetch(url, init);
+  };
+  currentSidecarList = [{ id: 'sc1', name: '侧车狗', category: '疑惑思考', keywords: 'why', hash: 'c'.repeat(64), ext: 'png', animated: false }];
+  vm.runInNewContext(buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:41234', token: 'tok_old', instanceId: 'inst_old' }), slowSandbox1);
+  const sandbox3 = makeIsolatedSandbox();
+  vm.runInNewContext(buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:49999', token: 'tok_new', instanceId: 'inst_new' }), sandbox3);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.match(p2.shadowRoot.querySelectorAll('img')[0].src, /FROM_tok_new/);
+  resolveSlowList?.();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.match(p2.shadowRoot.querySelectorAll('img')[0].src, /FROM_tok_new/, 'Late async response from torn-down world must never resurrect');
 
   // Clearing library after cross-world takeover restores reclaimed bubble cleanly
   currentSidecarList = [];

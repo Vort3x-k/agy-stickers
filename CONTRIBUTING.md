@@ -6,7 +6,7 @@ Thank you for your interest in contributing to **AGY Stickers**! Bug fixes, Anti
 
 ---
 
-## 🛠️ Local Development / 本地开发
+## Local Development / 本地开发
 
 ### Prerequisites
 - **Node.js 20+** (CI-tested on Node 20 and 22)
@@ -34,7 +34,7 @@ npm test        # Runs all unit tests (must pass 100%)
 
 ---
 
-## ✅ Pull Request Checklist / 提交规范
+## Pull Request Checklist / 提交规范
 
 1. **Keep it Pure Node.js & Self-Contained**: Avoid introducing Python, native C++ addons, or third-party proprietary code.
 2. **Stock-First Compatibility**: Any desktop overlay DOM/CSS selector must target **stock Antigravity** elements with zero hard dependency on third-party beautification plugins, and stay isolated via Shadow DOM.
@@ -44,7 +44,7 @@ npm test        # Runs all unit tests (must pass 100%)
 
 ---
 
-## 🐛 Reporting Issues / 提交问题
+## Reporting Issues / 提交问题
 - Use the structured **Bug Report** or **Feature Request** templates under `.github/ISSUE_TEMPLATE/`.
 - For desktop enhancer issues, always include the output of `node dist/cli.mjs desktop status`.
 - For security vulnerabilities, please follow [SECURITY.md](./SECURITY.md) instead of opening a public issue.

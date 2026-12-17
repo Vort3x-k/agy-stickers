@@ -13,6 +13,17 @@ const LOOPBACK_ORIGIN_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d
 const MAX_LRU_BYTES = 48 * 1024 * 1024;
 const MAX_LRU_ITEMS = 512;
 const MAX_JSON_BODY = 64 * 1024;
+const SIDECAR_LEASE_TTL_MS = 15000;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
 
 function tokenEquals(provided, expected) {
   const a = Buffer.from(String(provided || ''), 'utf8');
@@ -84,6 +95,7 @@ export class SidecarController {
     this.dataDir = resolveDataDir(dataDir);
     this.indexPath = path.join(this.dataDir, 'library.json');
     this.mediaDir = path.join(this.dataDir, 'media');
+    this.leasePath = path.join(this.dataDir, '.sidecar-lease.json');
     this.portFile = portFile;
     this.env = env;
     this.cdpSession = cdpSession;
@@ -254,8 +266,44 @@ export class SidecarController {
     });
   }
 
+  _claimOrRenewLease() {
+    const now = Date.now();
+    try {
+      if (fs.existsSync(this.leasePath)) {
+        const cur = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
+        if (
+          cur &&
+          cur.instanceId &&
+          cur.instanceId !== this.instanceId &&
+          now - Number(cur.ts || 0) < SIDECAR_LEASE_TTL_MS &&
+          isPidAlive(Number(cur.pid))
+        ) {
+          return false;
+        }
+      }
+    } catch {}
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const tmp = `${this.leasePath}.${process.pid}.${now}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ instanceId: this.instanceId, pid: process.pid, ts: now }));
+      fs.renameSync(tmp, this.leasePath);
+    } catch {}
+    return true;
+  }
+
+  _releaseLease() {
+    try {
+      if (!fs.existsSync(this.leasePath)) return;
+      const cur = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
+      if (cur && cur.instanceId === this.instanceId) fs.unlinkSync(this.leasePath);
+    } catch {}
+  }
+
   async syncOnce() {
     if (!this.server) await this.start();
+    if (!this._claimOrRenewLease()) {
+      return { connected: true, port: null, source: 'lease_busy', totalPages: 0, mountedNow: 0, alreadyMounted: 0, skipped: 0 };
+    }
     const { port, source } = readDevToolsPort({ portFile: this.portFile, env: this.env });
     if (!port) {
       return { connected: false, port: null, source, totalPages: 0, mountedNow: 0, alreadyMounted: 0, skipped: 0 };
@@ -273,13 +321,13 @@ export class SidecarController {
     let alreadyMounted = 0;
     let skipped = 0;
 
-    // Require genuine Antigravity Desktop DOM anchors (NOT generic third-party Lexical pages!)
+    // Require genuine Antigravity-proprietary `.agy-*` DOM anchors (never generic `user-message-content` alone)
     const probeExpr = `(() => ({
       domTag: document.documentElement?.getAttribute?.('data-agy-stickers-overlay') || '',
       domReady: document.readyState !== 'loading',
       origin: location.origin,
       isAntigravity: Boolean(
-        document.querySelector('.agy-composer-footer, .agy-sheet, [data-testid="user-message-content"]')
+        document.querySelector('.agy-composer-footer, .agy-sheet')
       )
     }))()`;
 
@@ -385,6 +433,7 @@ export class SidecarController {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    this._releaseLease();
     if (this.server) {
       const srv = this.server;
       this.server = null;

@@ -115,17 +115,19 @@ test('Zero-tool-call Hook (SessionStart + PreInvocation) and 1-step pick_sticker
     assert.match(tokMsg, /用户暗号 :给力红气泡:/);
     assert.match(tokMsg, /给力 厉害/);
 
-    // 4.5 Repeated identical cues in one message deduplicate into 1 line with ×N count
+    // 4.5 Repeated identical cues deduplicate into 1 line with ×N, while code-span cues are ignored
     const repeatRes = runHookPayload({
       hookEventName: 'PreInvocation',
       invocationNum: 0,
       conversationId: 'conv-1',
       artifactDirectoryPath: artDir,
-      lastUserInput: ':旋转红问号::旋转红问号::旋转红问号: 啥情况',
+      lastUserInput: '`:旋转红问号:` ```\n:给力红气泡:\n``` :旋转红问号::旋转红问号::旋转红问号: 啥情况',
     });
     const repMsg = repeatRes.injectSteps[0].systemMessage.systemMessage;
     assert.equal((repMsg.match(/用户暗号 :旋转红问号:/g) || []).length, 1);
     assert.match(repMsg, /用户暗号 :旋转红问号: ×3/);
+    assert.doesNotMatch(repMsg, /用户暗号 :给力红气泡:/);
+    assert.ok(Buffer.byteLength(repMsg, 'utf8') < 49152);
 
     // 5. MCP 1-step pick_sticker + ui_media_batch
     const { invokeTool } = createMcpHandler({ dataDir: dir });

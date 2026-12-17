@@ -829,12 +829,21 @@ export class StickerStore {
       }
 
       const mediaFiles = [];
+      const mediaByHash = new Map();
       if (hasMediaDir) {
         for (const entry of fs.readdirSync(this.mediaDir)) {
           if (entry.endsWith('.tmp')) continue;
           const full = path.join(this.mediaDir, entry);
           try {
-            if (fs.statSync(full).isFile()) mediaFiles.push(entry);
+            if (fs.statSync(full).isFile()) {
+              mediaFiles.push(entry);
+              const hm = entry.match(/^([a-f0-9]{64})\.(png|jpg|gif|webp)$/i);
+              if (hm) {
+                const hashLow = hm[1].toLowerCase();
+                if (!mediaByHash.has(hashLow)) mediaByHash.set(hashLow, []);
+                mediaByHash.get(hashLow).push(entry);
+              }
+            }
           } catch {}
         }
       }
@@ -853,6 +862,7 @@ export class StickerStore {
       const stickers = doc && Array.isArray(doc.stickers) ? doc.stickers : [];
 
       const missingMedia = [];
+      const extMismatches = [];
       const duplicateNames = [];
       const duplicateIds = [];
       const invalidNames = [];
@@ -870,11 +880,27 @@ export class StickerStore {
           } catch {
             mediaExists = false;
           }
+          let repairedExt = null;
+          if (!mediaExists && typeof s?.hash === 'string' && /^[a-f0-9]{64}$/i.test(s.hash)) {
+            const candidates = mediaByHash.get(s.hash.toLowerCase()) || [];
+            for (const cand of candidates) {
+              try {
+                const detected = detectImageFormat(fs.readFileSync(path.join(this.mediaDir, cand)));
+                const candExt = path.extname(cand).slice(1).toLowerCase();
+                if (detected && detected === candExt) {
+                  repairedExt = candExt;
+                  mediaExists = true;
+                  extMismatches.push({ id: s.id || '', name: s.name || '', hash: s.hash, oldExt: s.ext || '', actualExt: candExt });
+                  break;
+                }
+              } catch {}
+            }
+          }
           if (!mediaExists) {
             missingMedia.push({ id: s.id || '', name: s.name || '', hash: s.hash || '', ext: s.ext || '' });
             continue;
           }
-          keptStickers.push(s);
+          keptStickers.push(repairedExt ? { ...s, ext: repairedExt, _repairedExt: true } : s);
           const idStr = String(s.id || '').trim();
           if (!idStr || seenIds.has(idStr)) duplicateIds.push({ id: idStr, name: s.name || '' });
           else seenIds.add(idStr);
@@ -954,6 +980,7 @@ export class StickerStore {
         missingIndexWithMedia,
         corruptedFingerprints,
         missingMedia,
+        extMismatches,
         orphanMedia,
         staleFingerprints,
         bloatedFingerprints,
@@ -967,6 +994,7 @@ export class StickerStore {
         (missingIndexWithMedia ? 1 : 0) +
         (corruptedFingerprints ? 1 : 0) +
         missingMedia.length +
+        extMismatches.length +
         orphanMedia.length +
         staleFingerprints.length +
         bloatedFingerprints.length +
@@ -1017,6 +1045,7 @@ export class StickerStore {
       }
 
       let backupPath = null;
+      let orphanBackupDir = null;
       let didRepair = false;
 
       if (repair && initial.issueCount > 0) {
@@ -1025,6 +1054,7 @@ export class StickerStore {
         if (!corruptedIndex && !missingIndexWithMedia) {
           const needsIndexWrite =
             issues.missingMedia.length > 0 ||
+            issues.extMismatches.length > 0 ||
             issues.duplicateIds.length > 0 ||
             issues.invalidNames.length > 0 ||
             issues.duplicateNames.length > 0;
@@ -1040,7 +1070,8 @@ export class StickerStore {
             const finalStickers = [];
             for (const s of keptStickers) {
               const rec = { ...s };
-              let metaFixed = false;
+              let metaFixed = Boolean(rec._repairedExt);
+              delete rec._repairedExt;
               const curId = String(rec.id || '').trim();
               if (!curId || usedIds.has(curId)) {
                 rec.id = `stk_${crypto.randomBytes(6).toString('hex')}`;
@@ -1072,13 +1103,25 @@ export class StickerStore {
             didRepair = true;
           }
 
-          for (const file of issues.orphanMedia) {
-            try {
-              fs.unlinkSync(path.join(this.mediaDir, file));
-              this._evictMediaLru(file);
-              repairedCounts.removedOrphanMedia++;
-              didRepair = true;
-            } catch {}
+          if (issues.orphanMedia.length > 0) {
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            orphanBackupDir = path.join(this.dataDir, `orphan_media.bak.${stamp}`);
+            fs.mkdirSync(orphanBackupDir, { recursive: true });
+            for (const file of issues.orphanMedia) {
+              const srcPath = path.join(this.mediaDir, file);
+              const dstPath = path.join(orphanBackupDir, file);
+              try {
+                try {
+                  fs.renameSync(srcPath, dstPath);
+                } catch {
+                  fs.copyFileSync(srcPath, dstPath);
+                  fs.unlinkSync(srcPath);
+                }
+                this._evictMediaLru(file);
+                repairedCounts.removedOrphanMedia++;
+                didRepair = true;
+              } catch {}
+            }
           }
 
           if (corruptedFingerprints) {
@@ -1119,6 +1162,7 @@ export class StickerStore {
         issues: post.issues,
         repairedCounts,
         backupPath,
+        orphanBackupDir,
       };
     };
 
@@ -1129,12 +1173,26 @@ export class StickerStore {
     return runAudit();
   }
 
+  _hasExistingMediaFiles() {
+    if (!fs.existsSync(this.mediaDir)) return false;
+    try {
+      for (const entry of fs.readdirSync(this.mediaDir)) {
+        if (entry.endsWith('.tmp')) continue;
+        try {
+          if (fs.statSync(path.join(this.mediaDir, entry)).isFile()) return true;
+        } catch {}
+      }
+    } catch {}
+    return false;
+  }
+
   /**
    * Seeds the 1-sticker starter placeholder ONCE for brand-new installs without library.json.
+   * Refuses to seed if media/ already holds user files (prevents overwriting a missing-index library).
    * Auto-pruned on the user's first real import and never resurrects afterward.
    */
   ensureStarterSeeded(pluginRoot, { lang } = {}) {
-    if (!pluginRoot || fs.existsSync(this.indexPath)) return false;
+    if (!pluginRoot || fs.existsSync(this.indexPath) || this._hasExistingMediaFiles()) return false;
     const resolvedLang = detectSystemLang(lang);
     const preferred = path.join(
       pluginRoot,
@@ -1146,7 +1204,7 @@ export class StickerStore {
     const starterImg = fs.existsSync(preferred) ? preferred : fallback;
     if (!fs.existsSync(starterImg)) return false;
     return withFileLockSync(this.lockPath, () => {
-      if (fs.existsSync(this.indexPath)) return false;
+      if (fs.existsSync(this.indexPath) || this._hasExistingMediaFiles()) return false;
       const buf = fs.readFileSync(starterImg);
       const ext = detectImageFormat(buf);
       if (!ext) return false;

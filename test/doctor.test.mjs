@@ -239,6 +239,7 @@ test('StickerStore.doctor({ repair: true }) backs up library.json, fixes anomali
     assert.equal(fs.existsSync(store.mediaPathFor(after.stickers[0])), true);
     assert.equal(fs.existsSync(store.mediaPathFor(after.stickers[1])), true);
     assert.equal(fs.existsSync(path.join(store.mediaDir, 'orphan_extra.png')), false);
+    assert.ok(res.orphanBackupDir && fs.existsSync(path.join(res.orphanBackupDir, 'orphan_extra.png')), 'Orphan media must be quarantined in backup dir rather than permanently destroyed');
     assert.equal(fs.existsSync(path.join(store.batchesDir, 'sheet_leftover.png')), false);
     const cleanedFps = store.readFingerprints();
     assert.deepEqual(Object.keys(cleanedFps), [validA.hash]);
@@ -287,16 +288,34 @@ test('Doctor safety invariants: never deletes media on missing/corrupted index, 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-doc-safe-'));
   const cliPath = path.join(ROOT, 'dist', 'cli.mjs');
   try {
-    // 1. Missing library.json with existing media/ MUST refuse auto-deletion
+    // 1. Missing library.json with existing media/ MUST refuse starter seeding AND refuse auto-deletion
     const missingIdxDir = path.join(tmpRoot, 'missing-idx');
     const mediaSub = path.join(missingIdxDir, 'media');
     fs.mkdirSync(mediaSub, { recursive: true });
     const preciousPic = path.join(mediaSub, `${'a'.repeat(64)}.png`);
     fs.writeFileSync(preciousPic, makePng(12, 34, 56));
-    const missingRes = new StickerStore(missingIdxDir, { createDirs: false }).doctor({ repair: true });
+    const missingStore = new StickerStore(missingIdxDir, { createDirs: false });
+    assert.equal(missingStore.ensureStarterSeeded(ROOT, { lang: 'zh' }), false, 'Starter seeding MUST refuse when media/ already has user files');
+    assert.equal(fs.existsSync(missingStore.indexPath), false);
+    const missingRes = missingStore.doctor({ repair: true });
     assert.equal(missingRes.healthy, false);
     assert.equal(missingRes.issues.missingIndexWithMedia, true);
     assert.equal(fs.existsSync(preciousPic), true, 'Missing library.json must NEVER delete user media files');
+
+    // 1.5 Partial index corruption (valid PNG mislabeled as ext="jpg") MUST repair ext and preserve BOTH sticker and PNG
+    const mismatchDir = path.join(tmpRoot, 'ext-mismatch');
+    const storeM = new StickerStore(mismatchDir);
+    const { sticker: sM } = storeM.addSticker({ buffer: makePng(90, 150, 210), name: 'wrong_ext_pic' });
+    const docM = storeM.readIndex({ fresh: true });
+    docM.stickers[0].ext = 'jpg';
+    fs.writeFileSync(storeM.indexPath, JSON.stringify(docM, null, 2), 'utf8');
+    const mismatchFixed = storeM.doctor({ repair: true });
+    assert.equal(mismatchFixed.healthy, true);
+    assert.equal(mismatchFixed.repairedCounts.removedBrokenEntries, 0);
+    assert.equal(mismatchFixed.repairedCounts.removedOrphanMedia, 0);
+    assert.equal(storeM.readIndex({ fresh: true }).stickers.length, 1);
+    assert.equal(storeM.readIndex({ fresh: true }).stickers[0].ext, 'png');
+    assert.equal(fs.existsSync(storeM.mediaPathFor(sM)), true);
 
     // 2. Corrupted library.json MUST NOT be overwritten or wipe media/
     const corruptIdxDir = path.join(tmpRoot, 'corrupt-idx');

@@ -278,7 +278,14 @@ test('Isolated-world CDP mount skips non-Antigravity pages, respects IPC guard, 
     assert.equal(r2.alreadyMounted, 2);
     assert.equal(pageState.p_target.isolatedCreates, 1, 'Steady-state poll must NEVER create extra isolated worlds');
 
-    // 3. Simulated sidecar crash & restart (ctrl2 has fresh instanceId + port + token) -> hot-reattaches into fresh isolated world!
+    // 2.5 Concurrent second Sidecar while ctrl1 is STILL alive must yield to active lease (zero ping-pong world creation!)
+    const rBusy = await ctrl2.syncOnce();
+    assert.equal(rBusy.source, 'lease_busy');
+    assert.equal(rBusy.mountedNow, 0);
+    assert.equal(pageState.p_target.isolatedCreates, 1, 'Concurrent live sidecar must not fight over isolated worlds');
+
+    // 3. Simulated sidecar stop/crash & restart (ctrl1 stops/releases lease -> ctrl2 takes over into fresh isolated world!)
+    await ctrl1.stop();
     const r3 = await ctrl2.syncOnce();
     assert.equal(r3.mountedNow, 1, 'Restarted sidecar with new instanceId must re-mount pages pointing at dead port');
     assert.equal(r3.alreadyMounted, 1, 'IPC page stays skipped');

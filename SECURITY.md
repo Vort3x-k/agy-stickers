@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `1.x` | ✅ Actively supported |
+| `1.x` | Actively supported |
 
 ---
 

@@ -318,21 +318,28 @@ function assertSafeRemoveDir(dirPath, kind) {
   }
 }
 
+function isDefaultPluginDir(dirPath) {
+  const dest = path.resolve(dirPath || defaultPluginInstallDir());
+  const def = path.resolve(defaultPluginInstallDir());
+  return process.platform === 'win32' ? dest.toLowerCase() === def.toLowerCase() : dest === def;
+}
+
+function shouldTouchGlobalConfig(targetDir, configPath) {
+  return Boolean(configPath) || isDefaultPluginDir(targetDir);
+}
+
 function uninstallPlugin(targetDir, { silentDesktopHint = false, purgeData = false, dataDir, configPath, lang } = {}) {
   const T = CLI_TEXT[detectSystemLang(lang)];
   const dest = path.resolve(targetDir || defaultPluginInstallDir());
-  const defaultDest = path.resolve(defaultPluginInstallDir());
-  const isDefaultInstall =
-    process.platform === 'win32' ? dest.toLowerCase() === defaultDest.toLowerCase() : dest === defaultDest;
   if (!fs.existsSync(dest)) {
     console.log(T.notInstalled(dest));
   } else {
     assertSafeRemoveDir(dest, 'plugin');
     fs.rmSync(dest, { recursive: true, force: true });
-    if (configPath || isDefaultInstall) {
-      try { updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), false); } catch {}
-    }
     console.log(T.uninstalledDir(dest));
+  }
+  if (shouldTouchGlobalConfig(dest, configPath)) {
+    try { updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), false); } catch {}
   }
 
   const resolvedData = resolveDataDir(dataDir);
@@ -451,16 +458,18 @@ function enableSidecarMode(targetDir, { configPath } = {}) {
   if (!tplSrc) throw new Error('Missing assets/sidecar.template.json; rebuild or re-download release ZIP.');
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(tplSrc, file);
-  const cfgPath = defaultGlobalConfigPath(configPath);
-  updateSidecarGlobalConfig(cfgPath, true);
+  if (shouldTouchGlobalConfig(dest, configPath)) {
+    updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), true);
+  }
   return file;
 }
 
 function disableSidecarMode(targetDir, { configPath } = {}) {
   const dest = assertRecognizedPluginDir(targetDir);
   const { dir, file } = resolveSidecarConfigPath(dest);
-  const cfgPath = defaultGlobalConfigPath(configPath);
-  const configChanged = updateSidecarGlobalConfig(cfgPath, false);
+  const configChanged = shouldTouchGlobalConfig(dest, configPath)
+    ? updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), false)
+    : false;
   let fileRemoved = false;
   if (fs.existsSync(file)) {
     fs.unlinkSync(file);

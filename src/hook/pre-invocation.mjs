@@ -10,6 +10,93 @@ import { categoryLabel, detectSystemLang } from '../core/i18n.mjs';
 const TOKEN_RE = /:([^:\r\n]{1,32}):/g;
 const MAX_PALETTE = 18;
 const MAX_TURN_EXTRAS = 3;
+const MAX_DECODED_CUES = 12;
+const MAX_INJECT_BYTES = 32 * 1024; // Hard safety ceiling well below Antigravity's 48 KiB (49,152 B) limit
+
+function stripCodeSpansForHook(text) {
+  if (!text || !text.includes('`')) return text;
+  const n = text.length;
+  let out = '';
+  let i = 0;
+  while (i < n) {
+    const atLineStart = i === 0 || text.charCodeAt(i - 1) === 10;
+    if (atLineStart) {
+      let sp = i;
+      while (sp < n && sp - i < 3 && text.charCodeAt(sp) === 32) sp++;
+      if (sp < n && text.charCodeAt(sp) === 96) {
+        let ticks = 0;
+        while (sp + ticks < n && text.charCodeAt(sp + ticks) === 96) ticks++;
+        if (ticks >= 3) {
+          let lineEnd = text.indexOf('\n', sp + ticks);
+          let pos = lineEnd === -1 ? n : lineEnd + 1;
+          let closed = -1;
+          while (pos < n) {
+            const nextNl = text.indexOf('\n', pos);
+            const endLine = nextNl === -1 ? n : nextNl;
+            let cs = pos;
+            while (cs < endLine && cs - pos < 3 && text.charCodeAt(cs) === 32) cs++;
+            let ct = 0;
+            while (cs + ct < endLine && text.charCodeAt(cs + ct) === 96) ct++;
+            let tail = cs + ct;
+            while (tail < endLine && (text.charCodeAt(tail) === 32 || text.charCodeAt(tail) === 9 || text.charCodeAt(tail) === 13)) tail++;
+            if (ct >= ticks && tail === endLine) {
+              closed = nextNl === -1 ? n : nextNl + 1;
+              break;
+            }
+            pos = nextNl === -1 ? n : nextNl + 1;
+          }
+          if (closed !== -1) {
+            out += ' ';
+            i = closed;
+            continue;
+          }
+        }
+      }
+    }
+    if (text.charCodeAt(i) === 96) {
+      let ticks = 0;
+      while (i + ticks < n && text.charCodeAt(i + ticks) === 96) ticks++;
+      let j = i + ticks;
+      let found = -1;
+      while (j < n) {
+        if (text.charCodeAt(j) === 10 && j + 1 < n && text.charCodeAt(j + 1) === 10) break;
+        if (text.charCodeAt(j) === 96) {
+          let ct = 0;
+          while (j + ct < n && text.charCodeAt(j + ct) === 96) ct++;
+          if (ct === ticks) {
+            found = j + ct;
+            break;
+          }
+          j += ct;
+          continue;
+        }
+        j++;
+      }
+      if (found !== -1) {
+        out += ' ';
+        i = found;
+        continue;
+      }
+      out += text.slice(i, i + ticks);
+      i += ticks;
+      continue;
+    }
+    out += text[i++];
+  }
+  return out;
+}
+
+function clampUtf8Lines(lines, maxBytes = MAX_INJECT_BYTES) {
+  const kept = [];
+  let bytes = 0;
+  for (const line of lines) {
+    const lineBytes = Buffer.byteLength(line, 'utf8') + (kept.length > 0 ? 1 : 0);
+    if (bytes + lineBytes > maxBytes) break;
+    kept.push(line);
+    bytes += lineBytes;
+  }
+  return kept.join('\n');
+}
 const EMPTY_STATE = Object.freeze({
   bootstrapped: false,
   updatedAt: '',
@@ -289,10 +376,11 @@ export function runHookPayload(payload) {
     }
     const decodedByKey = new Map();
     const tokenHints = [];
-    let cleanedForIntent = userText;
+    const scannableUserText = stripCodeSpansForHook(userText);
+    let cleanedForIntent = scannableUserText;
     TOKEN_RE.lastIndex = 0;
     let m;
-    while ((m = TOKEN_RE.exec(userText)) !== null) {
+    while ((m = TOKEN_RE.exec(scannableUserText)) !== null) {
       const stk = byName.get(m[1]);
       if (!stk) {
         TOKEN_RE.lastIndex = m.index + 1;
@@ -304,6 +392,7 @@ export function runHookPayload(payload) {
         existing.count++;
         continue;
       }
+      if (decodedByKey.size >= MAX_DECODED_CUES) continue;
       const cat = safeInlineMeta(categoryLabel(stk.category || '日常反应', lang), 40);
       const safeName = safeInlineMeta(stk.name, 40);
       const safeKw = safeInlineMeta(stk.keywords || stk.name, 140);
@@ -345,7 +434,7 @@ export function runHookPayload(payload) {
 
   st.seen = Array.from(seen).slice(-80);
   saveState(statePath, convId, st);
-  return injectMsg(lines.join('\n'));
+  return injectMsg(clampUtf8Lines(lines));
 }
 
 const isEntry =

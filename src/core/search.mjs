@@ -2,6 +2,8 @@ import { categoryLabel, normalizeCategoryKey } from './i18n.mjs';
 
 const INDEX_CACHE = new WeakMap();
 const PURE_ASCII_RE = /^[a-z0-9]+$/;
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+const EDGE_PUNCT_RE = /^[^a-z0-9\u0080-\uffff]+|[^a-z0-9\u0080-\uffff]+$/g;
 
 function isAsciiAlnumCode(code) {
   return (code >= 48 && code <= 57) || (code >= 97 && code <= 122);
@@ -76,7 +78,7 @@ function splitTokens(str) {
   return String(str || '')
     .toLowerCase()
     .split(/[\s,，、/+|:：]+/)
-    .map((t) => t.trim())
+    .map((t) => t.trim().replace(EDGE_PUNCT_RE, ''))
     .filter(Boolean);
 }
 
@@ -222,9 +224,10 @@ export function searchStickers(
   }
 
   const terms = splitTokens(q);
-  const qIsPureAscii = PURE_ASCII_RE.test(q);
-  const qRequireRight = qIsPureAscii && q.length <= 3;
-  const qIdf = keywordIdfFactor(index, q);
+  const normQ = terms.length === 1 ? terms[0] : q;
+  const qIsPureAscii = PURE_ASCII_RE.test(normQ);
+  const qRequireRight = qIsPureAscii && normQ.length <= 3;
+  const qIdf = keywordIdfFactor(index, normQ);
   const preparedTerms = terms.map((term) => {
     const isPureAscii = PURE_ASCII_RE.test(term);
     return {
@@ -234,17 +237,17 @@ export function searchStickers(
       idf: keywordIdfFactor(index, term),
     };
   });
-  const singleSameTerm = preparedTerms.length === 1 && preparedTerms[0].term === q;
+  const singleSameTerm = preparedTerms.length === 1 && preparedTerms[0].term === normQ;
   const isSingleShortAscii = singleSameTerm && qRequireRight;
-  // Soft bigram fallback is restricted strictly to non-pure-ASCII terms (e.g. CJK phrases)
-  // so pure ASCII queries (`here`, `ok`, `ai`, `ok 瞎猜`) NEVER bypass word-boundary guards.
-  const fuzzyTerms = preparedTerms.filter((pt) => !pt.isPureAscii && pt.term.length >= 2);
+  // Soft bigram fallback is restricted strictly to non-ASCII (CJK/mixed) terms
+  // so ASCII words with punctuation (`ok!`, `ai?`, `here`) NEVER bypass word-boundary guards.
+  const fuzzyTerms = preparedTerms.filter((pt) => NON_ASCII_RE.test(pt.term) && pt.term.length >= 2);
   const allowBigramFallback = fuzzyTerms.length > 0;
 
   // Stage 1: Narrow exact/boundary candidates via rarest posting list per term (O(min_df) instead of O(union_df))
   let exactCandidates = null; // Array | Set | null (null = scan all rows)
   if (isSingleShortAscii) {
-    exactCandidates = index.asciiWordPostings.get(q) || [];
+    exactCandidates = index.asciiWordPostings.get(normQ) || [];
   } else if (preparedTerms.length > 0 && preparedTerms.every((pt) => pt.term.length >= 2)) {
     const lists = [];
     for (let t = 0; t < preparedTerms.length; t++) {
@@ -296,15 +299,15 @@ export function searchStickers(
 
     let score = 0;
     if (singleSameTerm) {
-      if (q === r.nameL) score += 210;
-      else if (fieldContainsPrepared(r.nameL, q, qIsPureAscii, qRequireRight)) score += 75;
-      if (fieldContainsPrepared(r.catL, q, qIsPureAscii, qRequireRight)) score += 34;
-      if (fieldContainsPrepared(r.kwL, q, qIsPureAscii, qRequireRight)) score += 42 * qIdf;
+      if (normQ === r.nameL) score += 210;
+      else if (fieldContainsPrepared(r.nameL, normQ, qIsPureAscii, qRequireRight)) score += 75;
+      if (fieldContainsPrepared(r.catL, normQ, qIsPureAscii, qRequireRight)) score += 34;
+      if (fieldContainsPrepared(r.kwL, normQ, qIsPureAscii, qRequireRight)) score += 42 * qIdf;
     } else {
-      if (q === r.nameL) score += 140;
-      else if (fieldContainsPrepared(r.nameL, q, qIsPureAscii, qRequireRight)) score += 55;
-      if (fieldContainsPrepared(r.catL, q, qIsPureAscii, qRequireRight)) score += 22;
-      if (fieldContainsPrepared(r.kwL, q, qIsPureAscii, qRequireRight)) score += 30 * qIdf;
+      if (normQ === r.nameL) score += 140;
+      else if (fieldContainsPrepared(r.nameL, normQ, qIsPureAscii, qRequireRight)) score += 55;
+      if (fieldContainsPrepared(r.catL, normQ, qIsPureAscii, qRequireRight)) score += 22;
+      if (fieldContainsPrepared(r.kwL, normQ, qIsPureAscii, qRequireRight)) score += 30 * qIdf;
 
       for (let t = 0; t < preparedTerms.length; t++) {
         const pt = preparedTerms[t];

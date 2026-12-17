@@ -69,7 +69,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items }),
         }),
-      onChanged: (cb) => {
+      onChanged: (cb, isSynced) => {
         let lastSig = '';
         let timer = null;
         let stopped = false;
@@ -78,8 +78,14 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           if (document.documentElement?.getAttribute?.('data-agy-stickers-overlay') !== SIDECAR_TAG) return;
           try {
             const st = await apiFetch('/api/version');
+            if (stopped || document.documentElement?.getAttribute?.('data-agy-stickers-overlay') !== SIDECAR_TAG) return;
             const sig = String((st && st.sig) || '');
             if (!sig) return;
+            if (typeof isSynced === 'function' && !isSynced()) {
+              const ok = await cb();
+              if (ok) lastSig = sig;
+              return;
+            }
             if (!lastSig) {
               lastSig = sig;
               return;
@@ -101,9 +107,16 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     : `
     const { ipcRenderer } = require('electron');
     const domTag = document.documentElement?.getAttribute?.('data-agy-stickers-overlay') || '';
-    if (!ipcRenderer || globalThis.__agyStickersOverlayReady || domTag) return;
+    if (!ipcRenderer || globalThis.__agyStickersOverlayReady || domTag === 'ipc' || domTag.startsWith('ipc:')) return;
     if (document.documentElement?.setAttribute) {
       document.documentElement.setAttribute('data-agy-stickers-overlay', 'ipc');
+      if (domTag.startsWith('sidecar:')) {
+        try {
+          if (typeof Event === 'function' && typeof document.dispatchEvent === 'function') {
+            document.dispatchEvent(new Event('agy-stickers:teardown'));
+          }
+        } catch {}
+      }
     }
     globalThis.__agyStickersOverlayReady = true;
     globalThis.__agyStickersOverlayMode = 'ipc';
@@ -343,12 +356,23 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       }
     }
 
+    const EXPECTED_OWNER_TAG = globalThis.__agyStickersOverlayMode === 'sidecar' ? 'sidecar:' + globalThis.__agyStickersInstanceId : 'ipc';
+    let tornDown = false;
+    let hasSyncedList = false;
+    const isAlive = () => {
+      if (tornDown) return false;
+      const cur = document.documentElement?.getAttribute?.('data-agy-stickers-overlay');
+      return !cur || cur === EXPECTED_OWNER_TAG;
+    };
+
     async function refreshList() {
+      if (!isAlive()) return false;
       try {
         const [list, prefs] = await Promise.all([
           transport.list(),
           transport.prefs().catch(() => null),
         ]);
+        if (!isAlive()) return false;
         if (prefs && typeof prefs.lang === 'string') {
           prefLang = prefs.lang === 'zh' || prefs.lang === 'en' ? prefs.lang : 'auto';
         }
@@ -366,6 +390,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         byName = new Map(list.map((s) => [s.name, s]));
         byHashExt = new Set(list.map((s) => (s.hash + '.' + s.ext).toLowerCase()));
         libraryRev++;
+        hasSyncedList = true;
         dbg('list synced', { count: list.length, rev: libraryRev, mode: globalThis.__agyStickersOverlayMode });
         tagStickerMediaCards(document);
         scanUserBubbles(document);
@@ -930,6 +955,15 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     ].join('\\n');
 
     const BACKTICK_CH = String.fromCharCode(96);
+    const BLOCK_TAGS = new Set(['DIV', 'P', 'LI', 'BLOCKQUOTE', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'MAIN', 'ASIDE', 'NAV', 'PRE', 'TR', 'TD', 'TH', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+    const nearestBlockAncestor = (el, stopAt) => {
+      let cur = el;
+      while (cur && cur !== stopAt) {
+        if (BLOCK_TAGS.has(cur.tagName)) return cur;
+        cur = cur.parentElement;
+      }
+      return stopAt;
+    };
 
     function findCodeSpanRanges(text) {
       const ranges = [];
@@ -937,16 +971,52 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       const n = text.length;
       let i = 0;
       while (i < n) {
+        // CommonMark fenced code block at line start (0-3 leading spaces + >=3 backticks; closes on line with >= ticks)
+        const atLineStart = i === 0 || text.charCodeAt(i - 1) === 10;
+        if (atLineStart) {
+          let sp = i;
+          while (sp < n && sp - i < 3 && text.charCodeAt(sp) === 32) sp++;
+          if (sp < n && text.charCodeAt(sp) === 96) {
+            let fTicks = 0;
+            while (sp + fTicks < n && text.charCodeAt(sp + fTicks) === 96) fTicks++;
+            if (fTicks >= 3) {
+              const firstNl = text.indexOf('\\n', sp + fTicks);
+              let pos = firstNl === -1 ? n : firstNl + 1;
+              let closed = -1;
+              while (pos < n) {
+                const nextNl = text.indexOf('\\n', pos);
+                const endLine = nextNl === -1 ? n : nextNl;
+                let cs = pos;
+                while (cs < endLine && cs - pos < 3 && text.charCodeAt(cs) === 32) cs++;
+                let ct = 0;
+                while (cs + ct < endLine && text.charCodeAt(cs + ct) === 96) ct++;
+                let tail = cs + ct;
+                while (tail < endLine && (text.charCodeAt(tail) === 32 || text.charCodeAt(tail) === 9 || text.charCodeAt(tail) === 13)) tail++;
+                if (ct >= fTicks && tail === endLine) {
+                  closed = endLine;
+                  break;
+                }
+                pos = nextNl === -1 ? n : nextNl + 1;
+              }
+              if (closed !== -1) {
+                ranges.push([sp, closed]);
+                i = closed;
+                continue;
+              }
+            }
+          }
+        }
         if (text.charCodeAt(i) !== 96) {
           i++;
           continue;
         }
+        // Inline code span: exact matching backtick count, never crossing blank lines
         let ticks = 0;
         while (i + ticks < n && text.charCodeAt(i + ticks) === 96) ticks++;
         let j = i + ticks;
         let found = -1;
         while (j < n) {
-          if (ticks < 3 && text.charCodeAt(j) === 10 && j + 1 < n && text.charCodeAt(j + 1) === 10) break;
+          if (text.charCodeAt(j) === 10 && j + 1 < n && text.charCodeAt(j + 1) === 10) break;
           if (text.charCodeAt(j) === 96) {
             let closeTicks = 0;
             while (j + closeTicks < n && text.charCodeAt(j + closeTicks) === 96) closeTicks++;
@@ -973,19 +1043,29 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       const masks = new Map();
       const entries = [];
       let joined = '';
-      let prevParent = null;
-      const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
-      let node;
-      while ((node = walker.nextNode())) {
-        const val = node.nodeValue || '';
-        if (!val) continue;
-        if (node.parentElement?.closest(HOST_SELECTORS.skipBubbleAncestors)) continue;
-        if (prevParent && prevParent !== node.parentElement) joined += '\\n';
-        const start = joined.length;
-        joined += val;
-        entries.push({ node, start, end: joined.length });
-        prevParent = node.parentElement;
-      }
+      let prevBlock = null;
+      const walkNodes = (root) => {
+        for (const ch of root.childNodes || []) {
+          if (ch.nodeType === 1) {
+            if (ch.matches?.(HOST_SELECTORS.skipBubbleAncestors)) continue;
+            if (ch.tagName === 'BR') {
+              joined += '\\n';
+              continue;
+            }
+            walkNodes(ch);
+          } else if (ch.nodeType === 3) {
+            const val = ch.nodeValue || '';
+            if (!val) continue;
+            const blk = nearestBlockAncestor(ch.parentElement, bubble);
+            if (prevBlock && prevBlock !== blk && !joined.endsWith('\\n')) joined += '\\n';
+            const start = joined.length;
+            joined += val;
+            entries.push({ node: ch, start, end: joined.length });
+            prevBlock = blk;
+          }
+        }
+      };
+      walkNodes(bubble);
       if (joined.indexOf(BACKTICK_CH) === -1) return masks;
       const ranges = findCodeSpanRanges(joined);
       if (ranges.length === 0) return masks;
@@ -1155,7 +1235,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
                 img.setAttribute('data-agy-tier', tier);
                 img.alt = img.title = ':' + seg.sticker.name + ':';
                 frag.appendChild(img);
-                fetchMedia(seg.sticker).then((url) => { if (url && img.isConnected) img.src = url; });
+                fetchMedia(seg.sticker).then((url) => { if (isAlive() && url && img.isConnected) img.src = url; });
               }
             }
             continue;
@@ -1317,6 +1397,30 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     }
 
     function boot() {
+      // Re-verify & claim shared DOM ownership once documentElement exists (handles preload before HTML parse)
+      if (document.documentElement?.setAttribute) {
+        const liveTag = document.documentElement.getAttribute('data-agy-stickers-overlay') || '';
+        if (globalThis.__agyStickersOverlayMode === 'ipc') {
+          if (liveTag === 'ipc' || liveTag.startsWith('ipc:')) {
+            if (!liveTag) document.documentElement.setAttribute('data-agy-stickers-overlay', 'ipc');
+          } else {
+            document.documentElement.setAttribute('data-agy-stickers-overlay', 'ipc');
+            if (liveTag.startsWith('sidecar:')) {
+              try {
+                if (typeof Event === 'function' && typeof document.dispatchEvent === 'function') {
+                  document.dispatchEvent(new Event('agy-stickers:teardown'));
+                }
+              } catch {}
+            }
+          }
+        } else if (liveTag && liveTag !== EXPECTED_OWNER_TAG) {
+          tornDown = true;
+          globalThis.__agyStickersOverlayReady = false;
+          return;
+        } else if (!liveTag) {
+          document.documentElement.setAttribute('data-agy-stickers-overlay', EXPECTED_OWNER_TAG);
+        }
+      }
       injectScopedPageStyles();
       refreshList();
       mountComposerTrigger(document);
@@ -1324,6 +1428,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       let rafScheduled = false;
       const pendingRoots = new Set();
       const mo = new MutationObserver((mutations) => {
+        if (!isAlive()) return;
         for (const mut of mutations) {
           if (mut.type === 'characterData') {
             const b = mut.target?.parentElement?.closest?.(BUBBLE_SEL);
@@ -1350,6 +1455,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         rafScheduled = true;
         requestAnimationFrame(() => {
           rafScheduled = false;
+          if (!isAlive()) return;
           const targets = pendingRoots.size > 40 ? [document] : Array.from(pendingRoots).filter((r) => r.isConnected);
           pendingRoots.clear();
           for (const root of targets) {
@@ -1367,20 +1473,20 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       mo.observe(document.body, { childList: true, subtree: true, characterData: true });
       cleanups.push(() => { try { mo.disconnect?.(); } catch {} });
 
-      const stopChanged = transport.onChanged(() => refreshList());
+      const stopChanged = transport.onChanged(() => refreshList(), () => hasSyncedList);
       if (typeof stopChanged === 'function') cleanups.push(stopChanged);
 
       let lastFocusSync = 0;
       const syncIfStale = () => {
-        if (document.hidden || Date.now() - lastFocusSync < 1500) return;
+        if (!isAlive() || document.hidden || Date.now() - lastFocusSync < 1500) return;
         lastFocusSync = Date.now();
         refreshList();
       };
       onEvent(window, 'focus', syncIfStale);
       onEvent(document, 'visibilitychange', syncIfStale);
 
-      const expectedOwnerTag = globalThis.__agyStickersOverlayMode === 'sidecar' ? 'sidecar:' + globalThis.__agyStickersInstanceId : 'ipc';
       globalThis.__agyStickersCleanup = () => {
+        tornDown = true;
         clearTimeout(suggestTimer);
         while (cleanups.length > 0) {
           try { cleanups.pop()(); } catch {}
@@ -1393,7 +1499,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         isOpen = false;
         globalThis.__agyStickersOverlayReady = false;
         try {
-          if (document.documentElement?.getAttribute?.('data-agy-stickers-overlay') === expectedOwnerTag) {
+          if (document.documentElement?.getAttribute?.('data-agy-stickers-overlay') === EXPECTED_OWNER_TAG) {
             document.documentElement.removeAttribute('data-agy-stickers-overlay');
           }
         } catch {}
@@ -1402,7 +1508,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       onEvent(document, 'agy-stickers:teardown', () => {
         if (
           globalThis.__agyStickersOverlayMode === 'sidecar' &&
-          document.documentElement?.getAttribute?.('data-agy-stickers-overlay') !== expectedOwnerTag
+          document.documentElement?.getAttribute?.('data-agy-stickers-overlay') !== EXPECTED_OWNER_TAG
         ) {
           try { globalThis.__agyStickersCleanup?.(); } catch {}
         }
