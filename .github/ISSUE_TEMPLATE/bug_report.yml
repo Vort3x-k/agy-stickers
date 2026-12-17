@@ -35,7 +35,7 @@ body:
     attributes:
       label: 环境版本 / Versions
       description: Antigravity 版本、Node.js 版本（`node -v`）与插件版本
-      placeholder: "Antigravity 2.41.1 / Node v22.x / agy-stickers v1.0.0"
+      placeholder: "Antigravity x.y.z / Node vXX.x / agy-stickers vX.Y.Z"
     validations:
       required: true
   - type: textarea

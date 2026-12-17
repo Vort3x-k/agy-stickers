@@ -138,3 +138,26 @@ test('Search performance remains sub-millisecond (< 0.5ms avg) across a 1,000-st
   assert.equal(exactAi.stickers.length, 1);
   assert.equal(exactAi.stickers[0].id, 'stk_777');
 });
+
+test('Search strips full-width edge punctuation and restricts Stage 2 bigrams to non-ASCII pairs', () => {
+  const miniCorpus = [
+    { id: 'a', name: 'AI表情', category: '震惊离谱', keywords: 'ai 机器人', hash: 'a'.repeat(64), ext: 'png', pendingTag: false },
+    { id: 'b', name: '敲键盘', category: '日常反应', keywords: 'daily wait coding', hash: 'b'.repeat(64), ext: 'png', pendingTag: false },
+    { id: 'c', name: '偷看', category: '日常反应', keywords: 'look peek', hash: 'c'.repeat(64), ext: 'png', pendingTag: false },
+    { id: 'd', name: '举牌', category: '点赞收到', keywords: 'ok 收到', hash: 'd'.repeat(64), ext: 'png', pendingTag: false },
+  ];
+
+  for (const q of ['ok！', 'ok。']) {
+    const ids = searchStickers(miniCorpus, { query: q, limit: 10 }).stickers.map((s) => s.id);
+    assert.ok(ids.includes('d'), `Query "${q}" should match "ok" sticker d`);
+    assert.ok(!ids.includes('c'), `Query "${q}" must NOT match "look" sticker c`);
+  }
+
+  const aiIds = searchStickers(miniCorpus, { query: 'ai？', limit: 10 }).stickers.map((s) => s.id);
+  assert.ok(aiIds.includes('a'), 'Query "ai？" should match "ai" sticker a');
+  assert.ok(!aiIds.includes('b'), 'Query "ai？" must NOT match "daily" sticker b');
+
+  const mixedIds = searchStickers(miniCorpus, { query: '表情ai', limit: 10 }).stickers.map((s) => s.id);
+  assert.ok(mixedIds.includes('a'), 'Mixed query "表情ai" should still match "AI表情" sticker a');
+  assert.ok(!mixedIds.includes('b'), 'Mixed query "表情ai" must NOT leak ASCII bigram "ai" into "daily" sticker b');
+});

@@ -59,7 +59,11 @@ function stripCodeSpansForHook(text) {
       let j = i + ticks;
       let found = -1;
       while (j < n) {
-        if (text.charCodeAt(j) === 10 && j + 1 < n && text.charCodeAt(j + 1) === 10) break;
+        if (text.charCodeAt(j) === 10) {
+          let k = j + 1;
+          while (k < n && (text.charCodeAt(k) === 32 || text.charCodeAt(k) === 9 || text.charCodeAt(k) === 13)) k++;
+          if (k < n && text.charCodeAt(k) === 10) break;
+        }
         if (text.charCodeAt(j) === 96) {
           let ct = 0;
           while (j + ct < n && text.charCodeAt(j + ct) === 96) ct++;
@@ -137,6 +141,10 @@ function safeInlineMeta(raw, maxLen = 80) {
   return String(raw || '').replace(/[\x00-\x1f\x7f\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
+function hasSafeMedia(s) {
+  return /^[a-f0-9]{64}$/i.test(String(s?.hash || '')) && ['png', 'jpg', 'gif', 'webp'].includes(String(s?.ext || '').toLowerCase());
+}
+
 /**
  * Format one compact zero-tool-call palette entry.
  * Deduplicates keywords already covered by sticker name or category so limited slots carry
@@ -160,12 +168,14 @@ export function formatCompactLine(mediaDir, s, lang = 'en') {
   const shortKw = kwList.join('/');
   const tag = s.animated ? 'GIF·' : '';
   const hint = shortKw ? `${tag}${cat}/${shortKw}` : `${tag}${cat}`;
-  const uri = pathToFileURL(path.join(mediaDir, `${s.hash}.${s.ext}`)).href;
+  const hashLow = String(s.hash || '').toLowerCase();
+  const extLow = String(s.ext || '').toLowerCase();
+  const uri = pathToFileURL(path.join(mediaDir, `${hashLow}.${extLow}`)).href.replace(/\(/g, '%28').replace(/\)/g, '%29');
   return `- ${name}(${hint}): ![](${uri})`;
 }
 
 export function buildCorePalette(stickers, maxCount = MAX_PALETTE, { recentIds = null } = {}) {
-  const eligible = stickers.filter((s) => !s.pendingTag && s.hash && s.ext);
+  const eligible = stickers.filter((s) => !s.pendingTag && hasSafeMedia(s));
   if (eligible.length === 0) return [];
 
   const recentSet =
@@ -301,7 +311,7 @@ export function runHookPayload(payload) {
   const statePath = stateFilePath(payload);
   const st = loadState(statePath, convId);
 
-  const eligible = doc ? doc.stickers.filter((s) => !s.pendingTag && s.hash && s.ext) : [];
+  const eligible = doc ? doc.stickers.filter((s) => !s.pendingTag && hasSafeMedia(s)) : [];
   if (!doc || eligible.length === 0) {
     if (event === 'SessionStart' || !st.bootstrapped || st.updatedAt !== '__EMPTY__') {
       saveState(statePath, convId, { bootstrapped: true, updatedAt: '__EMPTY__', seen: [] });
@@ -416,7 +426,7 @@ export function runHookPayload(payload) {
       for (const cand of hit.stickers || []) {
         if (seen.has(cand.id)) continue;
         const full = byId.get(cand.id);
-        if (!full || !full.hash || !full.ext) continue;
+        if (!full || !hasSafeMedia(full)) continue;
         seen.add(full.id);
         extras.push(formatCompactLine(mediaDir, full, lang));
         if (extras.length >= MAX_TURN_EXTRAS) break;
@@ -434,7 +444,8 @@ export function runHookPayload(payload) {
 
   st.seen = Array.from(seen).slice(-80);
   saveState(statePath, convId, st);
-  return injectMsg(clampUtf8Lines(lines));
+  const msg = clampUtf8Lines(lines);
+  return msg ? injectMsg(msg) : {};
 }
 
 const isEntry =

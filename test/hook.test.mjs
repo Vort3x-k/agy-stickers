@@ -234,3 +234,66 @@ test('formatCompactLine deduplicates keywords already present in name/category a
   );
   assert.match(lineFallback, /Confused Dog\(Confused\/confused\):/);
 });
+
+test('Hook breaks inline backtick masking across CRLF/whitespace blank lines and rejects unsafe media fields', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-hook-harden-'));
+  const artDir = path.join(dir, 'artifacts');
+  const prevEnv = process.env.AGY_STICKERS_DATA;
+  const prevLang = process.env.AGY_STICKERS_LANG;
+  process.env.AGY_STICKERS_DATA = dir;
+  process.env.AGY_STICKERS_LANG = 'en';
+
+  try {
+    const store = new StickerStore(dir);
+    store.addStickersBatch([
+      { name: 'Ship It', category: 'Approved', keywords: 'ok lgtm ship', buffer: makePng([60, 200, 120]), annotated: true },
+    ]);
+    // Inject a tampered sticker entry with Markdown-injection ext directly into library.json
+    const doc = store.readIndex({ fresh: true });
+    doc.stickers.push({
+      id: 'stk_evil_01',
+      name: 'Evil Pic',
+      category: 'Approved',
+      keywords: 'evil special trigger',
+      hash: 'e'.repeat(64),
+      ext: 'png) [x](https://evil.example',
+      animated: false,
+      annotated: true,
+      pendingTag: false,
+      pinned: true,
+      useCount: 99,
+    });
+    fs.writeFileSync(store.indexPath, JSON.stringify(doc, null, 2), 'utf8');
+
+    const startRes = runHookPayload({
+      hookEventName: 'SessionStart',
+      conversationId: 'conv-harden',
+      artifactDirectoryPath: artDir,
+    });
+    const startMsg = startRes.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.match(startMsg, /Ship It/);
+    assert.ok(!startMsg.includes('evil'), 'Tampered ext must never be emitted in palette');
+
+    for (const [idx, input] of [
+      'a `b\r\n\r\n:Ship It: c` d',
+      'a `b\n  \n:Ship It: c` d',
+    ].entries()) {
+      const res = runHookPayload({
+        hookEventName: 'PreInvocation',
+        invocationNum: 0,
+        conversationId: 'conv-harden',
+        artifactDirectoryPath: artDir,
+        lastUserInput: `${input} evil special trigger`,
+      });
+      const msg = res.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+      assert.match(msg, /User cue :Ship It:/, `Unmatched backtick across blank line (${idx}) must not hide :Ship It:`);
+      assert.ok(!msg.includes('evil'), 'Tampered ext must never be emitted in turn extras');
+    }
+  } finally {
+    if (prevEnv === undefined) delete process.env.AGY_STICKERS_DATA;
+    else process.env.AGY_STICKERS_DATA = prevEnv;
+    if (prevLang === undefined) delete process.env.AGY_STICKERS_LANG;
+    else process.env.AGY_STICKERS_LANG = prevLang;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

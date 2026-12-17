@@ -54,5 +54,5 @@ Users who want zero AI involvement can click **Manual Queue** in Studio's taggin
 - Open Studio: `open_studio()`
 - Fix meaning / rename: `update_sticker(name="...", new_name="...", category="...", keywords="...")`
 - Export / Import ZIP pack: `export_pack()` / `import_pack(path="...")`
-- Health audit & backup-first repair (CLI): `node dist/cli.mjs doctor` (read-only) or `node dist/cli.mjs doctor --repair` (backs up `library.json` before fixing metadata, pruning orphan media/fingerprints, and compacting legacy fingerprint caches; never deletes media if `library.json` is missing or corrupted)
+- Health audit & backup-first repair (CLI): `node dist/cli.mjs doctor` (read-only) or `node dist/cli.mjs doctor --repair` (backs up `library.json` before fixing metadata, moving orphan media into a timestamped `orphan_media.bak.*` folder (never permanent deletion), pruning stale fingerprints, and compacting legacy fingerprint caches; never deletes media if `library.json` is missing or corrupted)
 - Optional zero-patch desktop channel (CLI): `node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status`

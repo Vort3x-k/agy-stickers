@@ -282,12 +282,15 @@ export class SidecarController {
         }
       }
     } catch {}
+    const tmp = `${this.leasePath}.${process.pid}.${now}.tmp`;
     try {
       fs.mkdirSync(this.dataDir, { recursive: true });
-      const tmp = `${this.leasePath}.${process.pid}.${now}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ instanceId: this.instanceId, pid: process.pid, ts: now }));
       fs.renameSync(tmp, this.leasePath);
-    } catch {}
+    } catch {
+      try { fs.unlinkSync(tmp); } catch {}
+      return false;
+    }
     return true;
   }
 

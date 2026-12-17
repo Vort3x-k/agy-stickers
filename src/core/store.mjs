@@ -44,6 +44,10 @@ function cleanKey(raw) {
   return String(raw ?? '').trim().replace(/^:+|:+$/g, '');
 }
 
+function isIgnorableMediaEntry(entry) {
+  return entry.endsWith('.tmp') || entry.startsWith('.') || /^(?:thumbs\.db|ehthumbs\.db|desktop\.ini)$/i.test(entry);
+}
+
 export function resolveDataDir(explicitDir) {
   const raw =
     explicitDir ||
@@ -832,7 +836,7 @@ export class StickerStore {
       const mediaByHash = new Map();
       if (hasMediaDir) {
         for (const entry of fs.readdirSync(this.mediaDir)) {
-          if (entry.endsWith('.tmp')) continue;
+          if (isIgnorableMediaEntry(entry)) continue;
           const full = path.join(this.mediaDir, entry);
           try {
             if (fs.statSync(full).isFile()) {
@@ -881,6 +885,7 @@ export class StickerStore {
             mediaExists = false;
           }
           let repairedExt = null;
+          let actualFile = null;
           if (!mediaExists && typeof s?.hash === 'string' && /^[a-f0-9]{64}$/i.test(s.hash)) {
             const candidates = mediaByHash.get(s.hash.toLowerCase()) || [];
             for (const cand of candidates) {
@@ -889,6 +894,7 @@ export class StickerStore {
                 const candExt = path.extname(cand).slice(1).toLowerCase();
                 if (detected && detected === candExt) {
                   repairedExt = candExt;
+                  actualFile = cand;
                   mediaExists = true;
                   extMismatches.push({ id: s.id || '', name: s.name || '', hash: s.hash, oldExt: s.ext || '', actualExt: candExt });
                   break;
@@ -900,7 +906,11 @@ export class StickerStore {
             missingMedia.push({ id: s.id || '', name: s.name || '', hash: s.hash || '', ext: s.ext || '' });
             continue;
           }
-          keptStickers.push(repairedExt ? { ...s, ext: repairedExt, _repairedExt: true } : s);
+          keptStickers.push(
+            repairedExt
+              ? { ...s, hash: s.hash.toLowerCase(), ext: repairedExt, _repairedExt: true, _actualFile: actualFile, _origRecord: s }
+              : s,
+          );
           const idStr = String(s.id || '').trim();
           if (!idStr || seenIds.has(idStr)) duplicateIds.push({ id: idStr, name: s.name || '' });
           else seenIds.add(idStr);
@@ -931,7 +941,8 @@ export class StickerStore {
         try {
           referencedMediaNorm.add(normFs(this._safeMediaFilename(s)));
         } catch {}
-        if (s.hash) referencedHashes.add(s.hash);
+        if (s._actualFile) referencedMediaNorm.add(normFs(s._actualFile));
+        if (s.hash) referencedHashes.add(String(s.hash).toLowerCase());
       }
 
       // Never treat media files as orphans when library.json is missing or corrupted
@@ -1070,8 +1081,31 @@ export class StickerStore {
             const finalStickers = [];
             for (const s of keptStickers) {
               const rec = { ...s };
+              const actualFile = rec._actualFile || null;
+              const origRecord = rec._origRecord || null;
               let metaFixed = Boolean(rec._repairedExt);
               delete rec._repairedExt;
+              delete rec._actualFile;
+              delete rec._origRecord;
+              if (actualFile) {
+                const canonicalFile = `${rec.hash}.${rec.ext}`;
+                if (actualFile !== canonicalFile) {
+                  const srcPath = path.join(this.mediaDir, actualFile);
+                  const dstPath = path.join(this.mediaDir, canonicalFile);
+                  if (!fs.existsSync(dstPath)) {
+                    try {
+                      fs.renameSync(srcPath, dstPath);
+                      this._evictMediaLru(actualFile);
+                    } catch {
+                      const rawOrig = origRecord ? { ...origRecord } : { ...rec };
+                      if (rawOrig.id) usedIds.add(String(rawOrig.id).trim());
+                      if (rawOrig.name) usedNamesLower.add(String(rawOrig.name).toLowerCase());
+                      finalStickers.push(rawOrig);
+                      continue;
+                    }
+                  }
+                }
+              }
               const curId = String(rec.id || '').trim();
               if (!curId || usedIds.has(curId)) {
                 rec.id = `stk_${crypto.randomBytes(6).toString('hex')}`;
@@ -1177,7 +1211,7 @@ export class StickerStore {
     if (!fs.existsSync(this.mediaDir)) return false;
     try {
       for (const entry of fs.readdirSync(this.mediaDir)) {
-        if (entry.endsWith('.tmp')) continue;
+        if (isIgnorableMediaEntry(entry)) continue;
         try {
           if (fs.statSync(path.join(this.mediaDir, entry)).isFile()) return true;
         } catch {}

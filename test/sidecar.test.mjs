@@ -364,3 +364,17 @@ test('CLI sidecar-enable/status/disable updates global config, guards foreign di
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 });
+
+test('SidecarController fails closed (_claimOrRenewLease returns false) when lease write/rename fails', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sidecar-lease-fail-'));
+  try {
+    const ctrl = new SidecarController({ dataDir: tmpDir, env: {} });
+    // Pre-create leasePath as a directory so atomic renameSync onto it fails
+    fs.mkdirSync(ctrl.leasePath, { recursive: true });
+    assert.equal(ctrl._claimOrRenewLease(), false, 'Failed lease rename must return false instead of claiming ownership');
+    const strayTmps = fs.readdirSync(tmpDir).filter((f) => f.endsWith('.tmp'));
+    assert.equal(strayTmps.length, 0, 'Failed lease attempt must clean up temporary lease file');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

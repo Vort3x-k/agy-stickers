@@ -3,7 +3,8 @@ import { categoryLabel, normalizeCategoryKey } from './i18n.mjs';
 const INDEX_CACHE = new WeakMap();
 const PURE_ASCII_RE = /^[a-z0-9]+$/;
 const NON_ASCII_RE = /[^\x00-\x7f]/;
-const EDGE_PUNCT_RE = /^[^a-z0-9\u0080-\uffff]+|[^a-z0-9\u0080-\uffff]+$/g;
+const EDGE_PUNCT_CLASS = '(?:[^a-z0-9\\u0080-\\uffff]|[\\u2010-\\u2027\\u2030-\\u205e\\u3000-\\u303f\\uff01-\\uff0f\\uff1a-\\uff20\\uff3b-\\uff40\\uff5b-\\uff65])';
+const EDGE_PUNCT_RE = new RegExp(`^${EDGE_PUNCT_CLASS}+|${EDGE_PUNCT_CLASS}+$`, 'g');
 
 function isAsciiAlnumCode(code) {
   return (code >= 48 && code <= 57) || (code >= 97 && code <= 122);
@@ -334,7 +335,7 @@ export function searchStickers(
     const fallbackBigrams = [];
     const seenBg = new Set();
     for (let t = 0; t < fuzzyTerms.length; t++) {
-      const bgs = extractBigrams(fuzzyTerms[t].term);
+      const bgs = extractBigrams(fuzzyTerms[t].term).filter((bg) => NON_ASCII_RE.test(bg));
       for (let b = 0; b < bgs.length; b++) {
         if (!seenBg.has(bgs[b])) {
           seenBg.add(bgs[b]);

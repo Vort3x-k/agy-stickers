@@ -365,3 +365,80 @@ test('Doctor safety invariants: never deletes media on missing/corrupted index, 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('Doctor ignores OS metadata junk (.DS_Store, Thumbs.db, desktop.ini) and still allows starter seeding', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-doc-junk-'));
+  try {
+    // (i) Valid library + OS junk files in media/ -> healthy: true, issueCount: 0, repair keeps them untouched
+    const libDir = path.join(tmpRoot, 'valid-lib');
+    const store = new StickerStore(libDir);
+    store.addSticker({ buffer: makePng(25, 130, 220), name: 'clean_pic' });
+    const junkNames = ['.DS_Store', 'Thumbs.db', 'desktop.ini'];
+    for (const jf of junkNames) {
+      fs.writeFileSync(path.join(store.mediaDir, jf), 'os-meta', 'utf8');
+    }
+
+    const audit = store.doctor({ repair: false });
+    assert.equal(audit.healthy, true);
+    assert.equal(audit.issueCount, 0);
+    assert.deepEqual(audit.issues.orphanMedia, []);
+
+    const repaired = store.doctor({ repair: true });
+    assert.equal(repaired.healthy, true);
+    assert.equal(repaired.repaired, false);
+    assert.equal(repaired.orphanBackupDir, null);
+    for (const jf of junkNames) {
+      assert.equal(fs.existsSync(path.join(store.mediaDir, jf)), true, `${jf} should remain in place`);
+    }
+    const orphanDirs = fs.readdirSync(libDir).filter((f) => f.startsWith('orphan_media.bak.'));
+    assert.equal(orphanDirs.length, 0);
+
+    // (ii) Empty media/ containing ONLY .DS_Store and no library.json -> starter seeding is allowed
+    const seedDir = path.join(tmpRoot, 'seed-with-dsstore');
+    fs.mkdirSync(path.join(seedDir, 'media'), { recursive: true });
+    fs.writeFileSync(path.join(seedDir, 'media', '.DS_Store'), 'finder', 'utf8');
+    const seedStore = new StickerStore(seedDir, { createDirs: false });
+    assert.equal(seedStore.ensureStarterSeeded(ROOT, { lang: 'en' }), true, 'OS metadata alone must not block starter seeding');
+    assert.equal(fs.existsSync(seedStore.indexPath), true);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Doctor canonicalizes uppercase media filenames on case-sensitive filesystems without quarantining', (t) => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-doc-case-'));
+  try {
+    const probeLower = path.join(tmpRoot, 'case_probe.txt');
+    const probeUpper = path.join(tmpRoot, 'CASE_PROBE.TXT');
+    fs.writeFileSync(probeLower, 'x', 'utf8');
+    if (fs.existsSync(probeUpper)) {
+      t.skip('Filesystem is case-insensitive');
+      return;
+    }
+
+    const dir = path.join(tmpRoot, 'case-lib');
+    const store = new StickerStore(dir);
+    const { sticker } = store.addSticker({ buffer: makePng(140, 60, 180), name: 'case_pic' });
+    const canonicalPath = store.mediaPathFor(sticker);
+    const upperExtPath = canonicalPath.replace(/\.png$/, '.PNG');
+    fs.renameSync(canonicalPath, upperExtPath);
+    assert.equal(fs.existsSync(canonicalPath), false);
+    assert.equal(fs.existsSync(upperExtPath), true);
+
+    const readOnly = store.doctor({ repair: false });
+    assert.equal(readOnly.healthy, false);
+    assert.equal(readOnly.issues.extMismatches.length, 1);
+    assert.deepEqual(readOnly.issues.orphanMedia, [], 'Read-only audit must not double-report case-mismatched media as orphan');
+
+    const repaired = store.doctor({ repair: true });
+    assert.equal(repaired.healthy, true);
+    assert.equal(repaired.issueCount, 0);
+    assert.equal(repaired.repairedCounts.removedOrphanMedia, 0);
+    assert.equal(repaired.orphanBackupDir, null);
+    assert.equal(fs.existsSync(canonicalPath), true, 'Media file should be renamed to canonical lowercase .png');
+    assert.equal(fs.existsSync(upperExtPath), false);
+    assert.equal(store.readIndex({ fresh: true }).stickers[0].ext, 'png');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

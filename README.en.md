@@ -190,7 +190,7 @@ agy-stickers/
 │   ├── sidecar/                               # Optional zero-patch loopback Sidecar + pure-JS RFC 6455 CDP channel
 │   └── cli.mjs                                # Unified install/uninstall wizard, doctor diagnostics & CLI
 ├── scripts/                                   # esbuild bundler and Release ZIP packager
-└── test/                                      # Node built-in test runner suite (51 unit, retrieval benchmark & cross-platform E2E tests)
+└── test/                                      # Node built-in test runner suite (56 unit, retrieval benchmark & cross-platform E2E tests)
 ```
 
 - **Local-only storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay strictly under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry and no cloud uploads. Optional BYOK APIs strictly read standard environment variables (`GEMINI_API_KEY` / `OPENAI_API_KEY`) or use memory-only session keys in Studio — never scanning arbitrary files on disk and never persisting keys into `library.json` or exported packs.
@@ -198,7 +198,7 @@ agy-stickers/
 
 ## Status & Limitations
 
-- **Tested environment & scope**: The `v1.2.0` core plugin, `doctor` repair, modular Studio UI, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested end-to-end on **Windows 11 + Antigravity `2.41.3` + Node.js `v22`**. GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering all 51 automated tests and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting is verified via mocked CDP isolated-world tests, and macOS `ElectronAsarIntegrity` handling is verified via `Info.plist` detection unit tests; live multi-OS verification for both is pending.
+- **Tested environment & scope**: The `v1.2.0` core plugin, `doctor` repair, modular Studio UI, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested end-to-end on **Windows 11 + Antigravity `2.41.3` + Node.js `v22`**. GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering all 56 automated tests and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting is verified via mocked CDP isolated-world tests, and macOS `ElectronAsarIntegrity` handling is verified via `Info.plist` detection unit tests; live multi-OS verification for both is pending.
 - **macOS ASAR integrity fuse & zero-patch option**: If Antigravity on macOS enables `ElectronAsarIntegrity` in `Info.plist`, the installer detects it automatically, skips `app.asar` patching so the app stays launchable, and offers the zero-patch `Sidecar + CDP` option (when Antigravity is launched with `--remote-debugging-port=9222`). The zero-modification official core plugin also works in full without desktop enhancement.
 - **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK API mode batches up to 8 WebP images per call so none are skipped.
 - **Major desktop upgrades**: The official core plugin survives client upgrades untouched. If an Antigravity update overwrites `app.asar` while the ASAR desktop mode is enabled, re-run `install.bat` or `./install.sh` to re-attach it (or switch to the zero-patch `Sidecar + CDP` channel).
@@ -208,7 +208,7 @@ agy-stickers/
 ```bash
 npm install
 npm run build        # Build dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # Run all 51 unit & cross-platform E2E tests
+npm test             # Run all 56 unit & cross-platform E2E tests
 npm run release      # Package dependency-free Release ZIP into release/
 ```
 
