@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/efae575d-650f-4a4f-8c04-2d2cd7e15ba5
+
 <div align="center">
   <img src="./docs/brand-logo.svg" width="84" height="84" alt="AGY Stickers Logo" />
   <h1>AGY Stickers</h1>
