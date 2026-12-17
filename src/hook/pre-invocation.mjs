@@ -10,7 +10,14 @@ import { categoryLabel, detectSystemLang } from '../core/i18n.mjs';
 const TOKEN_RE = /:([^:\r\n]{1,32}):/g;
 const MAX_PALETTE = 18;
 const MAX_TURN_EXTRAS = 3;
-const EMPTY_STATE = Object.freeze({ bootstrapped: false, updatedAt: '', seen: [], turnsSinceInject: 0, lastInjectTs: 0 });
+const EMPTY_STATE = Object.freeze({
+  bootstrapped: false,
+  updatedAt: '',
+  seen: [],
+  recentPalette: [],
+  turnsSinceInject: 0,
+  lastInjectTs: 0,
+});
 
 const injectMsg = (systemMessage) => ({ injectSteps: [{ systemMessage: { systemMessage } }] });
 
@@ -70,12 +77,27 @@ export function formatCompactLine(mediaDir, s, lang = 'en') {
   return `- ${name}(${hint}): ![](${uri})`;
 }
 
-function buildCorePalette(stickers, maxCount = MAX_PALETTE) {
+export function buildCorePalette(stickers, maxCount = MAX_PALETTE, { recentIds = null } = {}) {
   const eligible = stickers.filter((s) => !s.pendingTag && s.hash && s.ext);
   if (eligible.length === 0) return [];
 
-  const rankScore = (s) =>
+  const recentSet =
+    recentIds instanceof Set
+      ? recentIds
+      : Array.isArray(recentIds) && recentIds.length > 0
+        ? new Set(recentIds)
+        : null;
+
+  const baseScore = (s) =>
     (s.pinned ? 120 : 0) + (s.annotated ? 80 : 0) + Math.min(40, (s.useCount || 0) * 5) + (s.animated ? 12 : 0);
+
+  // Anchor up to 4 top pinned favorites, while rotating the remaining slots away from recently shown stickers
+  const pinnedAnchors = [...eligible]
+    .filter((s) => s.pinned)
+    .sort((a, b) => baseScore(b) - baseScore(a))
+    .slice(0, 4);
+
+  const rankScore = (s) => baseScore(s) - (recentSet?.has(s.id) ? 55 : 0);
   const sorted = [...eligible].sort((a, b) => rankScore(b) - rankScore(a));
   const picked = [];
   const pickedIds = new Set();
@@ -86,6 +108,8 @@ function buildCorePalette(stickers, maxCount = MAX_PALETTE) {
     picked.push(s);
     return true;
   };
+
+  for (const s of pinnedAnchors) tryAdd(s);
 
   for (const s of sorted) {
     if (picked.length >= 6) break;
@@ -146,12 +170,13 @@ function loadState(fp, conversationId) {
         bootstrapped: Boolean(entry.bootstrapped),
         updatedAt: String(entry.updatedAt || ''),
         seen: Array.isArray(entry.seen) ? entry.seen : [],
+        recentPalette: Array.isArray(entry.recentPalette) ? entry.recentPalette : [],
         turnsSinceInject: Number(entry.turnsSinceInject || 0),
         lastInjectTs: Number(entry.lastInjectTs || 0),
       };
     }
   } catch {}
-  return { ...EMPTY_STATE, seen: [] };
+  return { ...EMPTY_STATE, seen: [], recentPalette: [] };
 }
 
 function saveState(fp, conversationId, entry) {
@@ -233,7 +258,7 @@ export function runHookPayload(payload) {
     (doc.updatedAt && st.updatedAt && doc.updatedAt !== st.updatedAt);
 
   if (needsBootstrap) {
-    const palette = buildCorePalette(stickers, MAX_PALETTE);
+    const palette = buildCorePalette(stickers, MAX_PALETTE, { recentIds: st.recentPalette });
     if (palette.length > 0) {
       lines.push(
         isZh
@@ -244,6 +269,7 @@ export function runHookPayload(payload) {
         seen.add(s.id);
         lines.push(formatCompactLine(mediaDir, s, lang));
       }
+      st.recentPalette = palette.map((s) => s.id).slice(0, 24);
       st.bootstrapped = true;
       st.updatedAt = doc.updatedAt || '';
       st.turnsSinceInject = 0;
@@ -285,7 +311,7 @@ export function runHookPayload(payload) {
 
     const intentQuery = extractIntentQuery(cleanedForIntent) || (tokenHints.length > 0 ? tokenHints.slice(0, 3).join(' ') : '');
     if (intentQuery) {
-      const hit = searchStickers(stickers, { query: intentQuery, limit: 8 });
+      const hit = searchStickers(stickers, { query: intentQuery, limit: 8, recentIds: seen });
       const extras = [];
       for (const cand of hit.stickers || []) {
         if (seen.has(cand.id)) continue;

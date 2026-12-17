@@ -1,6 +1,41 @@
 import { categoryLabel, normalizeCategoryKey } from './i18n.mjs';
 
 const INDEX_CACHE = new WeakMap();
+const PURE_ASCII_RE = /^[a-z0-9]+$/;
+
+function isAsciiAlnumCode(code) {
+  return (code >= 48 && code <= 57) || (code >= 97 && code <= 122);
+}
+
+/**
+ * Matches `term` inside lowercase `text` with ASCII word-boundary protection:
+ * - Short pure-ASCII terms (len <= 3, e.g. `ai`, `ok`, `no`, `gg`) require full word boundaries
+ *   so `ai` never false-matches `daily`/`wait` and `ok` never matches `look`/`joke`.
+ * - Longer pure-ASCII terms (len >= 4, e.g. `laugh`, `shock`) require word-start boundary
+ *   so prefix forms (`laughing`, `shocked`) match while mid-word substrings are ignored.
+ * - CJK / mixed terms use standard substring matching.
+ */
+function fieldContainsPrepared(text, term, isPureAscii, requireRightBoundary) {
+  if (!text || !term) return false;
+  if (!isPureAscii) return text.includes(term);
+  const len = term.length;
+  let from = 0;
+  while (from <= text.length - len) {
+    const idx = text.indexOf(term, from);
+    if (idx < 0) return false;
+    const beforeOk = idx === 0 || !isAsciiAlnumCode(text.charCodeAt(idx - 1));
+    const afterOk = !requireRightBoundary || idx + len >= text.length || !isAsciiAlnumCode(text.charCodeAt(idx + len));
+    if (beforeOk && afterOk) return true;
+    from = idx + 1;
+  }
+  return false;
+}
+
+export function fieldContains(text, term) {
+  if (!text || !term) return false;
+  const isPureAscii = PURE_ASCII_RE.test(term);
+  return fieldContainsPrepared(text, term, isPureAscii, isPureAscii && term.length <= 3);
+}
 
 function extractBigrams(str) {
   const clean = str.replace(/\s+/g, '');
@@ -17,6 +52,34 @@ function extractBigrams(str) {
   return out;
 }
 
+function extractAsciiWords(str) {
+  const out = [];
+  const seen = new Set();
+  let start = -1;
+  for (let i = 0; i <= str.length; i++) {
+    const isAlnum = i < str.length && isAsciiAlnumCode(str.charCodeAt(i));
+    if (isAlnum) {
+      if (start < 0) start = i;
+    } else if (start >= 0) {
+      const w = str.slice(start, i);
+      if (!seen.has(w)) {
+        seen.add(w);
+        out.push(w);
+      }
+      start = -1;
+    }
+  }
+  return out;
+}
+
+function splitTokens(str) {
+  return String(str || '')
+    .toLowerCase()
+    .split(/[\s,，、/+|:：]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
 function getSearchIndex(stickers) {
   let idx = INDEX_CACHE.get(stickers);
   if (idx && idx.len === stickers.length) return idx;
@@ -24,8 +87,11 @@ function getSearchIndex(stickers) {
   const n = stickers.length;
   const rows = new Array(n);
   const bigramPostings = new Map();
+  const asciiWordPostings = new Map();
+  const termDf = new Map();
   const categories = {};
   let pendingCount = 0;
+  let taggedCount = 0;
 
   for (let i = 0; i < n; i++) {
     const s = stickers[i];
@@ -36,8 +102,14 @@ function getSearchIndex(stickers) {
     const kwL = (s.keywords || '').toLowerCase();
     const combined = `${nameL} ${catL} ${kwL}`;
     const isPending = Boolean(s.pendingTag);
-    if (isPending) pendingCount++;
-    else categories[s.category] = (categories[s.category] || 0) + 1;
+    if (isPending) {
+      pendingCount++;
+    } else {
+      taggedCount++;
+      categories[s.category] = (categories[s.category] || 0) + 1;
+      const docTerms = new Set(splitTokens(kwL));
+      for (const dt of docTerms) termDf.set(dt, (termDf.get(dt) || 0) + 1);
+    }
 
     rows[i] = {
       idx: i,
@@ -60,6 +132,17 @@ function getSearchIndex(stickers) {
       }
       arr.push(i);
     }
+
+    const asciiWords = extractAsciiWords(combined);
+    for (let j = 0; j < asciiWords.length; j++) {
+      const w = asciiWords[j];
+      let arr = asciiWordPostings.get(w);
+      if (!arr) {
+        arr = [];
+        asciiWordPostings.set(w, arr);
+      }
+      arr.push(i);
+    }
   }
 
   // Pre-sorted default order for empty-query calls
@@ -71,9 +154,23 @@ function getSearchIndex(stickers) {
       return (b.sticker.useCount || 0) - (a.sticker.useCount || 0);
     });
 
-  idx = { len: n, rows, bigramPostings, categories, pendingCount, defaultOrder };
+  idx = { len: n, taggedCount, termDf, rows, bigramPostings, asciiWordPostings, categories, pendingCount, defaultOrder };
   INDEX_CACHE.set(stickers, idx);
   return idx;
+}
+
+/**
+ * L1 Soft-IDF template-word attenuation:
+ * Down-weights overly generic keywords (>35% corpus frequency) so distinctive terms rank first.
+ */
+function keywordIdfFactor(index, term) {
+  if (index.taggedCount < 8) return 1;
+  const df = index.termDf.get(term) || 0;
+  if (df === 0) return 1;
+  const ratio = df / index.taggedCount;
+  if (ratio > 0.35) return Math.max(0.3, 1 - (ratio - 0.35) * 1.4);
+  if (ratio <= 0.15) return 1.15;
+  return 1;
 }
 
 function compactSticker(s, formatReply = null) {
@@ -93,7 +190,7 @@ function compactSticker(s, formatReply = null) {
 
 export function searchStickers(
   stickers,
-  { query = '', category = '', limit = 15, includePending = false, formatReply = null } = {},
+  { query = '', category = '', limit = 15, includePending = false, formatReply = null, recentIds = null } = {},
 ) {
   const cap = Math.max(1, Math.min(30, Number(limit) || 15));
   const index = getSearchIndex(stickers);
@@ -102,6 +199,12 @@ export function searchStickers(
   const rawCatL = rawCat.toLowerCase();
   const matchesCat = (r) => !catFilter || r.catL.includes(catFilter) || r.catL.includes(rawCatL);
   const q = String(query || '').trim().toLowerCase();
+  const recentSet =
+    recentIds instanceof Set
+      ? recentIds
+      : Array.isArray(recentIds) && recentIds.length > 0
+        ? new Set(recentIds)
+        : null;
 
   if (!q) {
     let pool = includePending ? index.rows : index.defaultOrder;
@@ -118,65 +221,127 @@ export function searchStickers(
     };
   }
 
-  const terms = q
-    .split(/[\s,，、/+|:：]+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-  const qBigrams = extractBigrams(q);
+  const terms = splitTokens(q);
+  const qIsPureAscii = PURE_ASCII_RE.test(q);
+  const qRequireRight = qIsPureAscii && q.length <= 3;
+  const qIdf = keywordIdfFactor(index, q);
+  const preparedTerms = terms.map((term) => {
+    const isPureAscii = PURE_ASCII_RE.test(term);
+    return {
+      term,
+      isPureAscii,
+      requireRight: isPureAscii && term.length <= 3,
+      idf: keywordIdfFactor(index, term),
+    };
+  });
+  const singleSameTerm = preparedTerms.length === 1 && preparedTerms[0].term === q;
+  const isSingleShortAscii = singleSameTerm && qRequireRight;
+  const allowBigramFallback = !isSingleShortAscii && !preparedTerms.every((pt) => pt.requireRight);
 
-  // Use inverted bigram index when every term is >= 2 chars for sub-0.05ms candidate narrowing!
-  let candidateIndices = null;
-  if (qBigrams.length > 0 && terms.every((t) => t.length >= 2)) {
-    const seen = new Set();
-    for (let i = 0; i < qBigrams.length; i++) {
-      const list = index.bigramPostings.get(qBigrams[i]);
-      if (!list) continue;
-      for (let j = 0; j < list.length; j++) {
-        seen.add(list[j]);
+  // Stage 1: Narrow exact/boundary candidates via rarest posting list per term (O(min_df) instead of O(union_df))
+  let exactCandidates = null; // Array | Set | null (null = scan all rows)
+  if (isSingleShortAscii) {
+    exactCandidates = index.asciiWordPostings.get(q) || [];
+  } else if (preparedTerms.length > 0 && preparedTerms.every((pt) => pt.term.length >= 2)) {
+    const lists = [];
+    for (let t = 0; t < preparedTerms.length; t++) {
+      const pt = preparedTerms[t];
+      if (pt.requireRight) {
+        const list = index.asciiWordPostings.get(pt.term);
+        if (list && list.length > 0) lists.push(list);
+        continue;
       }
+      const tBigrams = extractBigrams(pt.term);
+      let rarest = null;
+      for (let b = 0; b < tBigrams.length; b++) {
+        const list = index.bigramPostings.get(tBigrams[b]);
+        if (!list || list.length === 0) {
+          rarest = null;
+          break;
+        }
+        if (!rarest || list.length < rarest.length) rarest = list;
+      }
+      if (rarest) lists.push(rarest);
     }
-    candidateIndices = seen;
+    if (lists.length === 0) {
+      exactCandidates = [];
+    } else if (lists.length === 1) {
+      exactCandidates = lists[0];
+    } else {
+      const merged = new Set();
+      for (let i = 0; i < lists.length; i++) {
+        const list = lists[i];
+        for (let j = 0; j < list.length; j++) merged.add(list[j]);
+      }
+      exactCandidates = merged;
+    }
   }
 
   const scored = [];
-  const evaluateRow = (r) => {
+  const pushScored = (r, score) => {
+    let total = score + r.boost;
+    if (recentSet) {
+      if (recentSet.has(r.sticker.id)) total *= 0.45;
+      else if ((r.sticker.useCount || 0) === 0) total *= 1.08;
+    }
+    scored.push({ score: total, idx: r.idx, sticker: r.sticker });
+  };
+
+  const evaluateExactRow = (r) => {
     if (!includePending && r.isPending) return;
     if (catFilter && !matchesCat(r)) return;
 
     let score = 0;
-    if (q === r.nameL) score += 140;
-    else if (r.nameL.includes(q)) score += 55;
-    if (r.catL.includes(q)) score += 22;
-    if (r.kwL.includes(q)) score += 30;
+    if (singleSameTerm) {
+      if (q === r.nameL) score += 210;
+      else if (fieldContainsPrepared(r.nameL, q, qIsPureAscii, qRequireRight)) score += 75;
+      if (fieldContainsPrepared(r.catL, q, qIsPureAscii, qRequireRight)) score += 34;
+      if (fieldContainsPrepared(r.kwL, q, qIsPureAscii, qRequireRight)) score += 42 * qIdf;
+    } else {
+      if (q === r.nameL) score += 140;
+      else if (fieldContainsPrepared(r.nameL, q, qIsPureAscii, qRequireRight)) score += 55;
+      if (fieldContainsPrepared(r.catL, q, qIsPureAscii, qRequireRight)) score += 22;
+      if (fieldContainsPrepared(r.kwL, q, qIsPureAscii, qRequireRight)) score += 30 * qIdf;
 
-    for (let t = 0; t < terms.length; t++) {
-      const term = terms[t];
-      if (term === r.nameL) score += 70;
-      else if (r.nameL.includes(term)) score += 20;
-      if (r.catL.includes(term)) score += 12;
-      if (r.kwL.includes(term)) score += 12;
-    }
-
-    if (score === 0 && qBigrams.length > 0) {
-      let overlap = 0;
-      for (let b = 0; b < qBigrams.length; b++) {
-        if (r.combined.includes(qBigrams[b])) overlap++;
+      for (let t = 0; t < preparedTerms.length; t++) {
+        const pt = preparedTerms[t];
+        if (pt.term === r.nameL) score += 70;
+        else if (fieldContainsPrepared(r.nameL, pt.term, pt.isPureAscii, pt.requireRight)) score += 20;
+        if (fieldContainsPrepared(r.catL, pt.term, pt.isPureAscii, pt.requireRight)) score += 12;
+        if (fieldContainsPrepared(r.kwL, pt.term, pt.isPureAscii, pt.requireRight)) score += 12 * pt.idf;
       }
-      if (overlap > 0) score += overlap * 6;
     }
 
-    if (score > 0) {
-      scored.push({ score: score + r.boost, idx: r.idx, sticker: r.sticker });
-    }
+    if (score > 0) pushScored(r, score);
   };
 
-  if (candidateIndices) {
-    for (const idx of candidateIndices) {
-      evaluateRow(index.rows[idx]);
-    }
+  if (exactCandidates === null) {
+    for (let i = 0; i < index.rows.length; i++) evaluateExactRow(index.rows[i]);
+  } else if (Array.isArray(exactCandidates)) {
+    for (let i = 0; i < exactCandidates.length; i++) evaluateExactRow(index.rows[exactCandidates[i]]);
   } else {
-    for (let i = 0; i < index.rows.length; i++) {
-      evaluateRow(index.rows[i]);
+    for (const idx of exactCandidates) evaluateExactRow(index.rows[idx]);
+  }
+
+  // Stage 2: Lazy bigram soft fallback only when exact/boundary search found nothing
+  if (scored.length === 0 && allowBigramFallback) {
+    const qBigrams = extractBigrams(q);
+    if (qBigrams.length > 0) {
+      const overlapCounts = new Map();
+      for (let b = 0; b < qBigrams.length; b++) {
+        const list = index.bigramPostings.get(qBigrams[b]);
+        if (!list) continue;
+        for (let j = 0; j < list.length; j++) {
+          const rowIdx = list[j];
+          overlapCounts.set(rowIdx, (overlapCounts.get(rowIdx) || 0) + 1);
+        }
+      }
+      for (const [rowIdx, overlap] of overlapCounts) {
+        const r = index.rows[rowIdx];
+        if (!includePending && r.isPending) continue;
+        if (catFilter && !matchesCat(r)) continue;
+        pushScored(r, overlap * 6);
+      }
     }
   }
 
