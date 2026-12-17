@@ -2,7 +2,7 @@
   "name": "agy-stickers",
   "version": "1.0.0",
   "description": "Zero-image-token personal sticker studio and MCP App plugin for Antigravity, with zero-tool-call instant palette hooks, zero-API-key cinema-filmstrip vision tagging, 4-stage pixel cross-verification dedup, and optional desktop UI enhancement.",
-  "author": "Vortex",
+  "author": "Vort3x",
   "type": "module",
   "license": "MIT",
   "homepage": "https://github.com/Vort3x-k/agy-stickers#readme",

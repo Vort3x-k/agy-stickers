@@ -82,7 +82,7 @@ https://github.com/user-attachments/assets/efae575d-650f-4a4f-8c04-2d2cd7e15ba5
 3. 向导会先装好官方核心插件（不修改客户端任何文件），再询问是否一并启用可选的「桌面 UI 增强」。输入 `Y` 回车即可全套配齐，输入 `N` 则保持 100% 零修改纯官方版。
 4. 在 Antigravity 插件管理确认启用 **AGY Stickers 个人表情库**，从侧边栏 `+` 菜单打开 **个人表情库** 即可使用。
 
-> 卸载同理：双击 `uninstall.bat`（Windows）或执行 `./uninstall.sh`（macOS / Linux）。向导会自动检测是否装过桌面增强并按字节无损还原 `app.asar`，同时安全保留你在 `~/.gemini/antigravity/plugin_data/agy-stickers/` 里的个人图库。
+> 卸载同理：双击 `uninstall.bat`（Windows）或执行 `./uninstall.sh`（macOS / Linux）。向导会按字节无损还原可选桌面增强（若已启用），并询问是否连同删除 `~/.gemini/antigravity/plugin_data/agy-stickers/` 里的本地图库与索引（**默认一路回车彻底清空零残留**；如需保留个人图库，在最后一步输入 `N` 即可）。
 
 ### 方式二：从源码构建
 
@@ -98,7 +98,7 @@ node dist/cli.mjs install --interactive
 
 ## 导入个人梗图与打标
 
-首次安装会在空图库里放置 1 张原创引导贴纸（`快传你的图!`，删除后不会再次自动生成），工作台右上角菜单也内置了 4 张原创 CC0 示例图供直接试用。
+首次安装会在空图库里放置 1 张原创引导贴纸（`快传你的图!`，`by Vort3x`，删除后不会再次自动生成），工作台右上角菜单也内置了 4 张原创 CC0 示例图供直接试用。
 
 导入自己的梗图库有三种方式：
 

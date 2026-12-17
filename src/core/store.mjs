@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { normalizeCategoryKey, normalizeLang } from './i18n.mjs';
 
 export const SCHEMA_VERSION = 1;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MiB per sticker
@@ -100,7 +101,7 @@ export function sanitizeName(raw) {
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) {
-    throw new Error('表情名称不能为空');
+    throw new Error('Sticker name cannot be empty');
   }
   if (cleaned.length > 32) {
     return cleaned.slice(0, 32).trim();
@@ -230,7 +231,7 @@ export class StickerStore {
     return {
       schemaVersion: SCHEMA_VERSION,
       updatedAt: new Date().toISOString(),
-      prefs: { surface: 'auto', density: 'cozy', clickMode: 'attach' },
+      prefs: { surface: 'auto', density: 'cozy', clickMode: 'attach', lang: 'auto' },
       stickers: [],
     };
   }
@@ -241,6 +242,7 @@ export class StickerStore {
       surface: 'auto',
       density: 'cozy',
       clickMode: 'attach',
+      lang: 'auto',
       ...(doc.prefs || {}),
     };
   }
@@ -248,13 +250,18 @@ export class StickerStore {
   savePrefs(partial = {}) {
     return withFileLockSync(this.lockPath, () => {
       const doc = this.readIndex({ fresh: true });
-      doc.prefs = {
+      const next = {
         surface: 'auto',
         density: 'cozy',
         clickMode: 'attach',
+        lang: 'auto',
         ...(doc.prefs || {}),
         ...partial,
       };
+      if (partial.lang !== undefined) {
+        next.lang = normalizeLang(partial.lang);
+      }
+      doc.prefs = next;
       this._writeIndex(doc);
       return doc.prefs;
     });
@@ -519,13 +526,13 @@ export class StickerStore {
           } = item;
 
           if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
-            throw new Error('图片数据为空');
+            throw new Error('Image buffer is empty');
           }
           if (buffer.length > MAX_IMAGE_BYTES) {
-            throw new Error(`单张表情不能超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MiB`);
+            throw new Error(`Sticker exceeds maximum size of ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MiB`);
           }
           const ext = meta.ext || detectImageFormat(buffer);
-          if (!ext) throw new Error('仅支持 PNG、JPEG、GIF 或 WebP 图片格式');
+          if (!ext) throw new Error('Only PNG, JPEG, GIF, and WebP images are supported');
 
           const hash = item.hash || sha256Hex(buffer);
           if (dedupeByHash && existingByHash.has(hash)) {
@@ -533,7 +540,7 @@ export class StickerStore {
             continue;
           }
 
-          let finalName = sanitizeName(name || (autoRename ? `表情_${hash.slice(0, 6)}` : ''));
+          let finalName = sanitizeName(name || (autoRename ? `sticker_${hash.slice(0, 6)}` : ''));
           const sameName = existingByName.get(finalName.toLowerCase());
           if (sameName) {
             if (!autoRename) {
@@ -541,7 +548,7 @@ export class StickerStore {
                 duplicates.push(sameName);
                 continue;
               }
-              throw new Error(`已存在同名表情「${finalName}」，请换个名称`);
+              throw new Error(`Sticker name "${finalName}" already exists`);
             }
             let allocated = null;
             for (let i = 2; i < 10000; i++) {
@@ -568,7 +575,7 @@ export class StickerStore {
           const record = {
             id: uniqueId,
             name: finalName,
-            category: String(category || '日常反应').trim().slice(0, 40) || '日常反应',
+            category: normalizeCategoryKey(category || '日常反应'),
             keywords: String(keywords || '').trim().slice(0, 500),
             hash,
             dhash: meta.dhash || null,
@@ -616,7 +623,7 @@ export class StickerStore {
       const key = String(identifier ?? '').trim().replace(/^:+|:+$/g, '');
       const idx = doc.stickers.findIndex((s) => s.id === key || s.name === key);
       if (idx === -1) {
-        throw new Error(`未找到表情「${key}」`);
+        throw new Error(`Sticker not found: "${key}"`);
       }
       const cur = doc.stickers[idx];
       const oldName = cur.name;
@@ -629,14 +636,14 @@ export class StickerStore {
             (s) => s.id !== cur.id && s.name.toLowerCase() === targetName.toLowerCase(),
           );
           if (conflict) {
-            throw new Error(`已存在名为「${targetName}」的表情，请换一个暗号名`);
+            throw new Error(`Sticker name "${targetName}" already exists`);
           }
         }
       }
 
       const targetCat =
         category !== undefined
-          ? String(category).trim().slice(0, 40) || '日常反应'
+          ? normalizeCategoryKey(category)
           : cur.category;
       const targetKw =
         keywords !== undefined ? String(keywords).trim().slice(0, 500) : cur.keywords;
@@ -666,7 +673,7 @@ export class StickerStore {
         const key = String(item?.id || item?.name || '').trim().replace(/^:+|:+$/g, '');
         const rec = doc.stickers.find((s) => s.id === key || s.name === key);
         if (!rec) {
-          errors.push(`未找到条目: ${key}`);
+          errors.push(`Sticker not found: ${key}`);
           continue;
         }
         try {
@@ -674,7 +681,7 @@ export class StickerStore {
             rec.name = this._allocateUniqueName(doc.stickers, item.name, rec.id);
           }
           if (item.category && String(item.category).trim()) {
-            rec.category = String(item.category).trim().slice(0, 40);
+            rec.category = normalizeCategoryKey(item.category);
           }
           if (item.keywords !== undefined) {
             rec.keywords = String(item.keywords).trim().slice(0, 500);
@@ -817,7 +824,7 @@ export class StickerStore {
         id: `stk_${hash.slice(0, 12)}`,
         name: '快传你的图',
         category: '日常反应',
-        keywords: '欢迎 新手引导 占位 示例 提示 导入 传图 个人表情库 开箱',
+        keywords: '欢迎 新手引导 占位 示例 提示 导入 传图 个人表情库 开箱 welcome starter',
         hash,
         dhash: null,
         ext,

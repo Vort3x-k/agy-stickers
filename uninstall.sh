@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-echo "[AGY Stickers] Uninstalling plugin (data kept)..."
+echo "[AGY Stickers] Launching uninstaller..."
 if ! command -v node >/dev/null 2>&1; then
   echo "[ERROR] Node.js 18+ is required. Please install Node.js from https://nodejs.org/" >&2
   exit 1

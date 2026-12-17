@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul 2>&1
-echo [AGY Stickers] Uninstalling plugin (data kept)...
+echo [AGY Stickers] Launching uninstaller...
 where node >nul 2>&1
 if errorlevel 1 (
   echo [ERROR] Node.js 18+ is required. Please install Node.js from https://nodejs.org/

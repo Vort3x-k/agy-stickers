@@ -82,7 +82,7 @@ Prerequisites: Antigravity Desktop (with MCP Apps support) and Node.js `18.18+` 
 3. The wizard installs the official core plugin first (zero edits to Antigravity files), then asks whether to enable the optional Desktop UI enhancement. Press `Y` to enable both, or `N` to stay on the 100% unmodified official core plugin.
 4. Confirm **AGY Stickers** is enabled in Antigravity's Plugins Manager and open **个人表情库** from the sidebar `+` menu.
 
-> Uninstalling works the same way: double-click `uninstall.bat` (Windows) or run `./uninstall.sh` (macOS / Linux). The wizard detects if the optional desktop enhancement is active and restores `app.asar` byte-for-byte while safely keeping your personal library under `~/.gemini/antigravity/plugin_data/agy-stickers/`.
+> Uninstalling works the same way: double-click `uninstall.bat` (Windows) or run `./uninstall.sh` (macOS / Linux). The wizard restores `app.asar` byte-for-byte if the optional desktop enhancement is active, then asks whether to remove `~/.gemini/antigravity/plugin_data/agy-stickers/` (**defaults to a clean wipe when pressing Enter** so no leftover files remain; enter `N` to keep your personal memes).
 
 ### Option B: Build from Source
 
@@ -98,7 +98,7 @@ For non-interactive installs in scripts or CI, run `node dist/cli.mjs install`. 
 
 ## Importing & Tagging Memes
 
-Fresh empty installs place one original starter placeholder sticker (`by Vortex`, never resurrected once deleted), and the Studio top-right menu includes 4 original CC0 demo stickers for testing right away.
+Fresh empty installs place one original starter placeholder sticker (`by Vort3x`, never resurrected once deleted), and the Studio top-right menu includes 4 original CC0 demo stickers for testing right away.
 
 Three ways to import your own meme collection:
 
