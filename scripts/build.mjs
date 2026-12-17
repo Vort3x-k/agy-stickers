@@ -7,6 +7,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+const VERSION_DEFINE = { __APP_VERSION__: JSON.stringify(PKG_VERSION) };
 
 fs.mkdirSync(DIST, { recursive: true });
 
@@ -24,6 +26,7 @@ await esbuild.build({
   target: 'node18',
   minify: true,
   treeShaking: true,
+  define: VERSION_DEFINE,
   banner: { js: ESM_CJS_BANNER },
 });
 
@@ -37,6 +40,7 @@ await esbuild.build({
   target: 'node18',
   minify: true,
   treeShaking: true,
+  define: VERSION_DEFINE,
   banner: { js: ESM_CJS_BANNER },
 });
 

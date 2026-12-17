@@ -1,0 +1,270 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { PNG } from 'pngjs';
+import { StickerStore } from '../src/core/store.mjs';
+import { APP_VERSION } from '../src/core/version.mjs';
+import { SERVER_INFO } from '../src/mcp/server.mjs';
+import { buildMainBridgeSnippet } from '../src/desktop/bridge.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const nodeRequire = createRequire(import.meta.url);
+
+function makePng(r, g, b) {
+  const png = new PNG({ width: 12, height: 12 });
+  for (let i = 0; i < png.data.length; i += 4) {
+    png.data[i] = r;
+    png.data[i + 1] = g;
+    png.data[i + 2] = b;
+    png.data[i + 3] = 255;
+  }
+  return PNG.sync.write(png);
+}
+
+test('Desktop IPC bridge rejects remote origins, subframes, and missing senders while allowing loopback mainFrame', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-bridge-'));
+  const watchers = [];
+  try {
+    const store = new StickerStore(tmpDir);
+    const { sticker } = store.addSticker({
+      buffer: makePng(220, 80, 60),
+      name: 'red_ok',
+      category: '点赞收到',
+      keywords: 'ok nice',
+      pendingTag: false,
+    });
+
+    const handlers = new Map();
+    const mockElectron = {
+      ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
+      BrowserWindow: { getAllWindows: () => [] },
+    };
+    const wrappedFs = {
+      ...fs,
+      watch: (...args) => {
+        const w = fs.watch(...args);
+        watchers.push(w);
+        return w;
+      },
+    };
+    const sandboxGlobal = {};
+    const sandbox = {
+      global: sandboxGlobal,
+      process: { pid: process.pid, env: { AGY_STICKERS_DATA: tmpDir }, kill: process.kill.bind(process) },
+      setTimeout,
+      clearTimeout,
+      Buffer,
+      Int32Array,
+      SharedArrayBuffer,
+      Atomics,
+      Map,
+      Set,
+      Date,
+      Math,
+      JSON,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      Error,
+      parseInt,
+      require: (id) => {
+        if (id === 'electron') return mockElectron;
+        if (id === 'node:fs' || id === 'fs') return wrappedFs;
+        return nodeRequire(id);
+      },
+    };
+
+    const snippet = buildMainBridgeSnippet({ dataDir: tmpDir });
+    vm.runInNewContext(snippet, sandbox);
+
+    for (const ch of ['agy-stickers:list', 'agy-stickers:prefs', 'agy-stickers:media', 'agy-stickers:media-batch', 'agy-stickers:pin']) {
+      assert.equal(typeof handlers.get(ch), 'function', `Expected handler registered for ${ch}`);
+    }
+
+    const mainFrameLocal = { url: 'http://127.0.0.1:42000/chat' };
+    const subFrameLocal = { url: 'http://127.0.0.1:42000/iframe' };
+    const evilFrame = { url: 'https://evil.example/steal' };
+
+    const trustedEvt = { senderFrame: mainFrameLocal, sender: { mainFrame: mainFrameLocal } };
+    const subframeEvt = { senderFrame: subFrameLocal, sender: { mainFrame: mainFrameLocal } };
+    const evilEvt = { senderFrame: evilFrame, sender: { mainFrame: evilFrame } };
+    const missingEvt = {};
+
+    const toHost = (v) => JSON.parse(JSON.stringify(v));
+
+    // Untrusted callers must be blocked across all 5 channels
+    for (const badEvt of [subframeEvt, evilEvt, missingEvt]) {
+      assert.deepEqual(toHost(handlers.get('agy-stickers:list')(badEvt)), []);
+      assert.deepEqual(toHost(handlers.get('agy-stickers:prefs')(badEvt)), {});
+      assert.equal(handlers.get('agy-stickers:media')(badEvt, { hash: sticker.hash, ext: sticker.ext }), null);
+      assert.deepEqual(
+        toHost(handlers.get('agy-stickers:media-batch')(badEvt, { items: [{ hash: sticker.hash, ext: sticker.ext }] })),
+        {},
+      );
+      assert.equal(handlers.get('agy-stickers:pin')(badEvt, { id: sticker.id }), false);
+    }
+
+    // Trusted loopback mainFrame succeeds on all 5 channels
+    const list = toHost(handlers.get('agy-stickers:list')(trustedEvt));
+    assert.equal(list.length, 1);
+    assert.equal(list[0].name, 'red_ok');
+
+    const dataUrl = handlers.get('agy-stickers:media')(trustedEvt, { hash: sticker.hash, ext: sticker.ext });
+    assert.ok(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png;base64,'));
+
+    const batch = toHost(handlers.get('agy-stickers:media-batch')(trustedEvt, { items: [{ hash: sticker.hash, ext: sticker.ext }] }));
+    assert.ok(batch[`${sticker.hash}.${sticker.ext}`]?.startsWith('data:image/png;base64,'));
+
+    const pinnedNow = handlers.get('agy-stickers:pin')(trustedEvt, { id: sticker.id });
+    assert.equal(pinnedNow, true);
+    assert.equal(store.readIndex({ fresh: true }).stickers[0].pinned, true);
+  } finally {
+    for (const w of watchers) {
+      try { w.close(); } catch {}
+    }
+    try { fs.unwatchFile(path.join(tmpDir, 'library.json')); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('StickerStore.doctor read-only mode never touches disk and flags all anomaly classes accurately', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-doc-ro-'));
+  try {
+    // 1. Non-existent data dir stays absent in read-only mode
+    const missingDir = path.join(tmpRoot, 'never-created');
+    const emptyReport = new StickerStore(missingDir, { createDirs: false }).doctor({ repair: false });
+    assert.equal(emptyReport.healthy, true);
+    assert.equal(emptyReport.issueCount, 0);
+    assert.equal(fs.existsSync(missingDir), false);
+
+    // 2. Dirty library with every anomaly class
+    const dataDir = path.join(tmpRoot, 'dirty');
+    const store = new StickerStore(dataDir);
+    const { sticker: validA } = store.addSticker({ buffer: makePng(10, 200, 10), name: 'alpha', pendingTag: false });
+    const { sticker: validB } = store.addSticker({ buffer: makePng(20, 40, 220), name: 'beta', pendingTag: false });
+    const { sticker: broken } = store.addSticker({ buffer: makePng(200, 200, 10), name: 'ghost', pendingTag: false });
+
+    // Remove ghost's media file -> broken media link
+    fs.unlinkSync(store.mediaPathFor(broken));
+    // Drop an orphan image in media/
+    fs.writeFileSync(path.join(store.mediaDir, 'deadbeef.png'), makePng(99, 99, 99));
+    // Write a stale fingerprint
+    store.writeFingerprints({ [validA.hash]: { dhash: '0'.repeat(32) }, stale_hash_1234: { dhash: 'f'.repeat(32) } });
+    // Leave a leftover temp sheet in batches/
+    fs.writeFileSync(path.join(store.batchesDir, 'sheet_stale_test.png'), makePng(1, 2, 3));
+    // Corrupt metadata in library.json: duplicate name + duplicate id + invalid colon name
+    const doc = store.readIndex({ fresh: true });
+    const recB = doc.stickers.find((s) => s.id === validB.id);
+    recB.id = validA.id;
+    recB.name = 'alpha:bad';
+    const rawBefore = JSON.stringify(doc, null, 2);
+    fs.writeFileSync(store.indexPath, rawBefore, 'utf8');
+
+    const report = new StickerStore(dataDir, { createDirs: false }).doctor({ repair: false });
+    assert.equal(report.healthy, false);
+    assert.equal(report.repaired, false);
+    assert.equal(report.backupPath, null);
+    assert.equal(report.issues.missingMedia.length, 1);
+    assert.equal(report.issues.orphanMedia.length, 1);
+    assert.equal(report.issues.staleFingerprints.length, 1);
+    assert.equal(report.issues.duplicateIds.length, 1);
+    assert.equal(report.issues.invalidNames.length, 1);
+    assert.equal(report.issues.staleBatches.length, 1);
+    // Read-only run must NOT mutate library.json or delete orphan files
+    assert.equal(fs.readFileSync(store.indexPath, 'utf8'), rawBefore);
+    assert.equal(fs.existsSync(path.join(store.mediaDir, 'deadbeef.png')), true);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('StickerStore.doctor({ repair: true }) backs up library.json, fixes anomalies safely, and keeps all valid stickers', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-doc-fix-'));
+  try {
+    const store = new StickerStore(tmpDir);
+    const { sticker: validA } = store.addSticker({ buffer: makePng(10, 200, 10), name: 'same_name', pendingTag: false });
+    const { sticker: validB } = store.addSticker({ buffer: makePng(20, 40, 220), name: 'temp_b', pendingTag: false });
+    const { sticker: broken } = store.addSticker({ buffer: makePng(200, 200, 10), name: 'missing_pic', pendingTag: false });
+
+    fs.unlinkSync(store.mediaPathFor(broken));
+    fs.writeFileSync(path.join(store.mediaDir, 'orphan_extra.png'), makePng(55, 66, 77));
+    store.writeFingerprints({ [validA.hash]: { dhash: '0'.repeat(32) }, obsolete_hash: { dhash: '1'.repeat(32) } });
+    fs.writeFileSync(path.join(store.batchesDir, 'sheet_leftover.png'), makePng(4, 5, 6));
+
+    // Introduce duplicate name & duplicate id on validB
+    const doc = store.readIndex({ fresh: true });
+    const recB = doc.stickers.find((s) => s.id === validB.id);
+    recB.id = validA.id;
+    recB.name = 'same_name';
+    const rawBefore = JSON.stringify(doc, null, 2);
+    fs.writeFileSync(store.indexPath, rawBefore, 'utf8');
+
+    const res = store.doctor({ repair: true });
+    assert.equal(res.healthy, true);
+    assert.equal(res.repaired, true);
+    assert.ok(res.backupPath && fs.existsSync(res.backupPath), 'Backup must be written before modifying library.json');
+    assert.equal(fs.readFileSync(res.backupPath, 'utf8'), rawBefore);
+    assert.equal(res.repairedCounts.removedBrokenEntries, 1);
+    assert.equal(res.repairedCounts.removedOrphanMedia, 1);
+    assert.equal(res.repairedCounts.prunedFingerprints, 1);
+    assert.equal(res.repairedCounts.fixedMetadata, 1);
+    assert.equal(res.repairedCounts.cleanedBatches, 1);
+
+    // Both valid stickers MUST still be intact with distinct IDs and names
+    const after = store.readIndex({ fresh: true });
+    assert.equal(after.stickers.length, 2);
+    assert.notEqual(after.stickers[0].id, after.stickers[1].id);
+    assert.notEqual(after.stickers[0].name, after.stickers[1].name);
+    assert.equal(fs.existsSync(store.mediaPathFor(after.stickers[0])), true);
+    assert.equal(fs.existsSync(store.mediaPathFor(after.stickers[1])), true);
+    assert.equal(fs.existsSync(path.join(store.mediaDir, 'orphan_extra.png')), false);
+    assert.equal(fs.existsSync(path.join(store.batchesDir, 'sheet_leftover.png')), false);
+    assert.deepEqual(Object.keys(store.readFingerprints()), [validA.hash]);
+
+    // Second read-only check must now be 100% healthy
+    const verify = store.doctor({ repair: false });
+    assert.equal(verify.healthy, true);
+    assert.equal(verify.issueCount, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Single-source APP_VERSION stays synced across package.json, plugin.json, MCP server, and built CLI help + doctor CLI', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const plugin = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugin.json'), 'utf8'));
+
+  assert.equal(APP_VERSION, pkg.version);
+  assert.equal(plugin.version, pkg.version);
+  assert.equal(SERVER_INFO.version, pkg.version);
+
+  const cliPath = path.join(ROOT, 'dist', 'cli.mjs');
+  for (const lang of ['en', 'zh']) {
+    const out = execFileSync(process.execPath, [cliPath, '--help', '--lang', lang], { encoding: 'utf8' });
+    assert.ok(out.includes(`v${pkg.version}`), `CLI --help (${lang}) must display v${pkg.version}`);
+    assert.ok(!out.includes('v1.0.1'), `CLI --help (${lang}) must not contain stale v1.0.1`);
+    assert.ok(out.includes('doctor [--repair]'), `CLI --help (${lang}) must list doctor command`);
+  }
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-cli-doc-'));
+  try {
+    const coldDataDir = path.join(tmpRoot, 'cold-empty');
+    const jsonOut = execFileSync(process.execPath, [cliPath, 'doctor', '--data-dir', coldDataDir], { encoding: 'utf8' });
+    const parsed = JSON.parse(jsonOut);
+    assert.equal(parsed.healthy, true);
+    assert.equal(parsed.issueCount, 0);
+    assert.equal(fs.existsSync(coldDataDir), false, 'Read-only CLI doctor must not create non-existent dataDir');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

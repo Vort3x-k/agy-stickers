@@ -187,7 +187,7 @@ agy-stickers/
 ```
 
 - **纯本地存储与零密钥落盘**：全部原图、索引 `library.json` 与视觉指纹 `fingerprints.json` 只保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测、无云端上传。外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描用户磁盘配置文件，也绝不将任何 Key 写入硬盘或导出包。
-- **双层安全隔离**：核心插件（`dist/server.mjs` 约 139 KB）不触碰客户端任何文件，也不会后台拉起常驻子进程。只有当你在安装向导里明确同意启用「桌面 UI 增强」时，才会向本地 `resources/app.asar` 写入隔离块并重算 SHA-256 块校验；卸载时按字节完整移除。
+- **双层安全隔离**：核心插件（`dist/server.mjs` 约 152 KB）不触碰客户端任何文件，也不会后台拉起常驻子进程。只有当你在安装向导里明确同意启用「桌面 UI 增强」时，才会向本地 `resources/app.asar` 写入隔离块并重算 SHA-256 块校验；卸载时按字节完整移除。
 
 ## 现状与已知限制
 

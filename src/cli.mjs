@@ -5,6 +5,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { detectSystemLang } from './core/i18n.mjs';
+import { APP_VERSION } from './core/version.mjs';
 import { StickerStore, resolveDataDir } from './core/store.mjs';
 import { exportStickerPack, importLocalFolder, importStickerPack } from './core/pack.mjs';
 import { runByokAutoTag } from './core/vlm.mjs';
@@ -50,7 +51,7 @@ const CLI_TEXT = {
     desktopAlreadyStock: (t) => `[AGY Stickers] Client app.asar is already stock: ${t}`,
     qPurgeData: (d) => `\nAlso remove your local sticker library & index at ${d}? (Default: Y clean wipe; enter N to keep your memes) [Y/n]: `,
     batchProgress: ({ batch, totalBatches, count }) => `[auto-tag] Tagging batch ${batch}/${totalBatches} (${count} sticker(s))...`,
-    help: `AGY Stickers CLI v1.0.1 (MIT License · by Vort3x)
+    help: `AGY Stickers CLI v${APP_VERSION} (MIT License · by Vort3x)
 
 Usage:
   node dist/cli.mjs install [--interactive] [--core-only] [--lang en|zh] [--dir <path>]
@@ -60,6 +61,7 @@ Usage:
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
   node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--lang en|zh]
+  node dist/cli.mjs doctor [--repair] [--data-dir <dir>]
   node dist/cli.mjs stats [--data-dir <dir>]
 `,
   },
@@ -100,7 +102,7 @@ Usage:
     desktopAlreadyStock: (t) => `[AGY Stickers] 客户端已是原版状态: ${t}`,
     qPurgeData: (d) => `\n是否连同删除本地图库与索引目录 (${d})？(默认回车彻底清空不留垃圾；如需保留请输入 N) [Y/n]: `,
     batchProgress: ({ batch, totalBatches, count }) => `[auto-tag] 正在识别第 ${batch}/${totalBatches} 批（${count} 张）…`,
-    help: `AGY Stickers CLI v1.0.1 (MIT License · by Vort3x)
+    help: `AGY Stickers CLI v${APP_VERSION} (MIT License · by Vort3x)
 
 用法:
   node dist/cli.mjs install [--interactive] [--core-only] [--lang en|zh] [--dir <path>]
@@ -110,6 +112,7 @@ Usage:
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
   node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--lang en|zh]
+  node dist/cli.mjs doctor [--repair] [--data-dir <dir>]
   node dist/cli.mjs stats [--data-dir <dir>]
 `,
   },
@@ -384,6 +387,14 @@ async function main() {
     if (sub === 'status') return printJson(statusDesktop({ target, dataDir }));
     if (sub === 'watch') return void watchUntilUnlocked({ target, dataDir });
     throw new Error(`Unknown desktop subcommand: ${sub}`);
+  }
+
+  if (cmd === 'doctor') {
+    const repair = Boolean(flags.repair);
+    const report = new StickerStore(dataDir, { createDirs: repair }).doctor({ repair });
+    printJson(report);
+    if (!report.healthy) process.exitCode = 1;
+    return;
   }
 
   const store = new StickerStore(dataDir);

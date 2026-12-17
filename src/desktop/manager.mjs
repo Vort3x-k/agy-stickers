@@ -191,34 +191,6 @@ export function statusDesktop({ target, dataDir } = {}) {
   return { found: true, target: asarPath, enabledInState: Boolean(state?.enabled), ...probeAsarCompatibility(fs.readFileSync(asarPath)) };
 }
 
-export function autoSyncOnStart({ dataDir, cliEntryPath } = {}) {
-  const state = readDesktopState(dataDir);
-  if (!state || state.enabled !== true || !state.target || !fs.existsSync(state.target)) return 'disabled';
-  const probe = probeAsarCompatibility(fs.readFileSync(state.target));
-  if (!probe.compatible) return 'incompatible';
-  if (probe.installed) return 'ok';
-
-  if (isAntigravityRunning()) {
-    if (cliEntryPath && fs.existsSync(cliEntryPath)) {
-      spawn(process.execPath, [cliEntryPath, 'desktop', 'watch', '--target', state.target], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      }).unref();
-    }
-    process.stderr.write('[agy-stickers] Client update detected; will re-apply desktop enhancement once Antigravity exits.\n');
-    return 'watching';
-  }
-
-  try {
-    applyDesktopAction('install', { target: state.target, dataDir });
-    process.stderr.write('[agy-stickers] Client update detected; re-applied desktop enhancement (active on next launch).\n');
-    return 'repatched';
-  } catch {
-    return 'locked';
-  }
-}
-
 export function watchUntilUnlocked({ target, dataDir, intervalMs = 2500, timeoutMs = 6 * 3600 * 1000 } = {}) {
   const state = readDesktopState(dataDir);
   const asarPath = findAntigravityAsar(target || state?.target);

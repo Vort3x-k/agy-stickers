@@ -25,10 +25,11 @@ import {
   stageStickerCandidate,
 } from '../core/pack.mjs';
 import { listByokVisionModels, runByokTagBatch, sanitizeErrorSnippet } from '../core/vlm.mjs';
+import { APP_VERSION } from '../core/version.mjs';
 
 export const APP_URI = 'ui://agy-stickers/studio.html';
 export const APP_MIME = 'text/html;profile=mcp-app';
-export const SERVER_INFO = { name: 'agy-stickers', version: '1.1.0' };
+export const SERVER_INFO = { name: 'agy-stickers', version: APP_VERSION };
 export const PROTOCOL_VERSION = '2025-03-26';
 
 const __filename = fileURLToPath(import.meta.url);

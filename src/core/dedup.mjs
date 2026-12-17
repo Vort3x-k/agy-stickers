@@ -346,8 +346,8 @@ export function verifyDuplicateFingerprints(fpA, fpB, thresholds = DEFAULT_DEDUP
 }
 
 /**
- * Indexed in-memory deduplicator using multi-band LSH-like buckets + fast 32-bit dHash
- * + full pixel cross-verification. Rejects 99%+ of distinct pairs in nanoseconds.
+ * In-memory deduplicator using fast short-circuit pre-filters (SHA-256, animation flag,
+ * aspect ratio, 32-bit SWAR dHash) followed by full 16x16 pixel cross-verification.
  */
 export class DedupIndex {
   constructor(initialFingerprints = [], thresholds = DEFAULT_DEDUP_THRESHOLDS) {

@@ -187,7 +187,7 @@ agy-stickers/
 ```
 
 - **Local-only storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay strictly under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry and no cloud uploads. Optional BYOK APIs strictly read standard environment variables (`GEMINI_API_KEY` / `OPENAI_API_KEY`) or use memory-only session keys in Studio — never scanning arbitrary files on disk and never persisting keys into `library.json` or exported packs.
-- **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~139 KB) never touches client files and spawns no background daemons. Only when you explicitly confirm enabling the optional Desktop UI enhancement during setup does it inject an isolated block into `resources/app.asar` and recompute Electron SHA-256 block integrity hashes; uninstall removes that block byte-for-byte.
+- **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~152 KB) never touches client files and spawns no background daemons. Only when you explicitly confirm enabling the optional Desktop UI enhancement during setup does it inject an isolated block into `resources/app.asar` and recompute Electron SHA-256 block integrity hashes; uninstall removes that block byte-for-byte.
 
 ## Status & Limitations
 

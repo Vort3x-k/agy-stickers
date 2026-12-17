@@ -184,7 +184,7 @@ function allocateUniqueNameFromLookup(hasLower, baseName) {
 }
 
 export class StickerStore {
-  constructor(dataDir) {
+  constructor(dataDir, { createDirs = true } = {}) {
     this.dataDir = resolveDataDir(dataDir);
     this.indexPath = path.join(this.dataDir, 'library.json');
     this.fingerprintsPath = path.join(this.dataDir, 'fingerprints.json');
@@ -197,7 +197,7 @@ export class StickerStore {
     this._mediaLruBytes = 0;
     this._pendingUsage = new Map();
     this._usageTimer = null;
-    this._ensureDirs();
+    if (createDirs) this._ensureDirs();
   }
 
   _ensureDirs() {
@@ -774,6 +774,237 @@ export class StickerStore {
   stats() {
     const s = this._loadCache().stats;
     return { ...s, categories: { ...s.categories } };
+  }
+
+  /**
+   * Audits library health (broken media links, orphan media files, stale fingerprints,
+   * duplicate/invalid metadata, leftover temp sheets). In read-only mode (default), never touches disk.
+   * With `repair: true`, backs up library.json before writing and NEVER deletes valid user stickers.
+   */
+  doctor({ repair = false } = {}) {
+    const runAudit = () => {
+      const hasIndex = fs.existsSync(this.indexPath);
+      const hasMediaDir = fs.existsSync(this.mediaDir);
+      const hasFps = fs.existsSync(this.fingerprintsPath);
+      const hasBatchesDir = fs.existsSync(this.batchesDir);
+
+      if (!hasIndex && !hasMediaDir && !hasFps && !hasBatchesDir) {
+        return {
+          healthy: true,
+          hadIssues: false,
+          repaired: false,
+          dataDir: this.dataDir,
+          totalStickers: 0,
+          issueCount: 0,
+          issues: {
+            missingMedia: [],
+            orphanMedia: [],
+            staleFingerprints: [],
+            duplicateNames: [],
+            duplicateIds: [],
+            invalidNames: [],
+            staleBatches: [],
+          },
+          repairedCounts: {
+            removedBrokenEntries: 0,
+            removedOrphanMedia: 0,
+            prunedFingerprints: 0,
+            fixedMetadata: 0,
+            cleanedBatches: 0,
+          },
+          backupPath: null,
+        };
+      }
+
+      const doc = hasIndex ? this.readIndex({ fresh: true }) : this._emptyIndex();
+      const stickers = Array.isArray(doc.stickers) ? doc.stickers : [];
+
+      const missingMedia = [];
+      const duplicateNames = [];
+      const duplicateIds = [];
+      const invalidNames = [];
+      const keptStickers = [];
+      const seenIds = new Set();
+      const seenNamesLower = new Set();
+
+      for (const s of stickers) {
+        let safeFile = '';
+        let mediaExists = false;
+        try {
+          safeFile = this._safeMediaFilename(s);
+          mediaExists = fs.existsSync(path.join(this.mediaDir, safeFile));
+        } catch {
+          mediaExists = false;
+        }
+        if (!mediaExists) {
+          missingMedia.push({ id: s.id || '', name: s.name || '', hash: s.hash || '', ext: s.ext || '' });
+          continue;
+        }
+        keptStickers.push(s);
+        const idStr = String(s.id || '').trim();
+        if (!idStr || seenIds.has(idStr)) duplicateIds.push({ id: idStr, name: s.name || '' });
+        else seenIds.add(idStr);
+
+        const rawName = String(s.name || '');
+        const cleaned = sanitizeName(rawName);
+        if (!rawName || cleaned !== rawName) invalidNames.push({ id: idStr, name: rawName });
+
+        const lowName = cleaned.toLowerCase();
+        if (seenNamesLower.has(lowName)) duplicateNames.push({ id: idStr, name: rawName });
+        else seenNamesLower.add(lowName);
+      }
+
+      const referencedMedia = new Set();
+      const referencedHashes = new Set();
+      for (const s of keptStickers) {
+        try {
+          referencedMedia.add(this._safeMediaFilename(s));
+        } catch {}
+        if (s.hash) referencedHashes.add(s.hash);
+      }
+
+      const orphanMedia = [];
+      if (hasMediaDir) {
+        for (const entry of fs.readdirSync(this.mediaDir)) {
+          if (entry.endsWith('.tmp')) continue;
+          const full = path.join(this.mediaDir, entry);
+          try {
+            if (!fs.statSync(full).isFile()) continue;
+          } catch {
+            continue;
+          }
+          if (!referencedMedia.has(entry)) orphanMedia.push(entry);
+        }
+      }
+
+      const fps = hasFps ? this.readFingerprints() : {};
+      const staleFingerprints = Object.keys(fps).filter((h) => !referencedHashes.has(h));
+
+      const staleBatches = [];
+      if (hasBatchesDir) {
+        for (const entry of fs.readdirSync(this.batchesDir)) {
+          const full = path.join(this.batchesDir, entry);
+          try {
+            if (fs.statSync(full).isFile() && (/^sheet_.*\.(png|jpg|webp)$/i.test(entry) || entry.endsWith('.tmp'))) {
+              staleBatches.push(entry);
+            }
+          } catch {}
+        }
+      }
+
+      const issues = {
+        missingMedia,
+        orphanMedia,
+        staleFingerprints,
+        duplicateNames,
+        duplicateIds,
+        invalidNames,
+        staleBatches,
+      };
+      const issueCount =
+        missingMedia.length +
+        orphanMedia.length +
+        staleFingerprints.length +
+        duplicateNames.length +
+        duplicateIds.length +
+        invalidNames.length +
+        staleBatches.length;
+
+      const repairedCounts = {
+        removedBrokenEntries: 0,
+        removedOrphanMedia: 0,
+        prunedFingerprints: 0,
+        fixedMetadata: 0,
+        cleanedBatches: 0,
+      };
+      let backupPath = null;
+      let didRepair = false;
+
+      if (repair && issueCount > 0) {
+        const needsIndexWrite =
+          missingMedia.length > 0 || duplicateIds.length > 0 || invalidNames.length > 0 || duplicateNames.length > 0;
+
+        if (needsIndexWrite) {
+          if (hasIndex) {
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            backupPath = path.join(this.dataDir, `library.json.bak.${stamp}`);
+            atomicWriteFileSync(backupPath, fs.readFileSync(this.indexPath));
+          }
+          const usedIds = new Set();
+          const usedNamesLower = new Set();
+          const finalStickers = [];
+          for (const s of keptStickers) {
+            const rec = { ...s };
+            let metaFixed = false;
+            const curId = String(rec.id || '').trim();
+            if (!curId || usedIds.has(curId)) {
+              rec.id = `stk_${crypto.randomBytes(6).toString('hex')}`;
+              metaFixed = true;
+            }
+            usedIds.add(rec.id);
+
+            const baseClean = sanitizeName(rec.name || `sticker_${rec.id.slice(-6)}`);
+            const uniqueName = allocateUniqueNameFromLookup((k) => usedNamesLower.has(k), baseClean);
+            usedNamesLower.add(uniqueName.toLowerCase());
+            if (uniqueName !== rec.name) {
+              rec.name = uniqueName;
+              metaFixed = true;
+            }
+            if (metaFixed) {
+              rec.updatedAt = new Date().toISOString();
+              repairedCounts.fixedMetadata++;
+            }
+            finalStickers.push(rec);
+          }
+          repairedCounts.removedBrokenEntries = missingMedia.length;
+          doc.stickers = finalStickers;
+          this._writeIndex(doc);
+          didRepair = true;
+        }
+
+        for (const file of orphanMedia) {
+          try {
+            fs.unlinkSync(path.join(this.mediaDir, file));
+            this._evictMediaLru(file);
+            repairedCounts.removedOrphanMedia++;
+            didRepair = true;
+          } catch {}
+        }
+
+        if (staleFingerprints.length > 0) {
+          for (const h of staleFingerprints) delete fps[h];
+          this.writeFingerprints(fps);
+          repairedCounts.prunedFingerprints = staleFingerprints.length;
+          didRepair = true;
+        }
+
+        for (const file of staleBatches) {
+          try {
+            fs.unlinkSync(path.join(this.batchesDir, file));
+            repairedCounts.cleanedBatches++;
+            didRepair = true;
+          } catch {}
+        }
+      }
+
+      return {
+        healthy: issueCount === 0 || didRepair,
+        hadIssues: issueCount > 0,
+        repaired: didRepair,
+        dataDir: this.dataDir,
+        totalStickers: repair && didRepair ? keptStickers.length : stickers.length,
+        issueCount,
+        issues,
+        repairedCounts,
+        backupPath,
+      };
+    };
+
+    if (repair) {
+      this._ensureDirs();
+      return withFileLockSync(this.lockPath, runAudit);
+    }
+    return runAudit();
   }
 
   /**

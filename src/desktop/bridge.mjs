@@ -118,13 +118,45 @@ export function buildMainBridgeSnippet({ dataDir }) {
       return url;
     }
 
+    function isTrustedSender(event) {
+      try {
+        const frame = event?.senderFrame;
+        const sender = event?.sender;
+        if (!frame || !sender) return false;
+        if (sender.mainFrame && frame !== sender.mainFrame) return false;
+        const url = String(frame.url || '');
+        return /^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:\\/|$)/i.test(url);
+      } catch {
+        return false;
+      }
+    }
+
+    function atomicReplaceSync(tmpPath, targetPath) {
+      for (let i = 0; i < 8; i++) {
+        try {
+          fs.renameSync(tmpPath, targetPath);
+          return;
+        } catch (err) {
+          if (i < 7 && err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) {
+            sleepSync(20 * (i + 1));
+            continue;
+          }
+          try { fs.unlinkSync(tmpPath); } catch {}
+          throw err;
+        }
+      }
+    }
+
     if (electron.ipcMain && !global.__agyStickersBridgeReady) {
       global.__agyStickersBridgeReady = true;
 
-      electron.ipcMain.handle('agy-stickers:list', () => ensureLibraryCache().list);
-      electron.ipcMain.handle('agy-stickers:prefs', () => ensureLibraryCache().prefs);
-      electron.ipcMain.handle('agy-stickers:media', (_e, req) => readMediaUrl(String(req?.hash || ''), String(req?.ext || '')));
-      electron.ipcMain.handle('agy-stickers:media-batch', (_e, req) => {
+      electron.ipcMain.handle('agy-stickers:list', (e) => (isTrustedSender(e) ? ensureLibraryCache().list : []));
+      electron.ipcMain.handle('agy-stickers:prefs', (e) => (isTrustedSender(e) ? ensureLibraryCache().prefs : {}));
+      electron.ipcMain.handle('agy-stickers:media', (e, req) =>
+        isTrustedSender(e) ? readMediaUrl(String(req?.hash || ''), String(req?.ext || '')) : null,
+      );
+      electron.ipcMain.handle('agy-stickers:media-batch', (e, req) => {
+        if (!isTrustedSender(e)) return {};
         const out = {};
         for (const it of (Array.isArray(req?.items) ? req.items.slice(0, 32) : [])) {
           const hash = String(it?.hash || '');
@@ -134,7 +166,8 @@ export function buildMainBridgeSnippet({ dataDir }) {
         }
         return out;
       });
-      electron.ipcMain.handle('agy-stickers:pin', (_e, req) => {
+      electron.ipcMain.handle('agy-stickers:pin', (e, req) => {
+        if (!isTrustedSender(e)) return false;
         try {
           return withLibraryLockSync(() => {
             if (!fs.existsSync(indexPath)) return false;
@@ -145,7 +178,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
             rec.updatedAt = doc.updatedAt = new Date().toISOString();
             const tmpPath = indexPath + '.' + process.pid + '.' + Date.now() + '.tmp';
             fs.writeFileSync(tmpPath, JSON.stringify(doc, null, 2));
-            fs.renameSync(tmpPath, indexPath);
+            atomicReplaceSync(tmpPath, indexPath);
             libCache.mtimeMs = -1;
             broadcastChange();
             return Boolean(rec.pinned);
