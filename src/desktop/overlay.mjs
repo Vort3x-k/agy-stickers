@@ -23,17 +23,30 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     const HTTP_BASE = ${JSON.stringify(String(baseUrl || '').replace(/\/+$/, ''))};
     const HTTP_TOKEN = ${JSON.stringify(String(token || ''))};
     const INSTANCE_ID = ${JSON.stringify(inst)};
+    const SIDECAR_TAG = 'sidecar:' + INSTANCE_ID;
     if (!HTTP_BASE || !HTTP_TOKEN) return;
-    const domTag = document.documentElement?.getAttribute?.('data-agy-stickers-overlay') || '';
+    const rootEl = document.documentElement;
+    const domTag = rootEl?.getAttribute?.('data-agy-stickers-overlay') || '';
     if (domTag === 'ipc' || domTag.startsWith('ipc:')) return;
-    if (domTag === 'sidecar:' + INSTANCE_ID && globalThis.__agyStickersOverlayReady) return;
-    // Hot-recover when sidecar restarts with a fresh port/token: cleanly tear down previous sidecar instance first
+    if (domTag === SIDECAR_TAG && globalThis.__agyStickersOverlayReady) return;
+    // Claim shared DOM ownership FIRST, then broadcast teardown across ALL isolated worlds
+    if (rootEl?.setAttribute) {
+      rootEl.setAttribute('data-agy-stickers-overlay', SIDECAR_TAG);
+    }
     if (typeof globalThis.__agyStickersCleanup === 'function') {
       try { globalThis.__agyStickersCleanup(); } catch {}
+      if (rootEl?.setAttribute) rootEl.setAttribute('data-agy-stickers-overlay', SIDECAR_TAG);
     }
-    if (document.documentElement?.setAttribute) {
-      document.documentElement.setAttribute('data-agy-stickers-overlay', 'sidecar:' + INSTANCE_ID);
-    }
+    try {
+      if (typeof Event === 'function' && typeof document.dispatchEvent === 'function') {
+        document.dispatchEvent(new Event('agy-stickers:teardown'));
+      }
+    } catch {}
+    // Defensive sweep in case a prior isolated world disappeared before cleanup ran
+    try { document.getElementById('agy-stickers-shadow-host')?.remove?.(); } catch {}
+    try {
+      for (const oldBtn of document.querySelectorAll('.agy-stk-composer-btn')) oldBtn.remove?.();
+    } catch {}
     globalThis.__agyStickersOverlayReady = true;
     globalThis.__agyStickersOverlayMode = 'sidecar';
     globalThis.__agyStickersInstanceId = INSTANCE_ID;
@@ -62,6 +75,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         let stopped = false;
         const poll = async () => {
           if (stopped || document.hidden) return;
+          if (document.documentElement?.getAttribute?.('data-agy-stickers-overlay') !== SIDECAR_TAG) return;
           try {
             const st = await apiFetch('/api/version');
             const sig = String((st && st.sig) || '');
@@ -945,10 +959,20 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       return { segs, tokenCount, hasOtherText };
     }
 
+    function isOwnedBubbleShadow(el) {
+      if (!el?.shadowRoot) return false;
+      if (ownedBubbleShadows.has(el)) return true;
+      if (el.shadowRoot.querySelector?.('[data-agy-bubble="1"]')) {
+        ownedBubbleShadows.add(el);
+        return true;
+      }
+      return false;
+    }
+
     function ensureManualShadow(el) {
       if (!el || !SHADOW_ALLOWED_TAGS.has(el.tagName)) return null;
       if (el.shadowRoot) {
-        return ownedBubbleShadows.has(el) ? el.shadowRoot : null;
+        return isOwnedBubbleShadow(el) ? el.shadowRoot : null;
       }
       if (typeof el.attachShadow !== 'function') return null;
       try {
@@ -961,10 +985,11 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     }
 
     function restoreNativeShadow(el) {
-      if (!ownedBubbleShadows.has(el) || !el.shadowRoot) return;
+      if (!isOwnedBubbleShadow(el) || !el.shadowRoot) return;
       const sr = el.shadowRoot;
       sr.innerHTML = '';
       const slot = document.createElement('slot');
+      slot.setAttribute('data-agy-bubble', '1');
       sr.appendChild(slot);
       const slotables = Array.from(el.childNodes).filter(isSlotable);
       if (typeof slot.assign === 'function' && slotables.length > 0) {
@@ -1085,10 +1110,10 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
 
         const { totalTokens, tier } = byName.size > 0 ? analyzeBubbleTier(bubble) : { totalTokens: 0, tier: 'none' };
         if (totalTokens === 0) {
-          if (ownedBubbleShadows.has(bubble)) restoreNativeShadow(bubble);
+          if (isOwnedBubbleShadow(bubble)) restoreNativeShadow(bubble);
           if (bubble.querySelectorAll) {
             for (const sub of bubble.querySelectorAll('*')) {
-              if (ownedBubbleShadows.has(sub)) restoreNativeShadow(sub);
+              if (isOwnedBubbleShadow(sub)) restoreNativeShadow(sub);
             }
           }
           processedBubbles.set(bubble, sig);
@@ -1111,10 +1136,10 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           projectHostWithManualSlots(hostEl, tier);
         }
         // Restore any previously projected descendants in this bubble that no longer contain sticker cues
-        if (ownedBubbleShadows.has(bubble) && !hosts.has(bubble)) restoreNativeShadow(bubble);
+        if (isOwnedBubbleShadow(bubble) && !hosts.has(bubble)) restoreNativeShadow(bubble);
         if (bubble.querySelectorAll) {
           for (const sub of bubble.querySelectorAll('*')) {
-            if (ownedBubbleShadows.has(sub) && !hosts.has(sub)) restoreNativeShadow(sub);
+            if (isOwnedBubbleShadow(sub) && !hosts.has(sub)) restoreNativeShadow(sub);
           }
         }
         processedBubbles.set(bubble, sig);
@@ -1259,6 +1284,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       onEvent(window, 'focus', syncIfStale);
       onEvent(document, 'visibilitychange', syncIfStale);
 
+      const expectedOwnerTag = globalThis.__agyStickersOverlayMode === 'sidecar' ? 'sidecar:' + globalThis.__agyStickersInstanceId : 'ipc';
       globalThis.__agyStickersCleanup = () => {
         clearTimeout(suggestTimer);
         while (cleanups.length > 0) {
@@ -1271,8 +1297,21 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         shadowHost = shadow = popEl = stageEl = suggestEl = draftBarEl = null;
         isOpen = false;
         globalThis.__agyStickersOverlayReady = false;
-        try { document.documentElement?.removeAttribute?.('data-agy-stickers-overlay'); } catch {}
+        try {
+          if (document.documentElement?.getAttribute?.('data-agy-stickers-overlay') === expectedOwnerTag) {
+            document.documentElement.removeAttribute('data-agy-stickers-overlay');
+          }
+        } catch {}
       };
+
+      onEvent(document, 'agy-stickers:teardown', () => {
+        if (
+          globalThis.__agyStickersOverlayMode === 'sidecar' &&
+          document.documentElement?.getAttribute?.('data-agy-stickers-overlay') !== expectedOwnerTag
+        ) {
+          try { globalThis.__agyStickersCleanup?.(); } catch {}
+        }
+      });
     }
 
     if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot, { once: true });

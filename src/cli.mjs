@@ -243,7 +243,7 @@ async function promptYesNo(question, defaultYes = true) {
   }
 }
 
-async function runInteractiveInstall({ targetDir, target, dataDir, coreOnly = false, lang } = {}) {
+async function runInteractiveInstall({ targetDir, target, dataDir, configPath, coreOnly = false, lang } = {}) {
   const T = CLI_TEXT[detectSystemLang(lang)];
   console.log(T.step1Core);
   installPlugin(targetDir, { lang, dataDir });
@@ -254,7 +254,7 @@ async function runInteractiveInstall({ targetDir, target, dataDir, coreOnly = fa
   if (process.platform === 'darwin' && hasMacAsarIntegrityFuse(st.target)) {
     console.log(T.macFuseSkip);
     if (await promptYesNo(T.qMacSidecarEnable, false)) {
-      const cfgPath = enableSidecarMode(targetDir);
+      const cfgPath = enableSidecarMode(targetDir, { configPath });
       console.log(T.sidecarEnabled(cfgPath));
     }
     return;
@@ -321,12 +321,17 @@ function assertSafeRemoveDir(dirPath, kind) {
 function uninstallPlugin(targetDir, { silentDesktopHint = false, purgeData = false, dataDir, configPath, lang } = {}) {
   const T = CLI_TEXT[detectSystemLang(lang)];
   const dest = path.resolve(targetDir || defaultPluginInstallDir());
+  const defaultDest = path.resolve(defaultPluginInstallDir());
+  const isDefaultInstall =
+    process.platform === 'win32' ? dest.toLowerCase() === defaultDest.toLowerCase() : dest === defaultDest;
   if (!fs.existsSync(dest)) {
     console.log(T.notInstalled(dest));
   } else {
     assertSafeRemoveDir(dest, 'plugin');
     fs.rmSync(dest, { recursive: true, force: true });
-    try { updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), false); } catch {}
+    if (configPath || isDefaultInstall) {
+      try { updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), false); } catch {}
+    }
     console.log(T.uninstalledDir(dest));
   }
 
@@ -345,7 +350,7 @@ function uninstallPlugin(targetDir, { silentDesktopHint = false, purgeData = fal
   }
 }
 
-async function runInteractiveUninstall({ targetDir, target, dataDir, purgeFlag, keepDataFlag, lang } = {}) {
+async function runInteractiveUninstall({ targetDir, target, dataDir, configPath, purgeFlag, keepDataFlag, lang } = {}) {
   const T = CLI_TEXT[detectSystemLang(lang)];
   let desktopHandled = false;
   const st = statusDesktop({ target, dataDir });
@@ -366,7 +371,7 @@ async function runInteractiveUninstall({ targetDir, target, dataDir, purgeFlag, 
     shouldPurge = await promptYesNo(T.qPurgeData(resolvedData), true);
   }
 
-  uninstallPlugin(targetDir, { silentDesktopHint: desktopHandled, purgeData: shouldPurge, dataDir, lang });
+  uninstallPlugin(targetDir, { silentDesktopHint: desktopHandled, purgeData: shouldPurge, dataDir, configPath, lang });
 }
 
 function parseBoolFlag(val, flagName = '', defaultVal = false) {
@@ -513,7 +518,7 @@ async function main() {
   const dataDir = flags['data-dir'];
   if (cmd === 'install') {
     return parseBoolFlag(flags.interactive, 'interactive')
-      ? runInteractiveInstall({ targetDir: flags.dir, target: flags.target, dataDir, coreOnly: parseBoolFlag(flags['core-only'], 'core-only'), lang })
+      ? runInteractiveInstall({ targetDir: flags.dir, target: flags.target, dataDir, configPath: flags.config, coreOnly: parseBoolFlag(flags['core-only'], 'core-only'), lang })
       : installPlugin(flags.dir, { lang, dataDir });
   }
   if (cmd === 'uninstall') {
@@ -522,6 +527,7 @@ async function main() {
           targetDir: flags.dir,
           target: flags.target,
           dataDir,
+          configPath: flags.config,
           purgeFlag: parseBoolFlag(flags.purge, 'purge'),
           keepDataFlag: parseBoolFlag(flags['keep-data'], 'keep-data'),
           lang,

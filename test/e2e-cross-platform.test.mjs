@@ -151,12 +151,13 @@ test('Cross-platform E2E: CLI install, mixed PNG/JPG/GIF import, plain & manifes
     const reImp = JSON.parse(runCli(['import-pack', exportedZip, '--data-dir', dataDir2]));
     assert.equal(reImp.added, 5);
 
-    // 6. Uninstall --keep-data preserves library, then uninstall --purge wipes cleanly
-    runCli(['uninstall', '--dir', pluginDir, '--data-dir', dataDir]);
+    // 6. Uninstall --keep-data preserves library, then uninstall --purge wipes cleanly (isolated --config)
+    const sandboxCfg = path.join(sandbox, 'config.json');
+    runCli(['uninstall', '--dir', pluginDir, '--data-dir', dataDir, '--config', sandboxCfg]);
     assert.equal(fs.existsSync(pluginDir), false);
     assert.equal(fs.existsSync(dataDir), true);
 
-    runCli(['uninstall', '--dir', pluginDir, '--data-dir', dataDir, '--purge']);
+    runCli(['uninstall', '--dir', pluginDir, '--data-dir', dataDir, '--config', sandboxCfg, '--purge']);
     assert.equal(fs.existsSync(dataDir), false);
   } finally {
     fs.rmSync(sandbox, { recursive: true, force: true });

@@ -175,7 +175,7 @@ function tryConsumeServerWsFrame(buf) {
 }
 
 /**
- * Pure Node.js RFC 6455 loopback-only CDP WebSocket session helper (Node 18/20/22 zero-warning).
+ * Pure Node.js RFC 6455 loopback-only CDP WebSocket session helper (Node 20+ zero-warning).
  * Runs `handler(send)` where `send(method, params)` resolves the CDP result object.
  */
 export function withCdpSession(wsUrl, handler, { timeoutMs = 4000 } = {}) {

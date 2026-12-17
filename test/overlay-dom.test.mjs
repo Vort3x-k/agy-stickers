@@ -74,6 +74,9 @@ function createMockDom() {
       }
       return child;
     }
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this);
+    }
     insertBefore(newNode, refNode) {
       if (!refNode) return this.appendChild(newNode);
       const i = this.childNodes.indexOf(refNode);
@@ -168,6 +171,9 @@ function createMockDom() {
     hasAttribute(k) {
       return this.attrs.has(k);
     }
+    removeAttribute(k) {
+      this.attrs.delete(k);
+    }
     set innerHTML(v) {
       this.childNodes = [];
       this._innerHTML = String(v);
@@ -240,6 +246,7 @@ function createMockDom() {
     }
   }
 
+  const docListeners = new Map();
   const doc = {
     readyState: 'complete',
     hidden: false,
@@ -253,7 +260,18 @@ function createMockDom() {
     getElementById: (id) => doc.head.querySelectorAll('*').concat(doc.body.querySelectorAll('*')).find((e) => e.id === id) || null,
     querySelectorAll: (sel) => doc.body.querySelectorAll(sel),
     querySelector: (sel) => doc.body.querySelector(sel),
-    addEventListener: () => {},
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent: (evt) => {
+      const list = Array.from(docListeners.get(evt?.type) || []);
+      for (const fn of list) fn(evt);
+      return true;
+    },
     createTreeWalker: (root, filter) => {
       const list = [];
       const walk = (n) => {
@@ -450,58 +468,92 @@ test('CDP HTTP overlay respects shared DOM IPC guard, retries failed poll refres
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(fetchCalled, 0, 'Sidecar must not mount when IPC overlay already owns shared DOM marker');
 
-  // Case B: Clean mount -> transient /api/list failure does NOT advance lastSig -> retries next poll -> sidecar restart hot-recovers!
+  // Case B: Clean mount -> transient /api/list failure retries next poll -> sidecar restart in a BRAND-NEW isolated world tears down old world cleanly & reclaims bubbles!
   const { doc: doc2 } = createMockDom();
+  const footer2 = doc2.createElement('div');
+  footer2.className = 'agy-composer-footer';
+  const bubble2 = doc2.createElement('div');
+  bubble2.setAttribute('data-testid', 'user-message-content');
+  const p2 = doc2.createElement('p');
+  p2.appendChild(doc2.createTextNode(':侧车狗:'));
+  bubble2.appendChild(p2);
+  doc2.body.append(footer2, bubble2);
+
   const seenHeaders = [];
   const seenUrls = [];
   let versionSig = 'v1';
   let failNextList = false;
+  let currentSidecarList = [
+    { id: 'sc1', name: '侧车狗', category: '疑惑思考', keywords: 'why', hash: 'c'.repeat(64), ext: 'png', animated: false },
+  ];
   let pollFn = null;
+  let world1MoDisconnected = false;
+  let world1IntervalsCleared = 0;
 
-  const sandbox = {
-    document: doc2,
-    window: { innerWidth: 1280, innerHeight: 800, addEventListener: () => {}, removeEventListener: () => {}, matchMedia: () => ({ matches: true }) },
-    navigator: { language: 'en-US' },
-    NodeFilter: { SHOW_TEXT: 4 },
-    MutationObserver: class { observe() {} disconnect() {} },
-    getComputedStyle: () => ({ backgroundColor: 'rgb(255, 255, 255)', color: 'rgb(20, 20, 20)' }),
-    requestAnimationFrame: (cb) => cb(),
-    setTimeout,
-    clearTimeout,
-    setInterval: (fn) => {
-      pollFn = fn;
-      return 1;
-    },
-    clearInterval: () => {},
-    localStorage: { getItem: () => null, setItem: () => {} },
-    fetch: async (url, init) => {
-      seenUrls.push(url);
-      seenHeaders.push(init?.headers?.['X-Agy-Stickers-Token']);
-      if (url.endsWith('/api/list')) {
-        if (failNextList) {
-          failNextList = false;
-          return { ok: false, status: 500, json: async () => ({}) };
+  const makeIsolatedSandbox = ({ trackCleanup = false } = {}) => {
+    const sb = {
+      document: doc2,
+      Event: class MockEvent {
+        constructor(type) {
+          this.type = type;
         }
-        return { ok: true, json: async () => [] };
-      }
-      if (url.endsWith('/api/prefs')) return { ok: true, json: async () => ({ lang: 'en' }) };
-      if (url.endsWith('/api/version')) return { ok: true, json: async () => ({ sig: versionSig }) };
-      return { ok: true, json: async () => ({}) };
-    },
-    globalThis: {},
+      },
+      window: { innerWidth: 1280, innerHeight: 800, addEventListener: () => {}, removeEventListener: () => {}, matchMedia: () => ({ matches: true }) },
+      navigator: { language: 'en-US' },
+      NodeFilter: { SHOW_TEXT: 4 },
+      MutationObserver: class {
+        observe() {}
+        disconnect() {
+          if (trackCleanup) world1MoDisconnected = true;
+        }
+      },
+      getComputedStyle: () => ({ backgroundColor: 'rgb(255, 255, 255)', color: 'rgb(20, 20, 20)' }),
+      requestAnimationFrame: (cb) => cb(),
+      setTimeout,
+      clearTimeout,
+      setInterval: (fn) => {
+        pollFn = fn;
+        return 101;
+      },
+      clearInterval: () => {
+        if (trackCleanup) world1IntervalsCleared++;
+      },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      fetch: async (url, init) => {
+        seenUrls.push(url);
+        seenHeaders.push(init?.headers?.['X-Agy-Stickers-Token']);
+        if (url.endsWith('/api/list')) {
+          if (failNextList) {
+            failNextList = false;
+            return { ok: false, status: 500, json: async () => ({}) };
+          }
+          return { ok: true, json: async () => currentSidecarList };
+        }
+        if (url.endsWith('/api/prefs')) return { ok: true, json: async () => ({ lang: 'en' }) };
+        if (url.endsWith('/api/version')) return { ok: true, json: async () => ({ sig: versionSig }) };
+        if (url.includes('/api/media?')) return { ok: true, json: async () => ({ url: `data:image/png;base64,FROM_${init?.headers?.['X-Agy-Stickers-Token']}` }) };
+        return { ok: true, json: async () => ({}) };
+      },
+      globalThis: {},
+    };
+    sb.globalThis = sb;
+    return sb;
   };
-  sandbox.globalThis = sandbox;
 
+  const sandbox1 = makeIsolatedSandbox({ trackCleanup: true });
   const script1 = buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:41234', token: 'tok_1', instanceId: 'inst_1' });
   assert.doesNotThrow(() => new vm.Script(script1));
-  vm.runInNewContext(script1, sandbox);
+  vm.runInNewContext(script1, sandbox1);
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal(sandbox.__agyStickersInstanceId, 'inst_1');
+  assert.equal(sandbox1.__agyStickersInstanceId, 'inst_1');
   assert.equal(doc2.documentElement.getAttribute('data-agy-stickers-overlay'), 'sidecar:inst_1');
+  assert.equal(footer2.querySelectorAll('.agy-stk-composer-btn').length, 1);
+  assert.equal(p2.shadowRoot?.querySelectorAll('img').length, 1);
+  assert.match(p2.shadowRoot.querySelectorAll('img')[0].src, /FROM_tok_1/);
 
-  // Same instanceId re-injection is a clean no-op
+  // Same instanceId re-injection in same world is a clean no-op
   const callsBefore = seenUrls.length;
-  vm.runInNewContext(script1, sandbox);
+  vm.runInNewContext(script1, sandbox1);
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(seenUrls.length, callsBefore);
 
@@ -514,12 +566,27 @@ test('CDP HTTP overlay respects shared DOM IPC guard, retries failed poll refres
   const listCallsAfterRetry = seenUrls.filter((u) => u.endsWith('/api/list')).length;
   assert.equal(listCallsAfterRetry, listCallsAfterFail + 1, 'Failed list refresh must NOT commit lastSig and must retry on next poll');
 
-  // Sidecar crash & restart with a new port, token, and instanceId hot-recovers cleanly!
+  // Sidecar crash & restart injects into a SEPARATE isolated world (empty globalThis!) -> old world tears down cleanly & new world reclaims bubble shadow!
+  const sandbox2 = makeIsolatedSandbox();
   const script2 = buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:49999', token: 'tok_2', instanceId: 'inst_2' });
-  vm.runInNewContext(script2, sandbox);
+  vm.runInNewContext(script2, sandbox2);
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal(sandbox.__agyStickersInstanceId, 'inst_2');
+
+  assert.equal(world1MoDisconnected, true, 'Prior isolated world MutationObserver must disconnect on cross-world teardown');
+  assert.ok(world1IntervalsCleared >= 1, 'Prior isolated world version poller must stop on cross-world teardown');
+  assert.equal(sandbox1.__agyStickersOverlayReady, false, 'Prior isolated world must mark itself torn down');
+  assert.equal(sandbox2.__agyStickersInstanceId, 'inst_2');
   assert.equal(doc2.documentElement.getAttribute('data-agy-stickers-overlay'), 'sidecar:inst_2');
+  assert.equal(footer2.querySelectorAll('.agy-stk-composer-btn').length, 1, 'Composer button must be cleanly replaced, never duplicated or left stale');
   assert.ok(seenUrls.some((u) => u === 'http://127.0.0.1:49999/api/list'));
   assert.ok(seenHeaders.includes('tok_2'));
+  assert.match(p2.shadowRoot.querySelectorAll('img')[0].src, /FROM_tok_2/, 'New isolated world must reclaim existing bubble shadowRoot');
+
+  // Clearing library after cross-world takeover restores reclaimed bubble cleanly
+  currentSidecarList = [];
+  versionSig = 'v3';
+  await pollFn();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(p2.shadowRoot.querySelectorAll('img').length, 0);
+  assert.equal(p2.shadowRoot.querySelectorAll('slot').length, 1);
 });

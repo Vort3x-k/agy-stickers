@@ -174,10 +174,11 @@ test('Isolated-world CDP mount skips non-Antigravity pages, respects IPC guard, 
   const portFile = path.join(tmpDir, 'DevToolsActivePort');
 
   const pageState = {
-    p_ipc: { url: 'http://127.0.0.1:4100/c1', domTag: 'ipc', domReady: true, isAntigravity: true, injectedWorlds: [] },
-    p_foreign: { url: 'http://127.0.0.1:5173/lexical-demo', domTag: '', domReady: true, isAntigravity: false, injectedWorlds: [] },
-    p_target: { url: 'http://127.0.0.1:4100/c3', domTag: '', domReady: true, isAntigravity: true, injectedWorlds: [], lastInjectedLen: 0 },
+    p_ipc: { url: 'http://127.0.0.1:4100/c1', domTag: 'ipc', domReady: true, isAntigravity: true, injectedWorlds: [], isolatedCreates: 0 },
+    p_foreign: { url: 'http://127.0.0.1:5173/lexical-demo', domTag: '', domReady: true, isAntigravity: false, injectedWorlds: [], isolatedCreates: 0 },
+    p_target: { url: 'http://127.0.0.1:4100/c3', domTag: '', domReady: true, isAntigravity: true, injectedWorlds: [], isolatedCreates: 0, lastInjectedLen: 0 },
   };
+  let nextContextId = 77;
 
   let cdpPort = 0;
   const cdpServer = http.createServer((req, res) => {
@@ -205,7 +206,6 @@ test('Isolated-world CDP mount skips non-Antigravity pages, respects IPC guard, 
     );
     const pageId = String(req.url || '').split('/').pop();
     const st = pageState[pageId];
-    const isolatedContextId = 77;
     let rx = Buffer.alloc(0);
     socket.on('data', (chunk) => {
       rx = Buffer.concat([rx, chunk]);
@@ -219,7 +219,8 @@ test('Isolated-world CDP mount skips non-Antigravity pages, respects IPC guard, 
         if (rpc.method === 'Page.getFrameTree') {
           result = { frameTree: { frame: { id: `frame_${pageId}`, url: st.url } } };
         } else if (rpc.method === 'Page.createIsolatedWorld') {
-          result = { executionContextId: isolatedContextId };
+          st.isolatedCreates++;
+          result = { executionContextId: nextContextId++ };
         } else if (rpc.method === 'Runtime.evaluate') {
           const expr = String(rpc.params?.expression || '');
           if (expr.includes('isAntigravity')) {
@@ -255,28 +256,34 @@ test('Isolated-world CDP mount skips non-Antigravity pages, respects IPC guard, 
   try {
     await assert.rejects(() => cdpEvaluate('ws://evil.example:9222/devtools/page/1', '1+1'), /non-loopback/i);
 
-    // 1. First sync: mounts ONLY p_target inside isolated world (contextId 77), skips p_foreign (no token leak!), respects p_ipc
+    // 1. First sync: mounts ONLY p_target inside isolated world, skips p_foreign (0 isolated worlds!), respects p_ipc (0 isolated worlds!)
     const r1 = await ctrl1.syncOnce();
     assert.equal(r1.connected, true);
     assert.equal(r1.mountedNow, 1);
     assert.equal(r1.alreadyMounted, 1);
     assert.equal(r1.skipped, 1);
     assert.deepEqual(pageState.p_foreign.injectedWorlds, [], 'Third-party loopback app must NEVER receive sidecar script or token');
+    assert.equal(pageState.p_foreign.isolatedCreates, 0, 'Skipped non-Antigravity page must not leak isolated worlds');
     assert.deepEqual(pageState.p_ipc.injectedWorlds, [], 'ASAR IPC-mounted page must NEVER be double-mounted');
+    assert.equal(pageState.p_ipc.isolatedCreates, 0, 'Already-mounted IPC page must not leak isolated worlds');
+    assert.equal(pageState.p_target.isolatedCreates, 1);
     assert.deepEqual(pageState.p_target.injectedWorlds, [77], 'Overlay must inject strictly into isolated world contextId');
     assert.ok(pageState.p_target.lastInjectedLen > 15000);
     assert.equal(ctrl1.allowedOrigins.has('http://127.0.0.1:4100'), true);
     assert.equal(ctrl1.allowedOrigins.has('http://127.0.0.1:5173'), false);
 
-    // 2. Second sync on SAME instance must NOT re-inject p_target
+    // 2. Second sync on SAME instance must NOT re-inject or allocate any new isolated world!
     const r2 = await ctrl1.syncOnce();
     assert.equal(r2.mountedNow, 0);
     assert.equal(r2.alreadyMounted, 2);
+    assert.equal(pageState.p_target.isolatedCreates, 1, 'Steady-state poll must NEVER create extra isolated worlds');
 
-    // 3. Simulated sidecar crash & restart (ctrl2 has fresh instanceId + port + token) -> hot-reattaches to p_target!
+    // 3. Simulated sidecar crash & restart (ctrl2 has fresh instanceId + port + token) -> hot-reattaches into fresh isolated world!
     const r3 = await ctrl2.syncOnce();
     assert.equal(r3.mountedNow, 1, 'Restarted sidecar with new instanceId must re-mount pages pointing at dead port');
     assert.equal(r3.alreadyMounted, 1, 'IPC page stays skipped');
+    assert.equal(pageState.p_target.isolatedCreates, 2);
+    assert.deepEqual(pageState.p_target.injectedWorlds, [77, 78]);
     assert.equal(pageState.p_target.domTag, `sidecar:${ctrl2.instanceId}`);
   } finally {
     await ctrl1.stop();
@@ -339,6 +346,13 @@ test('CLI sidecar-enable/status/disable updates global config, guards foreign di
     const afterGlobal = JSON.parse(fs.readFileSync(globalCfg, 'utf8'));
     assert.equal(afterGlobal.sidecars['agy-stickers/agy_stickers'], undefined);
     assert.equal(afterGlobal.sidecars.other.enabled, true);
+
+    // Re-enable sidecar, then verify uninstall with explicit --config cleans globalCfg cleanly
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-enable', '--dir', pluginDir, '--config', globalCfg], { encoding: 'utf8' });
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'uninstall', '--dir', pluginDir, '--data-dir', dataDir, '--config', globalCfg], { encoding: 'utf8' });
+    const afterUninstallCfg = JSON.parse(fs.readFileSync(globalCfg, 'utf8'));
+    assert.equal(afterUninstallCfg.sidecars['agy-stickers/agy_stickers'], undefined);
+    assert.equal(afterUninstallCfg.sidecars.other.enabled, true);
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }

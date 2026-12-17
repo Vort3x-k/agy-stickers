@@ -9,7 +9,7 @@ Thank you for your interest in contributing to **AGY Stickers**! Bug fixes, Anti
 ## 🛠️ Local Development / 本地开发
 
 ### Prerequisites
-- **Node.js 18.18+** (Node 20 or 22 recommended)
+- **Node.js 20+** (CI-tested on Node 20 and 22)
 - **Git**
 
 ### Setup & Test
@@ -17,7 +17,7 @@ Thank you for your interest in contributing to **AGY Stickers**! Bug fixes, Anti
 git clone https://github.com/Vort3x-k/agy-stickers.git
 cd agy-stickers
 npm install
-npm run build   # Builds dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/studio.html
+npm run build   # Builds dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
 npm test        # Runs all unit tests (must pass 100%)
 ```
 
@@ -29,6 +29,7 @@ npm test        # Runs all unit tests (must pass 100%)
 | `src/hook/` | Silent `SessionStart` / `PreInvocation` zero-tool-call palette hook |
 | `src/ui/` | Official `@modelcontextprotocol/ext-apps` Studio interface |
 | `src/desktop/` | Optional pure Node.js ASAR enhancer, `fs.watch` IPC bridge, Shadow DOM overlay |
+| `src/sidecar/` | Optional zero-patch loopback Sidecar + pure-JS RFC 6455 CDP isolated-world channel |
 | `test/` | Node built-in test runner suite (`node --test`) |
 
 ---

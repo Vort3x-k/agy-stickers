@@ -9,7 +9,7 @@ if not defined NODE_BIN if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_BIN=
 if not defined NODE_BIN if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "NODE_BIN=%LOCALAPPDATA%\Programs\nodejs\node.exe"
 if not defined NODE_BIN if exist "%USERPROFILE%\scoop\shims\node.exe" set "NODE_BIN=%USERPROFILE%\scoop\shims\node.exe"
 if not defined NODE_BIN (
-  echo [ERROR] Node.js 18+ was not found in PATH.
+  echo [ERROR] Node.js 20+ was not found in PATH.
   pause
   exit /b 1
 )

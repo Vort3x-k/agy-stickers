@@ -297,14 +297,31 @@ export class SidecarController {
       }
       try {
         const outcome = await this.cdpSession(page.webSocketDebuggerUrl, async (send) => {
-          // Step 1: Verify frame tree & exact top-frame origin before exposing token
+          // Step 1: Verify frame tree & exact top-frame origin before any evaluation
           const tree = await send('Page.getFrameTree', {});
           const frame = tree?.frameTree?.frame;
           const frameId = frame?.id;
           const frameOrigin = normalizeOrigin(frame?.url || page.url);
           if (!frameId || frameOrigin !== expectedOrigin) return 'skipped';
 
-          // Step 2: Create an isolated execution world so page main-world JS can NEVER inspect HTTP_TOKEN or intercept fetch
+          const needsMountState = (st) => {
+            if (!st || !st.domReady || !st.isAntigravity || st.origin !== expectedOrigin) return 'skipped';
+            if (st.domTag === 'ipc' || st.domTag.startsWith('ipc:') || st.domTag === `sidecar:${this.instanceId}`) {
+              return 'already';
+            }
+            return 'mount';
+          };
+
+          // Step 2: Secret-free fast pre-check in default context so steady-state polling NEVER leaks isolated worlds
+          const fastProbe = await send('Runtime.evaluate', {
+            expression: probeExpr,
+            returnByValue: true,
+            awaitPromise: false,
+          });
+          const fastVerdict = needsMountState(fastProbe?.result?.value);
+          if (fastVerdict !== 'mount') return fastVerdict;
+
+          // Step 3: Create an isolated execution world ONLY when mounting, so page JS can NEVER inspect HTTP_TOKEN or intercept fetch
           const world = await send('Page.createIsolatedWorld', {
             frameId,
             worldName: 'agy-stickers-isolated',
@@ -313,20 +330,15 @@ export class SidecarController {
           const contextId = world?.executionContextId;
           if (typeof contextId !== 'number') return 'skipped';
 
-          // Step 3: Probe Antigravity host identity & shared DOM mount state inside isolated world
-          const probeRes = await send('Runtime.evaluate', {
+          // Step 4: Re-verify host identity & mount state inside the tamper-proof isolated world before granting origin or exposing token
+          const isoProbe = await send('Runtime.evaluate', {
             contextId,
             expression: probeExpr,
             returnByValue: true,
             awaitPromise: false,
           });
-          const st = probeRes?.result?.value;
-          if (!st || !st.domReady || !st.isAntigravity || st.origin !== expectedOrigin) return 'skipped';
-
-          // Respect active ASAR preload channel or current live sidecar instance
-          if (st.domTag === 'ipc' || st.domTag.startsWith('ipc:') || st.domTag === `sidecar:${this.instanceId}`) {
-            return 'already';
-          }
+          const isoVerdict = needsMountState(isoProbe?.result?.value);
+          if (isoVerdict !== 'mount') return isoVerdict;
 
           // Bind verified origin to CORS allowlist right before injecting overlay into isolated world
           this.allowedOrigins.add(expectedOrigin);
