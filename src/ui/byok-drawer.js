@@ -1,0 +1,314 @@
+import { PROTOCOL_DEFAULTS } from './strings.js';
+import { $, activeLang, el, setDrawerOpen, showToast, state, t } from './state.js';
+
+function isLoopbackUrl(raw) {
+  try {
+    const h = new URL(String(raw || '').trim()).hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+const detectedEnvList = () => (Array.isArray(state.byokEnv.detectedEnvKeys) ? state.byokEnv.detectedEnvKeys : []);
+
+function parseKeySourceValue(val) {
+  const s = String(val || 'manual');
+  if (s === 'none') return { keySource: 'none', envKeyName: '' };
+  if (s.startsWith('env:')) return { keySource: 'env', envKeyName: s.slice(4) };
+  return { keySource: 'manual', envKeyName: '' };
+}
+
+const shQuote = (val) => "'" + String(val || '').replace(/'/g, "'\\''") + "'";
+
+export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
+  let modelsReqSeq = 0;
+
+  function getByokForm() {
+    const proto = state.apiProtocol;
+    const { keySource, envKeyName } = parseKeySourceValue(state.apiKeySourceVal);
+    return {
+      proto,
+      keySource,
+      envKeyName,
+      baseUrl: $('apiBaseUrl').value.trim() || PROTOCOL_DEFAULTS[proto],
+      apiKey: keySource === 'manual' ? $('apiKeyInput').value.trim() : '',
+      model: $('apiModel').value.trim(),
+      lang: $('apiTagLang').value || activeLang(),
+    };
+  }
+
+  function setApiProtocolChips(proto) {
+    state.apiProtocol = proto === 'gemini' ? 'gemini' : 'openai';
+    for (const b of $('apiProtocolRow').querySelectorAll('.chip')) {
+      b.classList.toggle('active', b.dataset.protocol === state.apiProtocol);
+    }
+  }
+
+  function rebuildApiKeySourceOptions() {
+    const L = t();
+    const sel = $('apiKeySource');
+    const prev = state.apiKeySourceVal || 'manual';
+    sel.innerHTML = '';
+    sel.appendChild(el('option', { value: 'manual', textContent: L.optKeyManual }));
+    for (const e of detectedEnvList()) sel.appendChild(el('option', { value: `env:${e.envName}`, textContent: L.optKeyEnv(e.envName) }));
+    sel.appendChild(el('option', { value: 'none', textContent: L.optKeyNone }));
+    const validVals = Array.from(sel.options, (o) => o.value);
+    state.apiKeySourceVal = validVals.includes(prev) ? prev : 'manual';
+    sel.value = state.apiKeySourceVal;
+  }
+
+  function setApiError(msg = '') {
+    const node = $('apiErrorBox');
+    node.textContent = String(msg);
+    node.classList.toggle('hidden', !msg);
+  }
+
+  function clearModelListUi() {
+    $('apiModelList').innerHTML = '';
+    const hint = $('apiModelHint');
+    hint.textContent = '';
+    hint.className = 'model-hint hidden';
+  }
+
+  function updateApiDrawerUi() {
+    const L = t();
+    const isGemini = state.apiProtocol === 'gemini';
+    const { keySource } = parseKeySourceValue(state.apiKeySourceVal);
+    const envs = detectedEnvList();
+
+    $('apiModel').placeholder = isGemini ? L.phApiModelGemini : L.phApiModelOpenai;
+    $('apiBaseUrl').placeholder = isGemini ? L.phBaseGemini : L.phBaseOpenai;
+    $('apiKeyInput').placeholder = L.phApiKeyReq;
+    $('apiKeyField').classList.toggle('hidden', keySource !== 'manual');
+
+    const envEl = $('apiEnvPill');
+    const pillText = keySource === 'none' ? L.apiEnvLocal : envs.length > 0 ? L.apiEnvMulti(envs.length) : '';
+    envEl.textContent = pillText;
+    envEl.classList.toggle('hidden', !pillText);
+  }
+
+  async function fetchAvailableVisionModels({ silent = false } = {}) {
+    const L = t();
+    const { proto, keySource, envKeyName, baseUrl, apiKey } = getByokForm();
+    if (keySource === 'manual' && !apiKey && !isLoopbackUrl(baseUrl)) {
+      if (!silent) setApiError(L.phApiKeyReq);
+      return;
+    }
+
+    const reqSeq = ++modelsReqSeq;
+    setApiError();
+    const btn = $('btnFetchModels');
+    const hint = $('apiModelHint');
+    btn.disabled = true;
+    hint.textContent = L.modelLoading;
+    hint.className = 'model-hint';
+
+    try {
+      const sc =
+        (await callTool('ui_byok_models', {
+          provider: proto,
+          keySource,
+          ...(envKeyName ? { envKeyName } : {}),
+          ...(apiKey ? { apiKey } : {}),
+          baseUrl,
+        })) || {};
+      if (reqSeq !== modelsReqSeq) return;
+      const models = Array.isArray(sc.models) ? sc.models : [];
+      const listEl = $('apiModelList');
+      listEl.innerHTML = '';
+      for (const m of models) listEl.appendChild(el('option', { value: m.id, label: m.vision ? `[Vision] ${m.id}` : m.id }));
+      if (sc.visionCount > 0) {
+        hint.textContent = L.modelFoundVision(sc.visionCount);
+        hint.className = 'model-hint ok';
+        if (!$('apiModel').value.trim() && models[0]?.id) $('apiModel').value = models[0].id;
+      } else {
+        hint.textContent = L.modelNoVision(sc.totalRaw || models.length);
+        hint.className = 'model-hint warn';
+      }
+    } catch (err) {
+      if (reqSeq !== modelsReqSeq) return;
+      hint.textContent = silent ? '' : L.modelFetchFail(err.message || err);
+      hint.className = silent ? 'model-hint hidden' : 'model-hint warn';
+    } finally {
+      if (reqSeq === modelsReqSeq) btn.disabled = false;
+    }
+  }
+
+  function selectApiProtocol(proto, { resetBase = true } = {}) {
+    setApiProtocolChips(proto);
+    const { keySource, envKeyName } = parseKeySourceValue(state.apiKeySourceVal);
+    if (keySource === 'env') {
+      const entry = detectedEnvList().find((e) => e.envName === envKeyName);
+      if (entry && entry.provider !== state.apiProtocol) {
+        state.apiKeySourceVal = 'manual';
+        $('apiKeySource').value = 'manual';
+        $('apiKeyInput').value = '';
+      }
+    }
+    if (resetBase) {
+      $('apiKeyInput').value = '';
+      $('apiModel').value = '';
+      clearModelListUi();
+      setApiError();
+      const curMode = parseKeySourceValue(state.apiKeySourceVal);
+      $('apiBaseUrl').value = curMode.keySource === 'none' ? PROTOCOL_DEFAULTS.local : PROTOCOL_DEFAULTS[state.apiProtocol];
+    }
+    updateApiDrawerUi();
+  }
+
+  function onApiKeySourceChange(nextVal) {
+    state.apiKeySourceVal = nextVal || 'manual';
+    $('apiKeyInput').value = '';
+    $('apiModel').value = '';
+    clearModelListUi();
+    setApiError();
+    const { keySource, envKeyName } = parseKeySourceValue(state.apiKeySourceVal);
+    if (keySource === 'env') {
+      const entry = detectedEnvList().find((e) => e.envName === envKeyName);
+      if (entry) {
+        setApiProtocolChips(entry.provider);
+        $('apiBaseUrl').value = entry.envBaseUrl || entry.defaultBaseUrl;
+        $('apiModel').value = entry.envModel || '';
+      }
+    } else if (keySource === 'none') {
+      setApiProtocolChips('openai');
+      $('apiBaseUrl').value = PROTOCOL_DEFAULTS.local;
+    } else if (isLoopbackUrl($('apiBaseUrl').value)) {
+      $('apiBaseUrl').value = PROTOCOL_DEFAULTS[state.apiProtocol];
+    }
+    updateApiDrawerUi();
+    if (keySource === 'env' || keySource === 'none') fetchAvailableVisionModels({ silent: true });
+  }
+
+  async function openApiDrawer() {
+    closeMenus();
+    try {
+      const sc = await callTool('ui_byok_env');
+      if (sc) state.byokEnv = { ...state.byokEnv, ...sc };
+    } catch {}
+    $('apiTagLang').value = activeLang();
+    $('apiKeyInput').value = '';
+    rebuildApiKeySourceOptions();
+    if (!$('apiBaseUrl').value.trim()) $('apiBaseUrl').value = PROTOCOL_DEFAULTS[state.apiProtocol];
+    updateApiDrawerUi();
+    setDrawerOpen('apiDrawer', true);
+  }
+
+  function abortActiveApiTagging() {
+    state.apiAbort = true;
+    try { state.apiAbortController?.abort(); } catch {}
+  }
+
+  function closeApiDrawer() {
+    $('apiKeyInput').value = '';
+    if (state.apiRunning) abortActiveApiTagging();
+    setDrawerOpen('apiDrawer', false);
+  }
+
+  function buildByokCliSnippet() {
+    const { proto, keySource, envKeyName, baseUrl, model, lang } = getByokForm();
+    const m = model || '<your-vision-model>';
+    if (keySource === 'none') {
+      return `node dist/cli.mjs auto-tag --provider openai --no-key --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}`;
+    }
+    if (keySource === 'env' && envKeyName) {
+      return `node dist/cli.mjs auto-tag --provider ${shQuote(proto)} --env-key ${shQuote(envKeyName)} --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}`;
+    }
+    if (proto === 'gemini') {
+      const basePrefix = baseUrl !== PROTOCOL_DEFAULTS.gemini ? `GEMINI_BASE_URL=${shQuote(baseUrl)} ` : '';
+      return `${basePrefix}GEMINI_API_KEY=<your_key> node dist/cli.mjs auto-tag --provider gemini --model ${shQuote(m)} --lang ${shQuote(lang)}`;
+    }
+    return `OPENAI_API_KEY=<your_key> OPENAI_BASE_URL=${shQuote(baseUrl)} node dist/cli.mjs auto-tag --provider openai --model ${shQuote(m)} --lang ${shQuote(lang)}`;
+  }
+
+  async function runExternalApiTagging() {
+    if (state.apiRunning) return;
+    const L = t();
+    const { proto, keySource, envKeyName, baseUrl, apiKey, model, lang } = getByokForm();
+    if (!model) {
+      showToast(L.apiNeedModel, 3000);
+      return void $('apiModel').focus();
+    }
+    const initialPending = state.stats.pendingTag || 0;
+    if (initialPending === 0) return void showToast(L.apiNeedPending, 2800);
+
+    setApiError();
+    state.apiRunning = true;
+    state.apiAbort = false;
+    $('btnApiRun').disabled = true;
+    $('btnApiRun').textContent = L.btnApiRunning;
+    $('btnApiStop').classList.remove('hidden');
+    $('apiProgressWrap').classList.remove('hidden');
+    $('apiProgressBar').style.width = '4%';
+    $('apiProgressText').textContent = L.apiProgress(0, initialPending, 0, 0);
+
+    let totalUpdated = 0;
+    let totalCalls = 0;
+    let totalTokens = 0;
+
+    try {
+      for (let i = 0; i < Math.ceil(initialPending / 16) + 4; i++) {
+        if (state.apiAbort) {
+          showToast(L.apiStoppedToast);
+          break;
+        }
+        const controller = new AbortController();
+        state.apiAbortController = controller;
+        const sc = await callTool(
+          'ui_byok_tag',
+          { provider: proto, keySource, ...(envKeyName ? { envKeyName } : {}), ...(apiKey ? { apiKey } : {}), baseUrl, model, lang, batchSize: 16 },
+          { signal: controller.signal },
+        );
+        state.apiAbortController = null;
+        if (state.apiAbort) {
+          await refreshLibrary();
+          showToast(L.apiStoppedToast);
+          break;
+        }
+        if (!sc) break;
+        totalUpdated += sc.updated || 0;
+        totalCalls += sc.usage?.apiCalls || 0;
+        totalTokens += sc.usage?.totalTokens || 0;
+
+        const pct = Math.min(100, Math.round(((initialPending - (sc.remainingPending || 0)) / initialPending) * 100));
+        $('apiProgressBar').style.width = `${Math.max(8, pct)}%`;
+        $('apiProgressText').textContent = L.apiProgress(totalUpdated, initialPending, totalCalls, totalTokens);
+        await refreshLibrary();
+
+        if (sc.done || sc.remainingPending === 0 || (sc.updated || 0) === 0 || (sc.errors?.length && sc.remainingPending > 0)) {
+          if (sc.done || sc.remainingPending === 0) showToast(L.apiDoneToast(totalUpdated, totalCalls, totalTokens), 4200);
+          else if (sc.errors?.length) setApiError(sc.errors.join('\n'));
+          break;
+        }
+      }
+    } catch (err) {
+      if (state.apiAbort || err?.name === 'AbortError' || /cancel/i.test(String(err?.message || ''))) {
+        showToast(L.apiStoppedToast);
+        await refreshLibrary().catch(() => {});
+      } else {
+        setApiError(err.message || String(err));
+      }
+    } finally {
+      state.apiRunning = false;
+      state.apiAbort = false;
+      state.apiAbortController = null;
+      $('btnApiRun').disabled = false;
+      $('btnApiRun').textContent = t().btnApiRun;
+      $('btnApiStop').classList.add('hidden');
+    }
+  }
+
+  return {
+    rebuildApiKeySourceOptions,
+    updateApiDrawerUi,
+    openApiDrawer,
+    closeApiDrawer,
+    selectApiProtocol,
+    onApiKeySourceChange,
+    fetchAvailableVisionModels,
+    buildByokCliSnippet,
+    runExternalApiTagging,
+    abortActiveApiTagging,
+  };
+}

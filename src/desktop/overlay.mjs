@@ -3,22 +3,101 @@ import { COLLOQUIAL_SYNONYMS, matchInlineSuggestionsCore } from '../core/suggest
 import { CATEGORY_MAP } from '../core/i18n.mjs';
 
 /**
- * Shadow-DOM-isolated Antigravity Desktop UI Enhancer:
- * - Style-isolated popover & inline type-to-suggest dock (compatible with stock & custom themes)
- * - Live host luminance sampling, bilingual EN/ZH UI synced with Studio, Alt+E quick picker
- * - Scoped 136px borderless, caption-free AI sticker rendering + live animated user bubble GIFs
+ * Shared Shadow-DOM-isolated Antigravity Desktop UI Enhancer core:
+ * - Transport-agnostic kernel: runs identically over Electron IPC (ASAR preload) or loopback HTTP (Sidecar + CDP)
+ * - Centralized HOST_SELECTORS registry with graceful fallbacks & opt-in debug diagnostics
+ * - Non-destructive Shadow DOM manual-slot user bubble projection (never mutates React Light DOM)
+ * - 3-tier user bubble sizing (112px solo / 88px multi-row / 48px inline) + 136px borderless AI stickers
+ * - Style-isolated Alt+E popover, inline type-to-suggest dock, live host luminance sampling, bilingual EN/ZH UI
  */
-export function buildPreloadOverlaySnippet() {
+export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '' } = {}) {
   const serializedRules = COLLOQUIAL_SYNONYMS.map(
     (r) => `{ match: ${r.match.toString()}, expand: ${JSON.stringify(r.expand)} }`,
   ).join(',\n      ');
   const catEnJson = JSON.stringify(Object.fromEntries(CATEGORY_MAP.map((c) => [c.key, c.en])));
+  const isHttp = mode === 'http';
 
-  const body = `;(() => {
-  try {
+  const transportBootstrap = isHttp
+    ? `
+    const HTTP_BASE = ${JSON.stringify(String(baseUrl || '').replace(/\/+$/, ''))};
+    const HTTP_TOKEN = ${JSON.stringify(String(token || ''))};
+    if (!HTTP_BASE || !HTTP_TOKEN || globalThis.__agyStickersOverlayReady) return;
+    globalThis.__agyStickersOverlayReady = true;
+    globalThis.__agyStickersOverlayMode = 'sidecar';
+
+    const apiFetch = async (path, init = {}) => {
+      const headers = Object.assign({ 'X-Agy-Stickers-Token': HTTP_TOKEN }, init.headers || {});
+      const res = await fetch(HTTP_BASE + path, Object.assign({}, init, { headers, cache: 'no-store' }));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    };
+
+    const transport = {
+      list: () => apiFetch('/api/list'),
+      prefs: () => apiFetch('/api/prefs'),
+      media: ({ hash, ext }) =>
+        apiFetch('/api/media?hash=' + encodeURIComponent(hash) + '&ext=' + encodeURIComponent(ext)).then((r) => (r && r.url) || null),
+      mediaBatch: ({ items }) =>
+        apiFetch('/api/media-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items }),
+        }),
+      onChanged: (cb) => {
+        let lastSig = '';
+        let timer = null;
+        const poll = async () => {
+          if (document.hidden) return;
+          try {
+            const st = await apiFetch('/api/version');
+            const sig = String((st && st.sig) || '');
+            if (sig && lastSig && sig !== lastSig) cb();
+            if (sig) lastSig = sig;
+          } catch {}
+        };
+        poll();
+        timer = setInterval(poll, 4000);
+        return () => clearInterval(timer);
+      },
+    };`
+    : `
     const { ipcRenderer } = require('electron');
     if (!ipcRenderer || globalThis.__agyStickersOverlayReady) return;
     globalThis.__agyStickersOverlayReady = true;
+    globalThis.__agyStickersOverlayMode = 'ipc';
+
+    const transport = {
+      list: () => ipcRenderer.invoke('agy-stickers:list'),
+      prefs: () => ipcRenderer.invoke('agy-stickers:prefs'),
+      media: ({ hash, ext }) => ipcRenderer.invoke('agy-stickers:media', { hash, ext }),
+      mediaBatch: ({ items }) => ipcRenderer.invoke('agy-stickers:media-batch', { items }),
+      onChanged: (cb) => {
+        ipcRenderer.on('agy-stickers:changed', cb);
+        return () => {};
+      },
+    };`;
+
+  return `;(() => {
+  try {${transportBootstrap}
+
+    // Centralized host DOM selector registry (single source of truth for Antigravity Desktop upgrades)
+    const HOST_SELECTORS = Object.freeze({
+      editor: '[data-lexical-editor="true"][contenteditable="true"], [role="textbox"][contenteditable="true"]',
+      editorFallback: '[contenteditable="true"]',
+      composerFooter: '.agy-composer-footer, [data-testid="composer-footer"]',
+      userBubble: '[data-testid="user-message-content"], [class*="user-message-content"]',
+      mediaCard: '[data-carousel-media-src]',
+      mediaOuter: ['.group\\\\/media', '[data-testid="media-card-frame"]'],
+      hostSurface: '.agy-sheet',
+      skipBubbleAncestors: 'code, pre, script, style, textarea, input, [contenteditable="true"]',
+    });
+
+    const DEBUG_ON = (() => {
+      try { return localStorage.getItem('agy-stickers-debug') === '1'; } catch { return false; }
+    })();
+    const dbg = (...args) => {
+      if (DEBUG_ON) try { console.debug('[agy-stickers]', ...args); } catch {}
+    };
 
     const INLINE_RULES = [
       ${serializedRules}
@@ -79,6 +158,7 @@ export function buildPreloadOverlaySnippet() {
     let stickers = [];
     let byName = new Map();
     let byHashExt = new Set();
+    let libraryRev = 0;
     const mediaCache = new Map();
     const inflight = new Map();
 
@@ -116,9 +196,9 @@ export function buildPreloadOverlaySnippet() {
     const ICON_STAR =
       '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
 
-    const EDITOR_SEL = '[data-lexical-editor="true"][contenteditable="true"], [role="textbox"][contenteditable="true"]';
+    const EDITOR_SEL = HOST_SELECTORS.editor;
     const findComposerEditor = (override = null) =>
-      override || document.querySelector(EDITOR_SEL) || document.querySelector('[contenteditable="true"]');
+      override || document.querySelector(EDITOR_SEL) || document.querySelector(HOST_SELECTORS.editorFallback);
     const readEditorText = (ed) => (ed ? (ed.innerText || ed.textContent || '').replace(/\\u200B/g, '') : '');
     const applyThemeClass = (el, dark) => {
       el.classList.toggle('dark', dark);
@@ -135,8 +215,8 @@ export function buildPreloadOverlaySnippet() {
       const key = s.hash + '.' + s.ext;
       if (mediaCache.has(key)) return mediaCache.get(key);
       if (inflight.has(key)) return inflight.get(key);
-      const p = ipcRenderer
-        .invoke('agy-stickers:media', { hash: s.hash, ext: s.ext })
+      const p = transport
+        .media({ hash: s.hash, ext: s.ext })
         .then((url) => {
           inflight.delete(key);
           putMediaCache(key, url, 420);
@@ -161,7 +241,7 @@ export function buildPreloadOverlaySnippet() {
       }
       for (let i = 0; i < missing.length; i += 32) {
         try {
-          const map = await ipcRenderer.invoke('agy-stickers:media-batch', { items: missing.slice(i, i + 32) });
+          const map = await transport.mediaBatch({ items: missing.slice(i, i + 32) });
           if (map && typeof map === 'object') {
             for (const [k, url] of Object.entries(map)) putMediaCache(k, url, 480);
           }
@@ -173,7 +253,7 @@ export function buildPreloadOverlaySnippet() {
 
     function detectHostDarkMode() {
       try {
-        for (const el of [document.querySelector('.agy-sheet'), document.body, document.documentElement].filter(Boolean)) {
+        for (const el of [document.querySelector(HOST_SELECTORS.hostSurface), document.body, document.documentElement].filter(Boolean)) {
           const m = (getComputedStyle(el).backgroundColor || '').match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/);
           if (m && (m[4] === undefined || parseFloat(m[4]) > 0.15)) {
             return 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]) < 140;
@@ -214,8 +294,8 @@ export function buildPreloadOverlaySnippet() {
     async function refreshList() {
       try {
         const [list, prefs] = await Promise.all([
-          ipcRenderer.invoke('agy-stickers:list'),
-          ipcRenderer.invoke('agy-stickers:prefs').catch(() => null),
+          transport.list(),
+          transport.prefs().catch(() => null),
         ]);
         if (prefs && typeof prefs.lang === 'string') {
           prefLang = prefs.lang === 'zh' || prefs.lang === 'en' ? prefs.lang : 'auto';
@@ -233,6 +313,8 @@ export function buildPreloadOverlaySnippet() {
         stickers = list;
         byName = new Map(list.map((s) => [s.name, s]));
         byHashExt = new Set(list.map((s) => (s.hash + '.' + s.ext).toLowerCase()));
+        libraryRev++;
+        dbg('list synced', { count: list.length, rev: libraryRev, mode: globalThis.__agyStickersOverlayMode });
         tagStickerMediaCards(document);
         scanUserBubbles(document);
         if (isOpen) renderGrid();
@@ -275,7 +357,6 @@ export function buildPreloadOverlaySnippet() {
         imgMatch + ' { max-width: 136px !important; max-height: 136px !important; width: auto !important; height: auto !important; object-fit: contain !important; border-radius: 10px !important; border: none !important; box-shadow: none !important; background: transparent !important; display: inline-block !important; margin: 2px 0 !important; filter: drop-shadow(0 3px 8px rgba(0,0,0,0.16)); }',
         frameSel + ' { width: fit-content !important; max-width: fit-content !important; border: none !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; overflow: visible !important; }',
         hideSel + ' { display: none !important; }',
-        '.agy-stk-bubble-img { display: inline-block; vertical-align: middle; max-width: 72px; max-height: 72px; border-radius: 8px; margin: 0 3px; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.15)); }',
         '.agy-stk-composer-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; pointer-events: auto; width: 28px; height: 28px; margin: 0 2px; padding: 0; border-radius: 9999px; border: none; background: transparent; color: var(--muted-foreground, inherit); cursor: pointer; opacity: 0.82; transition: opacity .14s, background .14s, transform .14s, color .14s; }',
         '.agy-stk-composer-btn:hover { opacity: 1; color: var(--foreground, inherit); background: rgba(128,128,128,0.16); transform: scale(1.06); }',
         '.agy-stk-composer-btn:active { transform: scale(0.92); }',
@@ -449,7 +530,7 @@ export function buildPreloadOverlaySnippet() {
       document.addEventListener('mousedown', (e) => {
         const path = e.composedPath ? e.composedPath() : [];
         if (isOpen && !path.includes(popEl) && !e.target.closest?.('.agy-stk-composer-btn')) closePopover();
-        if (suggestResult && !path.includes(suggestEl) && !e.target.closest?.('[data-lexical-editor="true"]')) hideSuggestions();
+        if (suggestResult && !path.includes(suggestEl) && !e.target.closest?.(EDITOR_SEL)) hideSuggestions();
       });
     }
 
@@ -710,16 +791,14 @@ export function buildPreloadOverlaySnippet() {
       popEl?.classList.remove('open');
     }
 
-    const processedBubbles = new WeakMap();
-
     function findComposerFooters(root = document) {
       const explicit = [];
-      const sel = '.agy-composer-footer, [data-testid="composer-footer"]';
+      const sel = HOST_SELECTORS.composerFooter;
       if (root !== document && root.matches?.(sel)) explicit.push(root);
       if (root.querySelectorAll) explicit.push(...root.querySelectorAll(sel));
       if (explicit.length > 0 || root !== document) return explicit;
       const found = [];
-      for (const ed of document.querySelectorAll('[data-lexical-editor="true"][contenteditable="true"]')) {
+      for (const ed of document.querySelectorAll(EDITOR_SEL)) {
         const bar = ed.closest('form, [class*="composer"], [class*="input"]')?.querySelector('[class*="footer"], [class*="toolbar"], [class*="actions"]');
         if (bar) found.push(bar);
       }
@@ -758,9 +837,13 @@ export function buildPreloadOverlaySnippet() {
       if (byHashExt.size === 0) return;
       const cards = [];
       if (root !== document && root.hasAttribute?.('data-carousel-media-src')) cards.push(root);
-      if (root.querySelectorAll) cards.push(...root.querySelectorAll('[data-carousel-media-src]'));
+      if (root.querySelectorAll) cards.push(...root.querySelectorAll(HOST_SELECTORS.mediaCard));
       for (const el of cards) {
-        const outer = el.closest('.group\\\\/media') || el.closest('[data-testid="media-card-frame"]') || el;
+        let outer = el;
+        for (const outerSel of HOST_SELECTORS.mediaOuter) {
+          const matchedOuter = el.closest(outerSel);
+          if (matchedOuter) { outer = matchedOuter; break; }
+        }
         if (outer.getAttribute('data-agy-sticker') === '1') continue;
         const src = (el.getAttribute('data-carousel-media-src') || '').toLowerCase();
         const fileMatch = src.match(/([a-f0-9]{64}\\.(?:png|jpg|jpeg|gif|webp))(?:$|[?#])/);
@@ -775,8 +858,161 @@ export function buildPreloadOverlaySnippet() {
       }
     }
 
+    // ── Non-destructive Shadow DOM manual-slot User Bubble Projection (zero React DOM mutation) ──
     const TOKEN_RE = /:([^:\\r\\n]{1,32}):/g;
-    const BUBBLE_SEL = '[data-testid="user-message-content"], [class*="user-message-content"]';
+    const BUBBLE_SEL = HOST_SELECTORS.userBubble;
+    const processedBubbles = new WeakMap();
+    const ownedBubbleShadows = new WeakSet();
+    const SHADOW_ALLOWED_TAGS = new Set(['DIV', 'P', 'SPAN', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'ASIDE', 'HEADER', 'FOOTER', 'MAIN', 'NAV']);
+    const BUBBLE_SHADOW_CSS = [
+      '.agy-stk-img { display: inline-block; object-fit: contain; vertical-align: middle; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.16)); transition: transform .15s ease; }',
+      '.agy-stk-img:hover { transform: scale(1.04); }',
+      '.agy-stk-solo { max-width: 112px; max-height: 112px; border-radius: 10px; margin: 2px 0; display: block; }',
+      '.agy-stk-row { max-width: 88px; max-height: 88px; border-radius: 9px; margin: 2px 4px 2px 0; }',
+      '.agy-stk-inline { max-width: 48px; max-height: 48px; border-radius: 6px; margin: 0 3px; }',
+    ].join('\\n');
+
+    function parseStickerSegments(text) {
+      const segs = [];
+      let tokenCount = 0;
+      let hasOtherText = false;
+      TOKEN_RE.lastIndex = 0;
+      let match;
+      let lastIdx = 0;
+      while ((match = TOKEN_RE.exec(text)) !== null) {
+        const stk = byName.get(match[1]);
+        if (!stk) {
+          TOKEN_RE.lastIndex = match.index + 1;
+          continue;
+        }
+        if (match.index > lastIdx) {
+          const piece = text.slice(lastIdx, match.index);
+          segs.push({ type: 'text', value: piece });
+          if (piece.trim().length > 0) hasOtherText = true;
+        }
+        segs.push({ type: 'sticker', sticker: stk });
+        tokenCount++;
+        lastIdx = match.index + match[0].length;
+      }
+      if (lastIdx < text.length) {
+        const tail = text.slice(lastIdx);
+        segs.push({ type: 'text', value: tail });
+        if (tail.trim().length > 0) hasOtherText = true;
+      }
+      return { segs, tokenCount, hasOtherText };
+    }
+
+    function ensureManualShadow(el) {
+      if (!el || !SHADOW_ALLOWED_TAGS.has(el.tagName)) return null;
+      if (el.shadowRoot) {
+        return ownedBubbleShadows.has(el) ? el.shadowRoot : null;
+      }
+      if (typeof el.attachShadow !== 'function') return null;
+      try {
+        const sr = el.attachShadow({ mode: 'open', slotAssignment: 'manual' });
+        ownedBubbleShadows.add(el);
+        return sr;
+      } catch {
+        return null;
+      }
+    }
+
+    function restoreNativeShadow(el) {
+      if (!ownedBubbleShadows.has(el) || !el.shadowRoot) return;
+      const sr = el.shadowRoot;
+      sr.innerHTML = '';
+      const slot = document.createElement('slot');
+      sr.appendChild(slot);
+      if (typeof slot.assign === 'function' && el.childNodes.length > 0) {
+        try { slot.assign(...Array.from(el.childNodes)); } catch {}
+      }
+    }
+
+    function analyzeBubbleTier(bubble) {
+      let totalTokens = 0;
+      let hasOtherText = false;
+      let hasNonTextElement = false;
+      const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const val = node.nodeValue || '';
+        if (!val) continue;
+        if (node.parentElement?.closest(HOST_SELECTORS.skipBubbleAncestors)) {
+          if (val.trim().length > 0) hasOtherText = true;
+          continue;
+        }
+        const parsed = parseStickerSegments(val);
+        totalTokens += parsed.tokenCount;
+        if (parsed.hasOtherText) hasOtherText = true;
+      }
+      if (bubble.querySelector && bubble.querySelector('img, video, pre, code, a, table, ul, ol')) {
+        hasNonTextElement = true;
+      }
+      const tier =
+        totalTokens === 0
+          ? 'none'
+          : !hasOtherText && !hasNonTextElement && totalTokens === 1
+            ? 'solo'
+            : !hasOtherText && !hasNonTextElement && totalTokens >= 2
+              ? 'row'
+              : 'inline';
+      return { totalTokens, tier };
+    }
+
+    function projectHostWithManualSlots(hostEl, tier) {
+      const sr = ensureManualShadow(hostEl);
+      if (!sr) return false;
+      const tierClass = tier === 'solo' ? 'agy-stk-solo' : tier === 'row' ? 'agy-stk-row' : 'agy-stk-inline';
+      const frag = document.createDocumentFragment();
+      const style = document.createElement('style');
+      style.setAttribute('data-agy-bubble', '1');
+      style.textContent = BUBBLE_SHADOW_CSS;
+      frag.appendChild(style);
+
+      const pendingSlots = [];
+      let projectedCount = 0;
+
+      for (const child of Array.from(hostEl.childNodes)) {
+        if (child.nodeType === 3) {
+          const text = child.nodeValue || '';
+          const parsed = parseStickerSegments(text);
+          if (parsed.tokenCount > 0) {
+            projectedCount += parsed.tokenCount;
+            for (const seg of parsed.segs) {
+              if (seg.type === 'text') {
+                if (tier !== 'inline' && !seg.value.trim()) continue;
+                frag.appendChild(document.createTextNode(seg.value));
+              } else {
+                const img = document.createElement('img');
+                img.className = 'agy-stk-img ' + tierClass;
+                img.setAttribute('data-agy-tier', tier);
+                img.alt = img.title = ':' + seg.sticker.name + ':';
+                frag.appendChild(img);
+                fetchMedia(seg.sticker).then((url) => { if (url && img.isConnected) img.src = url; });
+              }
+            }
+            continue;
+          }
+        }
+        const slot = document.createElement('slot');
+        frag.appendChild(slot);
+        pendingSlots.push([slot, child]);
+      }
+
+      if (projectedCount === 0) {
+        restoreNativeShadow(hostEl);
+        return false;
+      }
+
+      sr.innerHTML = '';
+      sr.appendChild(frag);
+      for (const [slot, node] of pendingSlots) {
+        if (typeof slot.assign === 'function') {
+          try { slot.assign(node); } catch {}
+        }
+      }
+      return true;
+    }
 
     function scanUserBubbles(root = document) {
       if (byName.size === 0) return;
@@ -788,48 +1024,45 @@ export function buildPreloadOverlaySnippet() {
       if (root.querySelectorAll) bubbles.push(...root.querySelectorAll(BUBBLE_SEL));
       for (const bubble of bubbles) {
         if (bubble.closest('[contenteditable="true"]')) continue;
-        const sig = bubble.textContent || '';
-        if (!sig.includes(':')) {
+        const rawText = bubble.textContent || '';
+        const sig = libraryRev + '|' + rawText;
+        if (processedBubbles.get(bubble) === sig) continue;
+
+        const { totalTokens, tier } = analyzeBubbleTier(bubble);
+        if (totalTokens === 0) {
+          if (ownedBubbleShadows.has(bubble)) restoreNativeShadow(bubble);
+          if (bubble.querySelectorAll) {
+            for (const sub of bubble.querySelectorAll('*')) {
+              if (ownedBubbleShadows.has(sub)) restoreNativeShadow(sub);
+            }
+          }
           processedBubbles.set(bubble, sig);
           continue;
         }
-        if (processedBubbles.get(bubble) === sig) continue;
+
+        // Collect direct parent elements of text nodes containing matched :token: cues
+        const hosts = new Set();
         const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
-        const nodes = [];
-        let n;
-        while ((n = walker.nextNode())) {
-          if (n.nodeValue?.includes(':') && !n.parentElement?.closest('code, pre, script, style, textarea, input, [contenteditable="true"]')) {
-            nodes.push(n);
+        let tn;
+        while ((tn = walker.nextNode())) {
+          const val = tn.nodeValue || '';
+          if (!val.includes(':')) continue;
+          const parent = tn.parentElement;
+          if (!parent || parent.closest(HOST_SELECTORS.skipBubbleAncestors)) continue;
+          if (parseStickerSegments(val).tokenCount > 0) hosts.add(parent);
+        }
+
+        for (const hostEl of hosts) {
+          projectHostWithManualSlots(hostEl, tier);
+        }
+        // Restore any previously projected descendants in this bubble that no longer contain sticker cues
+        if (ownedBubbleShadows.has(bubble) && !hosts.has(bubble)) restoreNativeShadow(bubble);
+        if (bubble.querySelectorAll) {
+          for (const sub of bubble.querySelectorAll('*')) {
+            if (ownedBubbleShadows.has(sub) && !hosts.has(sub)) restoreNativeShadow(sub);
           }
         }
-        for (const textNode of nodes) {
-          const text = textNode.nodeValue;
-          TOKEN_RE.lastIndex = 0;
-          let match;
-          let lastIdx = 0;
-          let replaced = false;
-          const frag = document.createDocumentFragment();
-          while ((match = TOKEN_RE.exec(text)) !== null) {
-            const stk = byName.get(match[1]);
-            if (!stk) {
-              TOKEN_RE.lastIndex = match.index + 1;
-              continue;
-            }
-            replaced = true;
-            if (match.index > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
-            const img = document.createElement('img');
-            img.className = 'agy-stk-bubble-img';
-            img.alt = img.title = ':' + stk.name + ':';
-            frag.appendChild(img);
-            fetchMedia(stk).then((url) => { if (url && img.isConnected) img.src = url; });
-            lastIdx = match.index + match[0].length;
-          }
-          if (replaced) {
-            if (lastIdx < text.length) frag.appendChild(document.createTextNode(text.slice(lastIdx)));
-            textNode.parentNode?.replaceChild(frag, textNode);
-          }
-        }
-        processedBubbles.set(bubble, bubble.textContent || '');
+        processedBubbles.set(bubble, sig);
       }
     }
 
@@ -917,6 +1150,11 @@ export function buildPreloadOverlaySnippet() {
       const pendingRoots = new Set();
       const mo = new MutationObserver((mutations) => {
         for (const mut of mutations) {
+          if (mut.type === 'characterData') {
+            const b = mut.target?.parentElement?.closest?.(BUBBLE_SEL);
+            if (b) pendingRoots.add(b);
+            continue;
+          }
           for (const node of mut.addedNodes) {
             if (node.nodeType === 1 && node.id !== 'agy-stickers-shadow-host') pendingRoots.add(node);
           }
@@ -934,14 +1172,14 @@ export function buildPreloadOverlaySnippet() {
             scanUserBubbles(root);
           }
           if (draftBarEl?.classList.contains('open')) {
-            const ed = document.querySelector('[data-lexical-editor="true"][contenteditable="true"]');
+            const ed = document.querySelector(EDITOR_SEL);
             if (ed) updateDraftPreview(ed);
             else draftBarEl.classList.remove('open');
           }
         });
       });
-      mo.observe(document.body, { childList: true, subtree: true });
-      ipcRenderer.on('agy-stickers:changed', () => refreshList());
+      mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+      transport.onChanged(() => refreshList());
       let lastFocusSync = 0;
       const syncIfStale = () => {
         if (document.hidden || Date.now() - lastFocusSync < 1500) return;
@@ -956,6 +1194,12 @@ export function buildPreloadOverlaySnippet() {
     else boot();
   } catch {}
 })();`;
+}
 
-  return `${PRELOAD_BEGIN}${body}${PRELOAD_END}`;
+export function buildPreloadOverlaySnippet() {
+  return `${PRELOAD_BEGIN}${buildOverlayKernelScript({ mode: 'ipc' })}${PRELOAD_END}`;
+}
+
+export function buildCdpOverlayScript({ baseUrl, token } = {}) {
+  return buildOverlayKernelScript({ mode: 'http', baseUrl, token });
 }

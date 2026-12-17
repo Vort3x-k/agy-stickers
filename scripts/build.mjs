@@ -64,6 +64,7 @@ const uiJsResult = await esbuild.build({
   format: 'esm',
   target: 'es2022',
   minify: true,
+  define: VERSION_DEFINE,
 });
 
 const bundledJs = uiJsResult.outputFiles[0].text;
