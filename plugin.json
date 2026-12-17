@@ -1,7 +1,7 @@
 {
   "name": "agy-stickers",
   "displayName": "AGY Stickers",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Local-first bilingual (EN/ZH) personal meme & sticker studio and MCP App for Antigravity: zero-image-token instant replies, 16-in-1 filmstrip vision tagging (built-in, standard env BYOK, or pure manual), live GIF support, and optional desktop UI enhancement.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

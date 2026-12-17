@@ -326,7 +326,16 @@ export class StickerStore {
   }
 
   writeFingerprints(map) {
-    atomicWriteFileSync(this.fingerprintsPath, JSON.stringify(map));
+    const clean = {};
+    for (const [hash, rec] of Object.entries(map || {})) {
+      if (!rec || typeof rec !== 'object') continue;
+      const out = {};
+      for (const [k, v] of Object.entries(rec)) {
+        if (!k.startsWith('_')) out[k] = v;
+      }
+      clean[hash] = out;
+    }
+    atomicWriteFileSync(this.fingerprintsPath, JSON.stringify(clean));
   }
 
   _safeMediaFilename(sticker) {
@@ -800,6 +809,7 @@ export class StickerStore {
             missingMedia: [],
             orphanMedia: [],
             staleFingerprints: [],
+            bloatedFingerprints: [],
             duplicateNames: [],
             duplicateIds: [],
             invalidNames: [],
@@ -809,6 +819,7 @@ export class StickerStore {
             removedBrokenEntries: 0,
             removedOrphanMedia: 0,
             prunedFingerprints: 0,
+            compactedFingerprints: 0,
             fixedMetadata: 0,
             cleanedBatches: 0,
           },
@@ -879,6 +890,9 @@ export class StickerStore {
 
       const fps = hasFps ? this.readFingerprints() : {};
       const staleFingerprints = Object.keys(fps).filter((h) => !referencedHashes.has(h));
+      const bloatedFingerprints = Object.entries(fps)
+        .filter(([h, rec]) => referencedHashes.has(h) && rec && typeof rec === 'object' && Object.keys(rec).some((k) => k.startsWith('_')))
+        .map(([h]) => h);
 
       const staleBatches = [];
       if (hasBatchesDir) {
@@ -896,6 +910,7 @@ export class StickerStore {
         missingMedia,
         orphanMedia,
         staleFingerprints,
+        bloatedFingerprints,
         duplicateNames,
         duplicateIds,
         invalidNames,
@@ -905,6 +920,7 @@ export class StickerStore {
         missingMedia.length +
         orphanMedia.length +
         staleFingerprints.length +
+        bloatedFingerprints.length +
         duplicateNames.length +
         duplicateIds.length +
         invalidNames.length +
@@ -914,6 +930,7 @@ export class StickerStore {
         removedBrokenEntries: 0,
         removedOrphanMedia: 0,
         prunedFingerprints: 0,
+        compactedFingerprints: 0,
         fixedMetadata: 0,
         cleanedBatches: 0,
       };
@@ -971,10 +988,11 @@ export class StickerStore {
           } catch {}
         }
 
-        if (staleFingerprints.length > 0) {
+        if (staleFingerprints.length > 0 || bloatedFingerprints.length > 0) {
           for (const h of staleFingerprints) delete fps[h];
           this.writeFingerprints(fps);
           repairedCounts.prunedFingerprints = staleFingerprints.length;
+          repairedCounts.compactedFingerprints = bloatedFingerprints.length;
           didRepair = true;
         }
 

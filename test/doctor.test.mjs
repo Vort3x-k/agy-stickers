@@ -198,7 +198,15 @@ test('StickerStore.doctor({ repair: true }) backs up library.json, fixes anomali
 
     fs.unlinkSync(store.mediaPathFor(broken));
     fs.writeFileSync(path.join(store.mediaDir, 'orphan_extra.png'), makePng(55, 66, 77));
-    store.writeFingerprints({ [validA.hash]: { dhash: '0'.repeat(32) }, obsolete_hash: { dhash: '1'.repeat(32) } });
+    // Simulate legacy bloated fingerprints.json containing accidental _grids / _parsedDHash cache keys
+    fs.writeFileSync(
+      store.fingerprintsPath,
+      JSON.stringify({
+        [validA.hash]: { dhash: '0'.repeat(32), grids: ['AAAA'], _parsedDHash: { words: { 0: 1 } }, _grids: [{ 0: 255 }] },
+        obsolete_hash: { dhash: '1'.repeat(32) },
+      }),
+      'utf8',
+    );
     fs.writeFileSync(path.join(store.batchesDir, 'sheet_leftover.png'), makePng(4, 5, 6));
 
     // Introduce duplicate name & duplicate id on validB
@@ -217,6 +225,7 @@ test('StickerStore.doctor({ repair: true }) backs up library.json, fixes anomali
     assert.equal(res.repairedCounts.removedBrokenEntries, 1);
     assert.equal(res.repairedCounts.removedOrphanMedia, 1);
     assert.equal(res.repairedCounts.prunedFingerprints, 1);
+    assert.equal(res.repairedCounts.compactedFingerprints, 1);
     assert.equal(res.repairedCounts.fixedMetadata, 1);
     assert.equal(res.repairedCounts.cleanedBatches, 1);
 
@@ -229,7 +238,10 @@ test('StickerStore.doctor({ repair: true }) backs up library.json, fixes anomali
     assert.equal(fs.existsSync(store.mediaPathFor(after.stickers[1])), true);
     assert.equal(fs.existsSync(path.join(store.mediaDir, 'orphan_extra.png')), false);
     assert.equal(fs.existsSync(path.join(store.batchesDir, 'sheet_leftover.png')), false);
-    assert.deepEqual(Object.keys(store.readFingerprints()), [validA.hash]);
+    const cleanedFps = store.readFingerprints();
+    assert.deepEqual(Object.keys(cleanedFps), [validA.hash]);
+    assert.equal('_parsedDHash' in cleanedFps[validA.hash], false, 'Internal _parsedDHash must never be persisted');
+    assert.equal('_grids' in cleanedFps[validA.hash], false, 'Internal _grids must never be persisted');
 
     // Second read-only check must now be 100% healthy
     const verify = store.doctor({ repair: false });

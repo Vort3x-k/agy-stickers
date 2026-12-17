@@ -73,11 +73,11 @@ Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps` with 4 themes (in
 
 | Module | What It Does | Implementation Details |
 | :--- | :--- | :--- |
-| Silent Palette Hook (`hooks.json`) | Injects an 18-sticker multi-mood text mapping on session start and decodes `:token:` cues before invocation | Everyday replies use 0 tool calls, 0 tool cards, and 0 image tokens; rare lookups fall back to single-step `pick_sticker` |
+| Silent Palette Hook (`hooks.json`) | Injects an 18-sticker multi-mood text mapping with anti-repeat rotation and decodes `:token:` cues before invocation | Everyday replies use 0 tool calls, 0 tool cards, and 0 image tokens; anchors up to 4 pinned favorites while rotating fresh moods; rare lookups fall back to single-step `pick_sticker` |
 | Zero-Key Vision Tagging (`prepare_tag_batch`) | Packs up to 16 untagged memes into a numbered 4×4 contact sheet PNG read in one pass by built-in vision | Static memes render full-frame; animated GIFs scan 100% of frames with dwell-weighted anti-blur sampling into a 2×2 `GIF 1>2>3>4` cinema quad (~2.5× larger frame area, 0 extra tokens) |
-| 4-Stage Pixel Dedup (`dedup.mjs`) | `SHA-256` exact skip -> 128-bit `dHash` filter -> `16×16` RGB chroma & `4×4` local patch peak diff -> lazy 3-keyframe GIF check | Blocks resized or recompressed duplicates while preserving color variants, text-edited templates, and distinct GIF motions |
-| Sidebar Studio (`dist/studio.html`) | Built on `@modelcontextprotocol/ext-apps` with auto-detected EN/ZH UI + topbar `🌐` switcher, 4 themes, 3 densities, and BYOK vision drawer | `mtime` hot cache + bigram inverted index searches in `< 0.05ms`; thumbnails stream via batched `ui_media_batch` RPC + LRU cache |
-| Optional Desktop UI (`src/desktop/`) | Shadow-DOM isolated overlay and IPC bridge that syncs live with Studio's language preference | Adds EN/ZH inline type-to-suggest, left-side `Alt+E` picker button, live GIF user bubbles, and caption-free 136px AI stickers |
+| 4-Stage Pixel Dedup (`dedup.mjs`) | `SHA-256` exact skip -> 128-bit `dHash` filter -> `16×16` RGB chroma & `4×4` local patch peak diff -> lazy 3-keyframe GIF check | Blocks resized or recompressed duplicates while preserving color variants, text-edited templates, and distinct GIF motions; compact `fingerprints.json` storage |
+| Sidebar Studio (`dist/studio.html`) | Built on `@modelcontextprotocol/ext-apps` with auto-detected EN/ZH UI + topbar `🌐` switcher, 4 themes, 3 densities, and BYOK vision drawer | `mtime` hot cache + ASCII-boundary & soft-IDF inverted index (`< 0.05ms` avg on 1,000 stickers); thumbnails stream via batched `ui_media_batch` RPC + LRU cache |
+| Optional Desktop UI (`src/desktop/` & `src/sidecar/`) | Shadow-DOM isolated overlay with dual mounting (**ASAR local patch** or **zero-patch Sidecar + CDP**), syncing live with Studio's language preference | Adds EN/ZH inline type-to-suggest, left-side `Alt+E` picker, non-destructive Shadow DOM 3-tier bubbles (`112px` / `88px` / `48px`), and caption-free `136px` AI stickers |
 
 ## Quick Start
 
@@ -104,7 +104,13 @@ npm run build
 node dist/cli.mjs install --interactive
 ```
 
-For non-interactive installs in scripts or CI, run `node dist/cli.mjs install`. To manage the optional desktop enhancement independently, use `node dist/cli.mjs desktop install|uninstall|status`.
+For non-interactive installs in scripts or CI, run `node dist/cli.mjs install`. To manage optional desktop mounting or run library health diagnostics independently:
+
+```bash
+node dist/cli.mjs desktop install|uninstall|status                       # ASAR local patch mode
+node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status  # Zero-patch Sidecar + CDP mode
+node dist/cli.mjs doctor [--repair]                                      # Audit & backup-first repair
+```
 
 ## Importing & 3-Mode Token-Saving Tagging
 
@@ -179,29 +185,30 @@ agy-stickers/
 │   ├── core/                                  # Store, inverted index, 4-stage dedup, filmstrip sheet, streaming ZIP guard, matcher, BYOK CLI
 │   ├── hook/                                  # Zero-dependency silent hook entrypoint
 │   ├── mcp/server.mjs                         # Pure Node.js Stdio MCP server (zero desktop-patching code)
-│   ├── ui/                                    # @modelcontextprotocol/ext-apps sidebar Studio
-│   ├── desktop/                               # Optional pure Node.js ASAR codec, IPC bridge & Shadow DOM overlay
-│   └── cli.mjs                                # Unified install/uninstall wizard and CLI
+│   ├── ui/                                    # Modular @modelcontextprotocol/ext-apps sidebar Studio
+│   ├── desktop/                               # Optional pure Node.js ASAR codec, sender-verified IPC bridge & Shadow DOM overlay
+│   ├── sidecar/                               # Optional zero-patch loopback Sidecar + pure-JS RFC 6455 CDP channel
+│   └── cli.mjs                                # Unified install/uninstall wizard, doctor diagnostics & CLI
 ├── scripts/                                   # esbuild bundler and Release ZIP packager
-└── test/                                      # Node built-in test runner suite (34 unit & cross-platform E2E tests)
+└── test/                                      # Node built-in test runner suite (50 unit, retrieval benchmark & cross-platform E2E tests)
 ```
 
 - **Local-only storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay strictly under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry and no cloud uploads. Optional BYOK APIs strictly read standard environment variables (`GEMINI_API_KEY` / `OPENAI_API_KEY`) or use memory-only session keys in Studio — never scanning arbitrary files on disk and never persisting keys into `library.json` or exported packs.
-- **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~152 KB) never touches client files and spawns no background daemons. Only when you explicitly confirm enabling the optional Desktop UI enhancement during setup does it inject an isolated block into `resources/app.asar` and recompute Electron SHA-256 block integrity hashes; uninstall removes that block byte-for-byte.
+- **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~157 KB) never touches client files and spawns no background daemons. Only when you explicitly opt in to the optional Desktop UI enhancement do you choose between the reversible `app.asar` patch (with `mainFrame` loopback IPC sender validation and SHA-256 block integrity hashes) or the zero-patch `Sidecar + CDP` channel (random loopback port, 24-byte per-launch token, loopback `Origin` allowlist).
 
 ## Status & Limitations
 
-- **Tested environment**: Live-tested end-to-end on Windows 11 + Antigravity `2.41.1` + Node.js `v22`. GitHub Actions CI runs all 34 unit & cross-platform E2E tests plus `dist/` reproducibility checks across Ubuntu, macOS, and Windows (Node 20 and 22).
-- **macOS ASAR integrity fuse**: If Antigravity on macOS enables `ElectronAsarIntegrity` in `Info.plist`, the installer detects it automatically and skips desktop patching so the app stays launchable. The zero-modification official core plugin works in full without it.
+- **Tested environment**: Live-tested end-to-end on Windows 11 + Antigravity `2.41.1` + Node.js `v22`. GitHub Actions CI runs all 50 unit & cross-platform E2E tests plus `dist/` reproducibility checks across Ubuntu, macOS, and Windows (Node 20 and 22).
+- **macOS ASAR integrity fuse & zero-patch option**: If Antigravity on macOS enables `ElectronAsarIntegrity` in `Info.plist`, the installer detects it automatically, skips `app.asar` patching so the app stays launchable, and offers the zero-patch `Sidecar + CDP` option (when Antigravity is launched with `--remote-debugging-port=9222`). The zero-modification official core plugin also works in full without desktop enhancement.
 - **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK API mode batches up to 8 WebP images per call so none are skipped.
-- **Major desktop upgrades**: The official core plugin survives client upgrades untouched. If an Antigravity update overwrites `app.asar` while the optional Desktop UI enhancement is enabled, re-run `install.bat` or `./install.sh` to re-attach it.
+- **Major desktop upgrades**: The official core plugin survives client upgrades untouched. If an Antigravity update overwrites `app.asar` while the ASAR desktop mode is enabled, re-run `install.bat` or `./install.sh` to re-attach it (or switch to the zero-patch `Sidecar + CDP` channel).
 
 ## Development & Testing
 
 ```bash
 npm install
-npm run build        # Build dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/studio.html
-npm test             # Run all 34 unit & cross-platform E2E tests
+npm run build        # Build dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
+npm test             # Run all 50 unit & cross-platform E2E tests
 npm run release      # Package dependency-free Release ZIP into release/
 ```
 

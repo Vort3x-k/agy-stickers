@@ -73,11 +73,11 @@ https://github.com/user-attachments/assets/82551db6-1f91-4540-999f-c3793e23be89
 
 | 模块 | 做了什么 | 实测细节 |
 | :--- | :--- | :--- |
-| 静默瞬发 Hook (`hooks.json`) | 会话启动时预注 18 张多情绪文本映射表，并在输入含 `:暗号:` 时提前解码 | 日常配图 0 工具调用、0 工具卡片、0 图片 Token；冷门图由 `pick_sticker` 单步补查 |
+| 静默瞬发 Hook (`hooks.json`) | 会话启动时预注 18 张多情绪文本映射表、支持跨轮防复读轮换，并在输入含 `:暗号:` 时提前解码 | 日常配图 0 工具调用、0 工具卡片、0 图片 Token；保留最多 4 张常用置顶，其余槽位轮换新图；冷门图由 `pick_sticker` 单步补查 |
 | 免 Key 视觉打标 (`prepare_tag_batch`) | 用纯 JS 把最多 16 张未打标梗图拼成 4×4 编号接触表 PNG，交由内置视觉 1 次读完 | 静态图满格渲染；真动图全帧扫描驻留时长防运动模糊，自动排成 2×2 四格 `GIF 1>2>3>4` 电影胶片（0 额外 Token、单帧面积大 ~2.5×） |
-| 四级像素交叉去重 (`dedup.mjs`) | `SHA-256` 秒跳 → 128 位 `dHash` 初筛 → `16×16` RGB 色度与 `4×4` 局部块峰值差 → 动图三关键帧懒校验 | 拦住重压缩或缩放后的重复图，同时保留同系列换色、同模板改字和不同动作的 GIF |
-| 侧边栏工作台 (`dist/studio.html`) | 基于 `@modelcontextprotocol/ext-apps` 构建，中英双语自适应 + 顶栏 `🌐` 瞬切、4 套皮肤、3 档密度与外部 BYOK 抽屉 | `mtime` 热缓存 + 双字倒排索引查询 `< 0.05ms`，缩略图走 `ui_media_batch` 批量加载与 LRU 缓存 |
-| 可选桌面 UI 增强 (`src/desktop/`) | 独立 Shadow DOM 浮窗与客户端桥接，随工作台语言偏好实时同步中英文界面 | 解锁中英文打字联想、底栏左侧 `Alt+E` 入口、用户气泡原速 GIF、AI 回复无字幕 136px 贴图 |
+| 四级像素交叉去重 (`dedup.mjs`) | `SHA-256` 秒跳 → 128 位 `dHash` 初筛 → `16×16` RGB 色度与 `4×4` 局部块峰值差 → 动图三关键帧懒校验 | 拦住重压缩或缩放后的重复图，同时保留同系列换色、同模板改字和不同动作的 GIF；紧凑持久化 `fingerprints.json` |
+| 侧边栏工作台 (`dist/studio.html`) | 基于 `@modelcontextprotocol/ext-apps` 构建，中英双语自适应 + 顶栏 `🌐` 瞬切、4 套皮肤、3 档密度与外部 BYOK 抽屉 | `mtime` 热缓存 + ASCII 词边界/软 IDF 倒排检索（千图平均 `< 0.05ms`），缩略图走 `ui_media_batch` 批量加载与 LRU 缓存 |
+| 可选桌面 UI 增强 (`src/desktop/` & `src/sidecar/`) | 独立 Shadow DOM 浮窗，支持 **ASAR 本地补丁** 与 **零改包 Sidecar + CDP** 双轨挂载，随工作台实时同步语言 | 解锁中英文打字联想、`Alt+E` 入口、无损 Shadow DOM 三档气泡（单图 112px / 多图 88px / 混排 48px）与 AI 回复 136px 无字幕贴图 |
 
 ## 快速安装
 
@@ -104,7 +104,13 @@ npm run build
 node dist/cli.mjs install --interactive
 ```
 
-如果只需要在脚本或 CI 中静默安装核心插件（不进入交互询问），直接运行 `node dist/cli.mjs install`；如需单独管理可选桌面增强，可使用 `node dist/cli.mjs desktop install|uninstall|status`。
+如果只需要在脚本或 CI 中静默安装核心插件（不进入交互询问），直接运行 `node dist/cli.mjs install`；如需单独管理可选桌面增强、免改包 Sidecar 通道或执行图库体检自愈，可使用：
+
+```bash
+node dist/cli.mjs desktop install|uninstall|status                  # ASAR 补丁轨道
+node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status  # 零改包 Sidecar + CDP 轨道
+node dist/cli.mjs doctor [--repair]                               # 图库健康体检与带备份安全修复
+```
 
 ## 导入个人梗图与三档省 Token 打标
 
@@ -179,29 +185,30 @@ agy-stickers/
 │   ├── core/                                  # 存储、倒排检索、四级去重、胶片条拼图、流式 ZIP 防护、打字匹配、BYOK CLI
 │   ├── hook/                                  # 零依赖毫秒级静默 Hook 入口
 │   ├── mcp/server.mjs                         # 纯 Node.js Stdio MCP 服务端（不含任何客户端修改代码）
-│   ├── ui/                                    # @modelcontextprotocol/ext-apps 侧边栏工作台
-│   ├── desktop/                               # 可选纯 Node.js ASAR 编解码器、IPC 桥接与 Shadow DOM 浮窗
-│   └── cli.mjs                                # 一体化安装/卸载向导与命令行工具
+│   ├── ui/                                    # 模块化 @modelcontextprotocol/ext-apps 侧边栏工作台
+│   ├── desktop/                               # 可选纯 Node.js ASAR 编解码器、IPC 源校验桥接与 Shadow DOM 浮窗内核
+│   ├── sidecar/                               # 可选零改包回环 Sidecar + 纯 JS RFC 6455 CDP 挂载通道
+│   └── cli.mjs                                # 一体化安装/卸载向导、doctor 体检修复与命令行工具
 ├── scripts/                                   # esbuild 打包脚本与 Release ZIP 生成器
-└── test/                                      # Node 内置测试套件（34 项单元与跨平台端到端测试）
+└── test/                                      # Node 内置测试套件（50 项单元、检索黄金集与跨平台端到端测试）
 ```
 
 - **纯本地存储与零密钥落盘**：全部原图、索引 `library.json` 与视觉指纹 `fingerprints.json` 只保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测、无云端上传。外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描用户磁盘配置文件，也绝不将任何 Key 写入硬盘或导出包。
-- **双层安全隔离**：核心插件（`dist/server.mjs` 约 152 KB）不触碰客户端任何文件，也不会后台拉起常驻子进程。只有当你在安装向导里明确同意启用「桌面 UI 增强」时，才会向本地 `resources/app.asar` 写入隔离块并重算 SHA-256 块校验；卸载时按字节完整移除。
+- **双层安全隔离**：核心插件（`dist/server.mjs` 约 157 KB）不触碰客户端任何文件，也不会后台拉起常驻子进程。只有当你明确同意启用可选桌面 UI 增强时，才会按需选择「ASAR 隔离补丁（含 `mainFrame` 回环 IPC 校验与 SHA-256 块校验，卸载按字节还原）」或「零改包 Sidecar + CDP 通道（随机回环端口 + 24 字节随机 Token + 回环 Origin 白名单）」。
 
 ## 现状与已知限制
 
-- **实测环境**：已在 Windows 11 + Antigravity `2.41.1` + Node.js `v22` 上完成全功能实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 34 项单元与跨平台端到端测试并校验 `dist/` 零漂移。
-- **macOS 签名校验限制**：若 macOS 版 Antigravity 在 `Info.plist` 中启用了 `ElectronAsarIntegrity`，安装向导会自动检测并跳过桌面 UI 修改以防客户端闪退，此时可正常使用零侵入的官方核心插件全部功能。
+- **实测环境**：已在 Windows 11 + Antigravity `2.41.1` + Node.js `v22` 上完成全功能实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 50 项单元与跨平台端到端测试并校验 `dist/` 零漂移。
+- **macOS 签名校验与零改包通道**：若 macOS 版 Antigravity 在 `Info.plist` 中启用了 `ElectronAsarIntegrity`，安装向导会自动检测并跳过 `app.asar` 修改以防客户端闪退，并可引导启用零改包 `Sidecar + CDP` 通道（需附带 `--remote-debugging-port=9222` 启动客户端）；不启用桌面增强时，官方核心插件的全部功能同样完整可用。
 - **WebP 接触表回退**：纯 JS 图像解码器目前原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；库里的 `WebP` 梗图可正常入库与展示，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK API 模式则自动按每 8 张合批发送，不会漏标。
-- **客户端大版本升级**：官方核心插件不受影响；如启用了可选桌面 UI 增强且 Antigravity 升级覆盖了 `app.asar`，重新运行一次 `install.bat` 或 `./install.sh` 即可恢复。
+- **客户端大版本升级**：官方核心插件不受影响；如启用了 ASAR 轨道且 Antigravity 升级覆盖了 `app.asar`，重新运行一次 `install.bat` 或 `./install.sh` 即可恢复（或改用免改包 `Sidecar + CDP` 轨道）。
 
 ## 开发与测试
 
 ```bash
 npm install
-npm run build        # 构建 dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/studio.html
-npm test             # 运行全部 34 项单元与跨平台端到端测试
+npm run build        # 构建 dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
+npm test             # 运行全部 50 项单元与跨平台端到端测试
 npm run release      # 打包免依赖 Release ZIP 至 release/
 ```
 

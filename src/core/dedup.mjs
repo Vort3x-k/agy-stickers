@@ -361,11 +361,22 @@ export class DedupIndex {
 
   _prepare(fp) {
     if (!fp) return null;
-    if (!fp._parsedDHash && fp.dhash) {
-      fp._parsedDHash = parseDHashWords(fp.dhash);
+    if (!(fp._parsedDHash?.words instanceof Uint32Array) && fp.dhash) {
+      Object.defineProperty(fp, '_parsedDHash', {
+        value: parseDHashWords(fp.dhash),
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      });
     }
-    if (!fp._grids && Array.isArray(fp.grids)) {
-      fp._grids = fp.grids.map((g) => (g instanceof Uint8Array ? g : decodeGridBase64(g))).filter(Boolean);
+    const hasTypedGrids = Array.isArray(fp._grids) && fp._grids.length > 0 && fp._grids.every((g) => g instanceof Uint8Array);
+    if (!hasTypedGrids && Array.isArray(fp.grids)) {
+      Object.defineProperty(fp, '_grids', {
+        value: fp.grids.map((g) => (g instanceof Uint8Array ? g : decodeGridBase64(g))).filter(Boolean),
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      });
     }
     return fp;
   }
@@ -374,7 +385,14 @@ export class DedupIndex {
     if (sha256) this.bySha.add(sha256);
     if (!fp) return;
     if (fp.sha256) this.bySha.add(fp.sha256);
-    if (getBuffer) fp._getBuffer = getBuffer;
+    if (getBuffer) {
+      Object.defineProperty(fp, '_getBuffer', {
+        value: getBuffer,
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      });
+    }
     this.entries.push(this._prepare(fp));
   }
 
@@ -414,12 +432,18 @@ export class DedupIndex {
       ) {
         if (!cand.fullKeyframes && getCandidateBuffer) {
           const upgraded = upgradeGifFp(getCandidateBuffer());
-          if (upgraded) Object.assign(cand, upgraded, { _grids: null, _parsedDHash: cand._parsedDHash });
+          if (upgraded) {
+            Object.assign(cand, upgraded);
+            delete cand._grids;
+          }
           this._prepare(cand);
         }
         if (!existing.fullKeyframes && existing._getBuffer) {
           const upgraded = upgradeGifFp(existing._getBuffer());
-          if (upgraded) Object.assign(existing, upgraded, { _grids: null, _parsedDHash: existing._parsedDHash });
+          if (upgraded) {
+            Object.assign(existing, upgraded);
+            delete existing._grids;
+          }
           this._prepare(existing);
         }
         verdict = verifyDuplicateFingerprints(cand, existing, this.thresholds);
