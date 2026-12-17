@@ -29,7 +29,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test",
     "release": "node scripts/build.mjs && node scripts/release.mjs"
   },
   "dependencies": {
