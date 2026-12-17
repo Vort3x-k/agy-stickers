@@ -23,7 +23,7 @@
   </p>
 </div>
 
-https://github.com/user-attachments/assets/efae575d-650f-4a4f-8c04-2d2cd7e15ba5
+https://github.com/user-attachments/assets/d5ea300f-041b-4e0d-b44d-c72245970d71
 
 ## Why I Built This
 
@@ -40,7 +40,7 @@ Uploading reaction memes as raw chat attachments burns multimodal tokens quickly
 Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps`, with 4 themes (including Obsidian Dark and Warm Paper), 3 grid densities, pinned favorites, an inline annotation drawer, and drag-and-drop import:
 
 <p align="center">
-  <img src="./docs/screenshots/studio-showcase.png" alt="AGY Stickers Studio in Obsidian Dark and Warm Paper themes" width="100%" />
+  <img src="./docs/screenshots/studio-showcase-en.png" alt="AGY Stickers Studio in Obsidian Dark and Warm Paper themes" width="100%" />
 </p>
 
 ### WeChat-Style Inline Suggest & Live GIF Bubbles
@@ -48,7 +48,7 @@ Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps`, with 4 themes (i
 With the optional Desktop UI enhancement enabled, typing keywords opens an inline reaction picker right above the composer (`↓` to pick, `Enter` to append, `Shift+Enter` to replace text and send), user chat bubbles animate full-speed GIFs, and an `Alt+E` quick picker sits next to the composer `+` button:
 
 <p align="center">
-  <img src="./docs/screenshots/inline-suggest.png" alt="WeChat-style inline sticker suggestions and live GIF chat bubbles" width="86%" />
+  <img src="./docs/screenshots/inline-suggest-en.png" alt="WeChat-style inline sticker suggestions and live GIF chat bubbles" width="86%" />
 </p>
 
 ### Zero-API-Key 4×4 Filmstrip Vision Tagging
@@ -111,8 +111,8 @@ Three ways to import your own meme collection:
 # Scan and import with 4-stage deduplication
 node dist/cli.mjs import-folder "/path/to/stickers"
 
-# Option A: Gemini API (override model with GEMINI_MODEL or --model)
-GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model gemini-2.5-flash
+# Option A: Gemini API (use your preferred multimodal model or set GEMINI_MODEL)
+GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model <your-gemini-model>
 
 # Option B: Any OpenAI-compatible VLM endpoint (including local Ollama)
 OPENAI_API_KEY=your_key OPENAI_BASE_URL=https://api.example.com/v1 \

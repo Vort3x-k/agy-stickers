@@ -23,7 +23,7 @@
   </p>
 </div>
 
-https://github.com/user-attachments/assets/efae575d-650f-4a4f-8c04-2d2cd7e15ba5
+https://github.com/user-attachments/assets/a00f961a-c809-4985-b6a9-c03c4f0c9bba
 
 ## 为什么做这个插件
 
@@ -111,8 +111,8 @@ node dist/cli.mjs install --interactive
 # 扫描并四级去重入库
 node dist/cli.mjs import-folder "D:\MyStickers"
 
-# 方式 A：Gemini API（模型名可用 GEMINI_MODEL 或 --model 覆盖）
-GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model gemini-2.5-flash
+# 方式 A：Gemini API（替换为当前可用的轻量多模态模型，或通过 GEMINI_MODEL 指定）
+GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model <your-gemini-model>
 
 # 方式 B：任意 OpenAI 兼容接口（含本地 Ollama）
 OPENAI_API_KEY=your_key OPENAI_BASE_URL=https://api.example.com/v1 \
