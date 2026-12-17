@@ -95,13 +95,13 @@ test('filterChatPages strictly keeps loopback Antigravity chat pages and rejects
   assert.deepEqual(filtered.map((t) => t.id), ['ok1', 'ok2']);
 });
 
-test('SidecarController enforces token & loopback origin guards and serves list, prefs, media, media-batch, and pin', async () => {
+test('SidecarController enforces token & bound origin allowlist and serves list, prefs, media, media-batch, and pin', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sidecar-http-'));
   const store = new StickerStore(tmpDir);
   const added = store.addSticker({ buffer: TINY_PNG, name: '侧车猫', category: '开心大笑', keywords: 'haha' });
   const stk = added.sticker;
 
-  const ctrl = new SidecarController({ dataDir: tmpDir });
+  const ctrl = new SidecarController({ dataDir: tmpDir, allowedOrigins: ['http://127.0.0.1:4100'] });
   try {
     const { baseUrl } = await ctrl.start();
 
@@ -113,23 +113,26 @@ test('SidecarController enforces token & loopback origin guards and serves list,
     const r401Wrong = await fetch(`${baseUrl}/api/list`, { headers: { 'X-Agy-Stickers-Token': 'wrong-token' } });
     assert.equal(r401Wrong.status, 401);
 
-    // 2. Non-loopback Origin -> 403 even with valid token
-    const r403 = await fetch(`${baseUrl}/api/list`, {
-      headers: { Origin: 'https://evil.example', 'X-Agy-Stickers-Token': ctrl.token },
-    });
-    assert.equal(r403.status, 403);
+    // 2. Non-loopback Origin AND unbound loopback port Origin -> 403 even with valid token!
+    for (const badOrigin of ['https://evil.example', 'http://127.0.0.1:9999']) {
+      const r403 = await fetch(`${baseUrl}/api/list`, {
+        headers: { Origin: badOrigin, 'X-Agy-Stickers-Token': ctrl.token },
+      });
+      assert.equal(r403.status, 403, `Unbound origin ${badOrigin} must be rejected`);
+    }
 
-    // 3. Loopback OPTIONS preflight -> 204 with empty body
+    // 3. Bound loopback OPTIONS preflight -> 204 with empty body
     const rOpt = await fetch(`${baseUrl}/api/list`, {
       method: 'OPTIONS',
       headers: { Origin: 'http://127.0.0.1:4100' },
     });
     assert.equal(rOpt.status, 204);
+    assert.equal(await rOpt.text(), '');
     assert.equal(rOpt.headers.get('access-control-allow-origin'), 'http://127.0.0.1:4100');
 
     const authHeaders = { Origin: 'http://127.0.0.1:4100', 'X-Agy-Stickers-Token': ctrl.token };
 
-    // 4. Valid list + prefs + version + media + media-batch + path traversal rejection
+    // 4. Valid list + media + path traversal rejection + media-batch
     const listRes = await fetch(`${baseUrl}/api/list`, { headers: authHeaders });
     assert.equal(listRes.status, 200);
     const list = await listRes.json();
@@ -138,8 +141,7 @@ test('SidecarController enforces token & loopback origin guards and serves list,
 
     const mediaRes = await fetch(`${baseUrl}/api/media?hash=${stk.hash}&ext=${stk.ext}`, { headers: authHeaders });
     assert.equal(mediaRes.status, 200);
-    const mediaBody = await mediaRes.json();
-    assert.match(mediaBody.url, /^data:image\/png;base64,/);
+    assert.match((await mediaRes.json()).url, /^data:image\/png;base64,/);
 
     const badMedia = await fetch(`${baseUrl}/api/media?hash=../../etc/passwd&ext=png`, { headers: authHeaders });
     assert.equal(badMedia.status, 404);
@@ -150,8 +152,7 @@ test('SidecarController enforces token & loopback origin guards and serves list,
       body: JSON.stringify({ items: [{ hash: stk.hash, ext: stk.ext }] }),
     });
     assert.equal(batchRes.status, 200);
-    const batchBody = await batchRes.json();
-    assert.match(batchBody[`${stk.hash}.${stk.ext}`], /^data:image\/png;base64,/);
+    assert.match((await batchRes.json())[`${stk.hash}.${stk.ext}`], /^data:image\/png;base64,/);
 
     // 5. Pin toggle persists atomically to library.json
     const pinRes = await fetch(`${baseUrl}/api/pin`, {
@@ -168,15 +169,14 @@ test('SidecarController enforces token & loopback origin guards and serves list,
   }
 });
 
-test('RFC 6455 loopback CDP client & SidecarController.syncOnce mount ready pages once with zero duplicate injection', async () => {
+test('Isolated-world CDP mount skips non-Antigravity pages, respects IPC guard, avoids duplicate mount, and recovers on sidecar restart', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sidecar-cdp-'));
   const portFile = path.join(tmpDir, 'DevToolsActivePort');
 
-  // Track simulated pages by ID
   const pageState = {
-    p_mounted: { ready: true, domReady: true, hasChat: true, injectedCount: 0 },
-    p_loading: { ready: false, domReady: false, hasChat: false, injectedCount: 0 },
-    p_target: { ready: false, domReady: true, hasChat: true, injectedCount: 0, lastInjectedLen: 0 },
+    p_ipc: { url: 'http://127.0.0.1:4100/c1', domTag: 'ipc', domReady: true, isAntigravity: true, injectedWorlds: [] },
+    p_foreign: { url: 'http://127.0.0.1:5173/lexical-demo', domTag: '', domReady: true, isAntigravity: false, injectedWorlds: [] },
+    p_target: { url: 'http://127.0.0.1:4100/c3', domTag: '', domReady: true, isAntigravity: true, injectedWorlds: [], lastInjectedLen: 0 },
   };
 
   let cdpPort = 0;
@@ -185,9 +185,9 @@ test('RFC 6455 loopback CDP client & SidecarController.syncOnce mount ready page
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify([
-          { id: 'p_mounted', type: 'page', title: 'Chat 1', url: 'http://127.0.0.1:4100/c1', webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/p_mounted` },
-          { id: 'p_loading', type: 'page', title: 'Chat 2', url: 'http://127.0.0.1:4100/c2', webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/p_loading` },
-          { id: 'p_target', type: 'page', title: 'Chat 3', url: 'http://127.0.0.1:4100/c3', webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/p_target` },
+          { id: 'p_ipc', type: 'page', title: 'Chat IPC', url: pageState.p_ipc.url, webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/p_ipc` },
+          { id: 'p_foreign', type: 'page', title: 'Random Dev App', url: pageState.p_foreign.url, webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/p_foreign` },
+          { id: 'p_target', type: 'page', title: 'Chat Target', url: pageState.p_target.url, webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/p_target` },
           { id: 'p_devtools', type: 'page', title: 'DevTools', url: 'devtools://devtools/bundled/inspector.html', webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/p_devtools` },
         ]),
       );
@@ -204,6 +204,8 @@ test('RFC 6455 loopback CDP client & SidecarController.syncOnce mount ready page
       ['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'),
     );
     const pageId = String(req.url || '').split('/').pop();
+    const st = pageState[pageId];
+    const isolatedContextId = 77;
     let rx = Buffer.alloc(0);
     socket.on('data', (chunk) => {
       rx = Buffer.concat([rx, chunk]);
@@ -213,19 +215,33 @@ test('RFC 6455 loopback CDP client & SidecarController.syncOnce mount ready page
         if (m.opcode === 0x8) return socket.end();
         if (m.opcode !== 0x1) continue;
         const rpc = JSON.parse(m.payload);
-        const expr = String(rpc.params?.expression || '');
-        const st = pageState[pageId];
-        let value = null;
-        if (expr.includes('hasChat')) {
-          value = { ready: st.ready, domReady: st.domReady, hasChat: st.hasChat };
-        } else if (expr.includes('__agyStickersOverlayReady')) {
-          st.injectedCount++;
-          st.lastInjectedLen = expr.length;
-          st.ready = true;
-          value = true;
+        let result = {};
+        if (rpc.method === 'Page.getFrameTree') {
+          result = { frameTree: { frame: { id: `frame_${pageId}`, url: st.url } } };
+        } else if (rpc.method === 'Page.createIsolatedWorld') {
+          result = { executionContextId: isolatedContextId };
+        } else if (rpc.method === 'Runtime.evaluate') {
+          const expr = String(rpc.params?.expression || '');
+          if (expr.includes('isAntigravity')) {
+            result = {
+              result: {
+                value: {
+                  domTag: st.domTag,
+                  domReady: st.domReady,
+                  origin: new URL(st.url).origin,
+                  isAntigravity: st.isAntigravity,
+                },
+              },
+            };
+          } else if (expr.includes('__agyStickersOverlayReady')) {
+            const instMatch = expr.match(/INSTANCE_ID = "([^"]+)"/);
+            st.injectedWorlds.push(rpc.params?.contextId);
+            st.lastInjectedLen = expr.length;
+            if (instMatch) st.domTag = `sidecar:${instMatch[1]}`;
+            result = { result: { value: true } };
+          }
         }
-        const reply = JSON.stringify({ id: rpc.id, result: { result: { value } } });
-        socket.write(encodeServerWsTextFrame(reply));
+        socket.write(encodeServerWsTextFrame(JSON.stringify({ id: rpc.id, result })));
       }
     });
   });
@@ -234,67 +250,95 @@ test('RFC 6455 loopback CDP client & SidecarController.syncOnce mount ready page
   cdpPort = cdpServer.address().port;
   fs.writeFileSync(portFile, `${cdpPort}\n/devtools/browser/test\n`, 'utf8');
 
-  const ctrl = new SidecarController({ dataDir: tmpDir, portFile, env: {} });
+  const ctrl1 = new SidecarController({ dataDir: tmpDir, portFile, env: {} });
+  const ctrl2 = new SidecarController({ dataDir: tmpDir, portFile, env: {} });
   try {
-    // Reject non-loopback WebSocket URL strictly
     await assert.rejects(() => cdpEvaluate('ws://evil.example:9222/devtools/page/1', '1+1'), /non-loopback/i);
 
-    // First sync mounts p_target (large >15KB extended WS frame), skips p_loading, sees p_mounted already mounted
-    const r1 = await ctrl.syncOnce();
+    // 1. First sync: mounts ONLY p_target inside isolated world (contextId 77), skips p_foreign (no token leak!), respects p_ipc
+    const r1 = await ctrl1.syncOnce();
     assert.equal(r1.connected, true);
-    assert.equal(r1.totalPages, 3);
     assert.equal(r1.mountedNow, 1);
     assert.equal(r1.alreadyMounted, 1);
     assert.equal(r1.skipped, 1);
-    assert.equal(pageState.p_target.injectedCount, 1);
-    assert.ok(pageState.p_target.lastInjectedLen > 15000, 'Full overlay script (>15KB) should cross RFC 6455 126-len frame cleanly');
+    assert.deepEqual(pageState.p_foreign.injectedWorlds, [], 'Third-party loopback app must NEVER receive sidecar script or token');
+    assert.deepEqual(pageState.p_ipc.injectedWorlds, [], 'ASAR IPC-mounted page must NEVER be double-mounted');
+    assert.deepEqual(pageState.p_target.injectedWorlds, [77], 'Overlay must inject strictly into isolated world contextId');
+    assert.ok(pageState.p_target.lastInjectedLen > 15000);
+    assert.equal(ctrl1.allowedOrigins.has('http://127.0.0.1:4100'), true);
+    assert.equal(ctrl1.allowedOrigins.has('http://127.0.0.1:5173'), false);
 
-    // Second sync must NOT re-inject p_target
-    const r2 = await ctrl.syncOnce();
+    // 2. Second sync on SAME instance must NOT re-inject p_target
+    const r2 = await ctrl1.syncOnce();
     assert.equal(r2.mountedNow, 0);
     assert.equal(r2.alreadyMounted, 2);
-    assert.equal(r2.skipped, 1);
-    assert.equal(pageState.p_target.injectedCount, 1);
+
+    // 3. Simulated sidecar crash & restart (ctrl2 has fresh instanceId + port + token) -> hot-reattaches to p_target!
+    const r3 = await ctrl2.syncOnce();
+    assert.equal(r3.mountedNow, 1, 'Restarted sidecar with new instanceId must re-mount pages pointing at dead port');
+    assert.equal(r3.alreadyMounted, 1, 'IPC page stays skipped');
+    assert.equal(pageState.p_target.domTag, `sidecar:${ctrl2.instanceId}`);
   } finally {
-    await ctrl.stop();
+    await ctrl1.stop();
+    await ctrl2.stop();
     await new Promise((resolve) => cdpServer.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test('CLI sidecar-enable/status/disable lifecycle works cleanly in isolated plugin dir and dist/server.mjs stays pure', () => {
+test('CLI sidecar-enable/status/disable updates global config, guards foreign dirs & custom files, and keeps dist/server.mjs pure', () => {
   const serverBundle = fs.readFileSync(path.join(ROOT, 'dist', 'server.mjs'), 'utf8');
   assert.doesNotMatch(serverBundle, /DevToolsActivePort|SidecarController/, 'Core MCP server bundle must stay free of sidecar/desktop daemon code');
   assert.ok(fs.existsSync(path.join(ROOT, 'dist', 'sidecar.mjs')), 'dist/sidecar.mjs should be built');
 
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sidecar-cli-'));
   const pluginDir = path.join(tmpBase, 'agy-stickers');
+  const foreignDir = path.join(tmpBase, 'unrelated-dir');
   const dataDir = path.join(tmpBase, 'data');
+  const globalCfg = path.join(tmpBase, 'config.json');
+  fs.mkdirSync(foreignDir, { recursive: true });
+  fs.writeFileSync(globalCfg, JSON.stringify({ theme: 'dark', sidecars: { other: { enabled: true } } }, null, 2));
+
   try {
     execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'install', '--dir', pluginDir, '--data-dir', dataDir], { encoding: 'utf8' });
 
     // Pure core install MUST NOT auto-create sidecars/
     assert.equal(fs.existsSync(path.join(pluginDir, 'sidecars')), false);
 
-    // Explicit sidecar-enable creates sidecars/agy_stickers/sidecar.json
-    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-enable', '--dir', pluginDir], { encoding: 'utf8' });
+    // Foreign directory MUST be rejected by sidecar-disable
+    assert.throws(
+      () => execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-disable', '--dir', foreignDir, '--config', globalCfg], { stdio: 'pipe' }),
+      /not a recognized agy-stickers|not installed/i,
+    );
+
+    // Explicit sidecar-enable writes BOTH plugin sidecar.json AND global config.json sidecars["agy-stickers/agy_stickers"]
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-enable', '--dir', pluginDir, '--config', globalCfg], { encoding: 'utf8' });
     const cfgPath = path.join(pluginDir, 'sidecars', 'agy_stickers', 'sidecar.json');
     assert.equal(fs.existsSync(cfgPath), true);
-    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-    assert.equal(cfg.command, 'node');
-    assert.deepEqual(cfg.args, ['../../dist/sidecar.mjs']);
+    const savedGlobal = JSON.parse(fs.readFileSync(globalCfg, 'utf8'));
+    assert.equal(savedGlobal.theme, 'dark');
+    assert.equal(savedGlobal.sidecars.other.enabled, true);
+    assert.equal(savedGlobal.sidecars['agy-stickers/agy_stickers'].enabled, true);
 
     const statusOut = JSON.parse(
-      execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-status', '--dir', pluginDir, '--data-dir', dataDir], {
+      execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-status', '--dir', pluginDir, '--data-dir', dataDir, '--config', globalCfg], {
         encoding: 'utf8',
       }),
     );
+    assert.equal(statusOut.installed, true);
+    assert.equal(statusOut.enabledInConfig, true);
     assert.equal(statusOut.enabled, true);
 
-    // sidecar-disable removes sidecars cleanly
-    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-disable', '--dir', pluginDir], { encoding: 'utf8' });
+    // User custom file inside sidecars/agy_stickers MUST survive sidecar-disable!
+    const userNote = path.join(pluginDir, 'sidecars', 'agy_stickers', 'my-custom-note.txt');
+    fs.writeFileSync(userNote, 'keep me', 'utf8');
+
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-disable', '--dir', pluginDir, '--config', globalCfg], { encoding: 'utf8' });
     assert.equal(fs.existsSync(cfgPath), false);
-    assert.equal(fs.existsSync(path.join(pluginDir, 'sidecars')), false);
+    assert.equal(fs.existsSync(userNote), true, 'sidecar-disable must ONLY remove sidecar.json and preserve user files');
+    const afterGlobal = JSON.parse(fs.readFileSync(globalCfg, 'utf8'));
+    assert.equal(afterGlobal.sidecars['agy-stickers/agy_stickers'], undefined);
+    assert.equal(afterGlobal.sidecars.other.enabled, true);
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }

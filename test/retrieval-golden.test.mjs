@@ -21,6 +21,16 @@ test('fieldContains enforces strict boundaries on short ASCII terms and word-sta
   assert.equal(fieldContains('shocked omg', 'shock'), true);
   assert.equal(fieldContains('wherever', 'here'), false);
   assert.equal(fieldContains('什么情况呀', '情况'), true);
+
+  // Stage-2 bigram fallback must NEVER leak ASCII terms across word boundaries
+  const boundaryCorpus = [
+    { id: 'b1', name: 'wherever_card', category: '日常反应', keywords: 'wherever daily look', animated: false },
+    { id: 'b2', name: '摸鱼图', category: '敷衍摸鱼', keywords: '摸鱼 下班', animated: false },
+  ];
+  assert.equal(searchStickers(boundaryCorpus, { query: 'here', limit: 5 }).stickers.length, 0);
+  assert.equal(searchStickers(boundaryCorpus, { query: 'ok 瞎猜', limit: 5 }).stickers.length, 0);
+  const mixedRes = searchStickers(boundaryCorpus, { query: 'ai 摸鱼', limit: 5 });
+  assert.deepEqual(mixedRes.stickers.map((s) => s.id), ['b2']);
 });
 
 test('Bilingual 40-case retrieval golden benchmark achieves >= 95% accuracy with zero forbidden false positives', () => {

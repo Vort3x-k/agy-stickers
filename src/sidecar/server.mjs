@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { APP_VERSION } from '../core/version.mjs';
 import { StickerStore, resolveDataDir } from '../core/store.mjs';
 import { buildCdpOverlayScript } from '../desktop/overlay.mjs';
-import { cdpEvaluate, defaultPortFile, filterChatPages, listDevToolsTargets, readDevToolsPort } from './cdp-client.mjs';
+import { defaultPortFile, filterChatPages, listDevToolsTargets, readDevToolsPort, withCdpSession } from './cdp-client.mjs';
 
 const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const LOOPBACK_ORIGIN_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
@@ -46,15 +46,24 @@ function readJsonBody(req, maxBytes = MAX_JSON_BODY) {
   });
 }
 
-function sendJson(res, statusCode, payload, origin = '') {
+function normalizeOrigin(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    return LOOPBACK_ORIGIN_RE.test(u.origin) ? u.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+function sendJson(res, statusCode, payload, allowedOrigin = '') {
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     Vary: 'Origin',
   };
-  if (origin && LOOPBACK_ORIGIN_RE.test(origin)) {
-    headers['Access-Control-Allow-Origin'] = origin;
+  if (allowedOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowedOrigin;
     headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Agy-Stickers-Token';
     headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
   }
@@ -64,16 +73,30 @@ function sendJson(res, statusCode, payload, origin = '') {
 }
 
 export class SidecarController {
-  constructor({ dataDir, portFile = defaultPortFile(), env = process.env, cdpEval = cdpEvaluate, listTargets = listDevToolsTargets } = {}) {
+  constructor({
+    dataDir,
+    portFile = defaultPortFile(),
+    env = process.env,
+    cdpSession = withCdpSession,
+    listTargets = listDevToolsTargets,
+    allowedOrigins = [],
+  } = {}) {
     this.dataDir = resolveDataDir(dataDir);
     this.indexPath = path.join(this.dataDir, 'library.json');
     this.mediaDir = path.join(this.dataDir, 'media');
     this.portFile = portFile;
     this.env = env;
-    this.cdpEval = cdpEval;
+    this.cdpSession = cdpSession;
     this.listTargets = listTargets;
 
+    this.instanceId = crypto.randomBytes(12).toString('hex');
     this.token = crypto.randomBytes(24).toString('hex');
+    this.allowedOrigins = new Set();
+    for (const orig of allowedOrigins || []) {
+      const norm = normalizeOrigin(orig);
+      if (norm) this.allowedOrigins.add(norm);
+    }
+
     this.server = null;
     this.port = 0;
     this.baseUrl = '';
@@ -135,45 +158,51 @@ export class SidecarController {
   }
 
   async _handleRequest(req, res) {
-    const origin = String(req.headers.origin || '');
-    if (origin && !LOOPBACK_ORIGIN_RE.test(origin)) {
-      return sendJson(res, 403, { error: 'Forbidden non-loopback origin' });
+    const rawOrigin = String(req.headers.origin || '');
+    let verifiedOrigin = '';
+    if (rawOrigin) {
+      const norm = normalizeOrigin(rawOrigin);
+      if (!norm || !this.allowedOrigins.has(norm)) {
+        return sendJson(res, 403, { error: 'Forbidden origin' });
+      }
+      verifiedOrigin = norm;
     }
+
     if (req.method === 'OPTIONS') {
-      return sendJson(res, 204, {}, origin);
+      return sendJson(res, 204, {}, verifiedOrigin);
     }
 
     const providedToken = req.headers['x-agy-stickers-token'];
     if (!tokenEquals(providedToken, this.token)) {
-      return sendJson(res, 401, { error: 'Unauthorized' }, origin);
+      return sendJson(res, 401, { error: 'Unauthorized' }, verifiedOrigin);
     }
 
     let url;
     try {
       url = new URL(req.url || '/', `http://127.0.0.1:${this.port || 1}`);
     } catch {
-      return sendJson(res, 400, { error: 'Bad request URL' }, origin);
+      return sendJson(res, 400, { error: 'Bad request URL' }, verifiedOrigin);
     }
 
     const pathname = url.pathname;
     if (req.method === 'GET' && pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, mode: 'sidecar', version: APP_VERSION }, origin);
+      return sendJson(res, 200, { ok: true, mode: 'sidecar', version: APP_VERSION, instanceId: this.instanceId }, verifiedOrigin);
     }
     if (req.method === 'GET' && pathname === '/api/version') {
-      return sendJson(res, 200, { sig: this._ensureLibraryCache().sig }, origin);
+      return sendJson(res, 200, { sig: this._ensureLibraryCache().sig }, verifiedOrigin);
     }
     if (req.method === 'GET' && pathname === '/api/list') {
-      return sendJson(res, 200, this._ensureLibraryCache().list, origin);
+      return sendJson(res, 200, this._ensureLibraryCache().list, verifiedOrigin);
     }
     if (req.method === 'GET' && pathname === '/api/prefs') {
-      return sendJson(res, 200, this._ensureLibraryCache().prefs, origin);
+      return sendJson(res, 200, this._ensureLibraryCache().prefs, verifiedOrigin);
     }
     if (req.method === 'GET' && pathname === '/api/media') {
       const hash = String(url.searchParams.get('hash') || '');
       const ext = String(url.searchParams.get('ext') || '');
       const dataUrl = this._readMediaUrl(hash, ext);
-      if (!dataUrl) return sendJson(res, 404, { error: 'Not found' }, origin);
-      return sendJson(res, 200, { url: dataUrl }, origin);
+      if (!dataUrl) return sendJson(res, 404, { error: 'Not found' }, verifiedOrigin);
+      return sendJson(res, 200, { url: dataUrl }, verifiedOrigin);
     }
     if (req.method === 'POST' && pathname === '/api/media-batch') {
       try {
@@ -185,9 +214,9 @@ export class SidecarController {
           const dataUrl = this._readMediaUrl(hash, ext);
           if (dataUrl) out[`${hash}.${ext}`] = dataUrl;
         }
-        return sendJson(res, 200, out, origin);
+        return sendJson(res, 200, out, verifiedOrigin);
       } catch (err) {
-        return sendJson(res, 400, { error: err.message }, origin);
+        return sendJson(res, 400, { error: err.message }, verifiedOrigin);
       }
     }
     if (req.method === 'POST' && pathname === '/api/pin') {
@@ -195,15 +224,15 @@ export class SidecarController {
         const body = await readJsonBody(req);
         const store = new StickerStore(this.dataDir, { createDirs: false });
         const target = body?.id || body?.name;
-        if (!target) return sendJson(res, 400, { error: 'Missing id or name' }, origin);
+        if (!target) return sendJson(res, 400, { error: 'Missing id or name' }, verifiedOrigin);
         const updated = store.togglePin(String(target));
         this._libCache.mtimeMs = -1;
-        return sendJson(res, 200, { pinned: Boolean(updated?.pinned) }, origin);
+        return sendJson(res, 200, { pinned: Boolean(updated?.pinned) }, verifiedOrigin);
       } catch (err) {
-        return sendJson(res, 400, { error: err.message }, origin);
+        return sendJson(res, 400, { error: err.message }, verifiedOrigin);
       }
     }
-    return sendJson(res, 404, { error: 'Not found' }, origin);
+    return sendJson(res, 404, { error: 'Not found' }, verifiedOrigin);
   }
 
   start() {
@@ -243,22 +272,77 @@ export class SidecarController {
     let mountedNow = 0;
     let alreadyMounted = 0;
     let skipped = 0;
-    const probeExpr = `(() => ({ ready: Boolean(globalThis.__agyStickersOverlayReady), domReady: document.readyState !== 'loading', hasChat: Boolean(document.querySelector('[data-lexical-editor="true"], .agy-composer-footer, [data-testid="user-message-content"]')) }))()`;
-    const overlayScript = buildCdpOverlayScript({ baseUrl: this.baseUrl, token: this.token });
+
+    // Require genuine Antigravity Desktop DOM anchors (NOT generic third-party Lexical pages!)
+    const probeExpr = `(() => ({
+      domTag: document.documentElement?.getAttribute?.('data-agy-stickers-overlay') || '',
+      domReady: document.readyState !== 'loading',
+      origin: location.origin,
+      isAntigravity: Boolean(
+        document.querySelector('.agy-composer-footer, .agy-sheet, [data-testid="user-message-content"]')
+      )
+    }))()`;
+
+    const overlayScript = buildCdpOverlayScript({
+      baseUrl: this.baseUrl,
+      token: this.token,
+      instanceId: this.instanceId,
+    });
 
     for (const page of pages) {
+      const expectedOrigin = normalizeOrigin(page.url);
+      if (!expectedOrigin) {
+        skipped++;
+        continue;
+      }
       try {
-        const state = await this.cdpEval(page.webSocketDebuggerUrl, probeExpr);
-        if (state?.ready) {
-          alreadyMounted++;
-          continue;
-        }
-        if (!state?.domReady || !state?.hasChat) {
-          skipped++;
-          continue;
-        }
-        await this.cdpEval(page.webSocketDebuggerUrl, overlayScript);
-        mountedNow++;
+        const outcome = await this.cdpSession(page.webSocketDebuggerUrl, async (send) => {
+          // Step 1: Verify frame tree & exact top-frame origin before exposing token
+          const tree = await send('Page.getFrameTree', {});
+          const frame = tree?.frameTree?.frame;
+          const frameId = frame?.id;
+          const frameOrigin = normalizeOrigin(frame?.url || page.url);
+          if (!frameId || frameOrigin !== expectedOrigin) return 'skipped';
+
+          // Step 2: Create an isolated execution world so page main-world JS can NEVER inspect HTTP_TOKEN or intercept fetch
+          const world = await send('Page.createIsolatedWorld', {
+            frameId,
+            worldName: 'agy-stickers-isolated',
+            grantUniveralAccess: false,
+          });
+          const contextId = world?.executionContextId;
+          if (typeof contextId !== 'number') return 'skipped';
+
+          // Step 3: Probe Antigravity host identity & shared DOM mount state inside isolated world
+          const probeRes = await send('Runtime.evaluate', {
+            contextId,
+            expression: probeExpr,
+            returnByValue: true,
+            awaitPromise: false,
+          });
+          const st = probeRes?.result?.value;
+          if (!st || !st.domReady || !st.isAntigravity || st.origin !== expectedOrigin) return 'skipped';
+
+          // Respect active ASAR preload channel or current live sidecar instance
+          if (st.domTag === 'ipc' || st.domTag.startsWith('ipc:') || st.domTag === `sidecar:${this.instanceId}`) {
+            return 'already';
+          }
+
+          // Bind verified origin to CORS allowlist right before injecting overlay into isolated world
+          this.allowedOrigins.add(expectedOrigin);
+          const mountRes = await send('Runtime.evaluate', {
+            contextId,
+            expression: overlayScript,
+            returnByValue: true,
+            awaitPromise: false,
+          });
+          if (mountRes?.exceptionDetails) return 'skipped';
+          return 'mounted';
+        });
+
+        if (outcome === 'mounted') mountedNow++;
+        else if (outcome === 'already') alreadyMounted++;
+        else skipped++;
       } catch {
         skipped++;
       }
@@ -320,7 +404,6 @@ if (isEntry) {
       };
       process.on('SIGINT', shutdown);
       process.on('SIGTERM', shutdown);
-      // Keep event loop alive cleanly while HTTP server listens
     })
     .catch((err) => {
       console.error(`[AGY Stickers Sidecar Error] ${err.message}`);

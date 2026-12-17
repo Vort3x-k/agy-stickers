@@ -10,20 +10,33 @@ import { CATEGORY_MAP } from '../core/i18n.mjs';
  * - 3-tier user bubble sizing (112px solo / 88px multi-row / 48px inline) + 136px borderless AI stickers
  * - Style-isolated Alt+E popover, inline type-to-suggest dock, live host luminance sampling, bilingual EN/ZH UI
  */
-export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '' } = {}) {
+export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '', instanceId = '' } = {}) {
   const serializedRules = COLLOQUIAL_SYNONYMS.map(
     (r) => `{ match: ${r.match.toString()}, expand: ${JSON.stringify(r.expand)} }`,
   ).join(',\n      ');
   const catEnJson = JSON.stringify(Object.fromEntries(CATEGORY_MAP.map((c) => [c.key, c.en])));
   const isHttp = mode === 'http';
+  const inst = String(instanceId || (isHttp ? 'sidecar' : 'ipc'));
 
   const transportBootstrap = isHttp
     ? `
     const HTTP_BASE = ${JSON.stringify(String(baseUrl || '').replace(/\/+$/, ''))};
     const HTTP_TOKEN = ${JSON.stringify(String(token || ''))};
-    if (!HTTP_BASE || !HTTP_TOKEN || globalThis.__agyStickersOverlayReady) return;
+    const INSTANCE_ID = ${JSON.stringify(inst)};
+    if (!HTTP_BASE || !HTTP_TOKEN) return;
+    const domTag = document.documentElement?.getAttribute?.('data-agy-stickers-overlay') || '';
+    if (domTag === 'ipc' || domTag.startsWith('ipc:')) return;
+    if (domTag === 'sidecar:' + INSTANCE_ID && globalThis.__agyStickersOverlayReady) return;
+    // Hot-recover when sidecar restarts with a fresh port/token: cleanly tear down previous sidecar instance first
+    if (typeof globalThis.__agyStickersCleanup === 'function') {
+      try { globalThis.__agyStickersCleanup(); } catch {}
+    }
+    if (document.documentElement?.setAttribute) {
+      document.documentElement.setAttribute('data-agy-stickers-overlay', 'sidecar:' + INSTANCE_ID);
+    }
     globalThis.__agyStickersOverlayReady = true;
     globalThis.__agyStickersOverlayMode = 'sidecar';
+    globalThis.__agyStickersInstanceId = INSTANCE_ID;
 
     const apiFetch = async (path, init = {}) => {
       const headers = Object.assign({ 'X-Agy-Stickers-Token': HTTP_TOKEN }, init.headers || {});
@@ -46,23 +59,38 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       onChanged: (cb) => {
         let lastSig = '';
         let timer = null;
+        let stopped = false;
         const poll = async () => {
-          if (document.hidden) return;
+          if (stopped || document.hidden) return;
           try {
             const st = await apiFetch('/api/version');
             const sig = String((st && st.sig) || '');
-            if (sig && lastSig && sig !== lastSig) cb();
-            if (sig) lastSig = sig;
+            if (!sig) return;
+            if (!lastSig) {
+              lastSig = sig;
+              return;
+            }
+            if (sig !== lastSig) {
+              const ok = await cb();
+              if (ok) lastSig = sig;
+            }
           } catch {}
         };
         poll();
         timer = setInterval(poll, 4000);
-        return () => clearInterval(timer);
+        return () => {
+          stopped = true;
+          clearInterval(timer);
+        };
       },
     };`
     : `
     const { ipcRenderer } = require('electron');
-    if (!ipcRenderer || globalThis.__agyStickersOverlayReady) return;
+    const domTag = document.documentElement?.getAttribute?.('data-agy-stickers-overlay') || '';
+    if (!ipcRenderer || globalThis.__agyStickersOverlayReady || domTag) return;
+    if (document.documentElement?.setAttribute) {
+      document.documentElement.setAttribute('data-agy-stickers-overlay', 'ipc');
+    }
     globalThis.__agyStickersOverlayReady = true;
     globalThis.__agyStickersOverlayMode = 'ipc';
 
@@ -73,7 +101,9 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       mediaBatch: ({ items }) => ipcRenderer.invoke('agy-stickers:media-batch', { items }),
       onChanged: (cb) => {
         ipcRenderer.on('agy-stickers:changed', cb);
-        return () => {};
+        return () => {
+          try { ipcRenderer.removeListener?.('agy-stickers:changed', cb); } catch {}
+        };
       },
     };`;
 
@@ -161,6 +191,14 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     let libraryRev = 0;
     const mediaCache = new Map();
     const inflight = new Map();
+    const cleanups = [];
+    const onEvent = (target, type, fn, opts) => {
+      if (!target || typeof target.addEventListener !== 'function') return;
+      target.addEventListener(type, fn, opts);
+      cleanups.push(() => {
+        try { target.removeEventListener?.(type, fn, opts); } catch {}
+      });
+    };
 
     let shadowHost = null;
     let shadow = null;
@@ -301,7 +339,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           prefLang = prefs.lang === 'zh' || prefs.lang === 'en' ? prefs.lang : 'auto';
         }
         syncOverlayLocale();
-        if (!Array.isArray(list)) return;
+        if (!Array.isArray(list)) return false;
         for (const s of list) {
           const enCat = (CAT_EN[s.category] || '').toLowerCase();
           s._nameL = (s.name || '').toLowerCase();
@@ -319,7 +357,10 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         scanUserBubbles(document);
         if (isOpen) renderGrid();
         if (suggestResult) renderSuggestionDock();
-      } catch {}
+        return true;
+      } catch {
+        return false;
+      }
     }
 
     function injectScopedPageStyles() {
@@ -527,7 +568,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       shadow.append(style, popEl, suggestEl, draftBarEl);
       document.body.appendChild(shadowHost);
 
-      document.addEventListener('mousedown', (e) => {
+      onEvent(document, 'mousedown', (e) => {
         const path = e.composedPath ? e.composedPath() : [];
         if (isOpen && !path.includes(popEl) && !e.target.closest?.('.agy-stk-composer-btn')) closePopover();
         if (suggestResult && !path.includes(suggestEl) && !e.target.closest?.(EDITOR_SEL)) hideSuggestions();
@@ -862,8 +903,10 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     const TOKEN_RE = /:([^:\\r\\n]{1,32}):/g;
     const BUBBLE_SEL = HOST_SELECTORS.userBubble;
     const processedBubbles = new WeakMap();
+    const dirtyBubbles = new WeakSet();
     const ownedBubbleShadows = new WeakSet();
     const SHADOW_ALLOWED_TAGS = new Set(['DIV', 'P', 'SPAN', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'ASIDE', 'HEADER', 'FOOTER', 'MAIN', 'NAV']);
+    const isSlotable = (n) => Boolean(n && (n.nodeType === 1 || n.nodeType === 3));
     const BUBBLE_SHADOW_CSS = [
       '.agy-stk-img { display: inline-block; object-fit: contain; vertical-align: middle; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.16)); transition: transform .15s ease; }',
       '.agy-stk-img:hover { transform: scale(1.04); }',
@@ -923,8 +966,13 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       sr.innerHTML = '';
       const slot = document.createElement('slot');
       sr.appendChild(slot);
-      if (typeof slot.assign === 'function' && el.childNodes.length > 0) {
-        try { slot.assign(...Array.from(el.childNodes)); } catch {}
+      const slotables = Array.from(el.childNodes).filter(isSlotable);
+      if (typeof slot.assign === 'function' && slotables.length > 0) {
+        try {
+          slot.assign(...slotables);
+        } catch {
+          sr.textContent = el.textContent || '';
+        }
       }
     }
 
@@ -994,9 +1042,11 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
             continue;
           }
         }
-        const slot = document.createElement('slot');
-        frag.appendChild(slot);
-        pendingSlots.push([slot, child]);
+        if (isSlotable(child)) {
+          const slot = document.createElement('slot');
+          frag.appendChild(slot);
+          pendingSlots.push([slot, child]);
+        }
       }
 
       if (projectedCount === 0) {
@@ -1008,14 +1058,17 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       sr.appendChild(frag);
       for (const [slot, node] of pendingSlots) {
         if (typeof slot.assign === 'function') {
-          try { slot.assign(node); } catch {}
+          try {
+            slot.assign(node);
+          } catch {
+            slot.replaceWith?.(document.createTextNode(node.textContent || ''));
+          }
         }
       }
       return true;
     }
 
     function scanUserBubbles(root = document) {
-      if (byName.size === 0) return;
       const bubbles = [];
       if (root !== document) {
         const hit = root.matches?.(BUBBLE_SEL) ? root : root.closest?.(BUBBLE_SEL);
@@ -1026,9 +1079,11 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         if (bubble.closest('[contenteditable="true"]')) continue;
         const rawText = bubble.textContent || '';
         const sig = libraryRev + '|' + rawText;
-        if (processedBubbles.get(bubble) === sig) continue;
+        const isDirty = dirtyBubbles.has(bubble);
+        if (!isDirty && processedBubbles.get(bubble) === sig) continue;
+        dirtyBubbles.delete(bubble);
 
-        const { totalTokens, tier } = analyzeBubbleTier(bubble);
+        const { totalTokens, tier } = byName.size > 0 ? analyzeBubbleTier(bubble) : { totalTokens: 0, tier: 'none' };
         if (totalTokens === 0) {
           if (ownedBubbleShadows.has(bubble)) restoreNativeShadow(bubble);
           if (bubble.querySelectorAll) {
@@ -1069,15 +1124,15 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     const activeComposerFromEvent = (e) => e.target?.closest?.(EDITOR_SEL) || null;
 
     function bindInlineSuggestionListeners() {
-      document.addEventListener('compositionstart', (e) => { if (activeComposerFromEvent(e)) isComposing = true; }, true);
-      document.addEventListener('compositionend', (e) => {
+      onEvent(document, 'compositionstart', (e) => { if (activeComposerFromEvent(e)) isComposing = true; }, true);
+      onEvent(document, 'compositionend', (e) => {
         const ed = activeComposerFromEvent(e);
         if (!ed) return;
         isComposing = false;
         clearTimeout(suggestTimer);
         suggestTimer = setTimeout(() => evaluateEditorSuggestions(ed), 70);
       }, true);
-      document.addEventListener('input', (e) => {
+      onEvent(document, 'input', (e) => {
         const ed = activeComposerFromEvent(e);
         if (!ed || isComposing) return;
         dismissedText = '';
@@ -1085,7 +1140,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         suggestTimer = setTimeout(() => evaluateEditorSuggestions(ed), 130);
       }, true);
 
-      document.addEventListener('keydown', (e) => {
+      onEvent(document, 'keydown', (e) => {
         if (e.isComposing || e.keyCode === 229) return;
         if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'e') {
           e.preventDefault();
@@ -1152,10 +1207,21 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         for (const mut of mutations) {
           if (mut.type === 'characterData') {
             const b = mut.target?.parentElement?.closest?.(BUBBLE_SEL);
-            if (b) pendingRoots.add(b);
+            if (b) {
+              dirtyBubbles.add(b);
+              pendingRoots.add(b);
+            }
             continue;
           }
-          for (const node of mut.addedNodes) {
+          if (mut.type === 'childList') {
+            const targetEl = mut.target?.nodeType === 1 ? mut.target : mut.target?.parentElement;
+            const ownerBubble = targetEl?.closest?.(BUBBLE_SEL);
+            if (ownerBubble) {
+              dirtyBubbles.add(ownerBubble);
+              pendingRoots.add(ownerBubble);
+            }
+          }
+          for (const node of mut.addedNodes || []) {
             if (node.nodeType === 1 && node.id !== 'agy-stickers-shadow-host') pendingRoots.add(node);
           }
         }
@@ -1179,15 +1245,34 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         });
       });
       mo.observe(document.body, { childList: true, subtree: true, characterData: true });
-      transport.onChanged(() => refreshList());
+      cleanups.push(() => { try { mo.disconnect?.(); } catch {} });
+
+      const stopChanged = transport.onChanged(() => refreshList());
+      if (typeof stopChanged === 'function') cleanups.push(stopChanged);
+
       let lastFocusSync = 0;
       const syncIfStale = () => {
         if (document.hidden || Date.now() - lastFocusSync < 1500) return;
         lastFocusSync = Date.now();
         refreshList();
       };
-      window.addEventListener('focus', syncIfStale);
-      document.addEventListener('visibilitychange', syncIfStale);
+      onEvent(window, 'focus', syncIfStale);
+      onEvent(document, 'visibilitychange', syncIfStale);
+
+      globalThis.__agyStickersCleanup = () => {
+        clearTimeout(suggestTimer);
+        while (cleanups.length > 0) {
+          try { cleanups.pop()(); } catch {}
+        }
+        try { shadowHost?.remove?.(); } catch {}
+        for (const btn of document.querySelectorAll('.agy-stk-composer-btn')) {
+          try { btn.remove?.(); } catch {}
+        }
+        shadowHost = shadow = popEl = stageEl = suggestEl = draftBarEl = null;
+        isOpen = false;
+        globalThis.__agyStickersOverlayReady = false;
+        try { document.documentElement?.removeAttribute?.('data-agy-stickers-overlay'); } catch {}
+      };
     }
 
     if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot, { once: true });
@@ -1200,6 +1285,6 @@ export function buildPreloadOverlaySnippet() {
   return `${PRELOAD_BEGIN}${buildOverlayKernelScript({ mode: 'ipc' })}${PRELOAD_END}`;
 }
 
-export function buildCdpOverlayScript({ baseUrl, token } = {}) {
-  return buildOverlayKernelScript({ mode: 'http', baseUrl, token });
+export function buildCdpOverlayScript({ baseUrl, token, instanceId } = {}) {
+  return buildOverlayKernelScript({ mode: 'http', baseUrl, token, instanceId });
 }

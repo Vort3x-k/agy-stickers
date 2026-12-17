@@ -190,15 +190,15 @@ agy-stickers/
 │   ├── sidecar/                               # Optional zero-patch loopback Sidecar + pure-JS RFC 6455 CDP channel
 │   └── cli.mjs                                # Unified install/uninstall wizard, doctor diagnostics & CLI
 ├── scripts/                                   # esbuild bundler and Release ZIP packager
-└── test/                                      # Node built-in test runner suite (50 unit, retrieval benchmark & cross-platform E2E tests)
+└── test/                                      # Node built-in test runner suite (51 unit, retrieval benchmark & cross-platform E2E tests)
 ```
 
 - **Local-only storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay strictly under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry and no cloud uploads. Optional BYOK APIs strictly read standard environment variables (`GEMINI_API_KEY` / `OPENAI_API_KEY`) or use memory-only session keys in Studio — never scanning arbitrary files on disk and never persisting keys into `library.json` or exported packs.
-- **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~157 KB) never touches client files and spawns no background daemons. Only when you explicitly opt in to the optional Desktop UI enhancement do you choose between the reversible `app.asar` patch (with `mainFrame` loopback IPC sender validation and SHA-256 block integrity hashes) or the zero-patch `Sidecar + CDP` channel (random loopback port, 24-byte per-launch token, loopback `Origin` allowlist).
+- **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~159 KB) never touches client files and spawns no background daemons. Only when you explicitly opt in to the optional Desktop UI enhancement do you choose between the reversible `app.asar` patch (with `mainFrame` loopback IPC sender validation and SHA-256 block integrity hashes) or the zero-patch `Sidecar + CDP` channel (random loopback port, 24-byte per-launch token, isolated CDP execution world, exact bound `Origin` allowlist).
 
 ## Status & Limitations
 
-- **Tested environment**: Live-tested end-to-end on Windows 11 + Antigravity `2.41.1` + Node.js `v22`. GitHub Actions CI runs all 50 unit & cross-platform E2E tests plus `dist/` reproducibility checks across Ubuntu, macOS, and Windows (Node 20 and 22).
+- **Tested environment**: Live-tested end-to-end on Windows 11 + Antigravity `2.41.1` + Node.js `v22`. GitHub Actions CI runs all 51 unit & cross-platform E2E tests plus `dist/` reproducibility checks across Ubuntu, macOS, and Windows (Node 20 and 22).
 - **macOS ASAR integrity fuse & zero-patch option**: If Antigravity on macOS enables `ElectronAsarIntegrity` in `Info.plist`, the installer detects it automatically, skips `app.asar` patching so the app stays launchable, and offers the zero-patch `Sidecar + CDP` option (when Antigravity is launched with `--remote-debugging-port=9222`). The zero-modification official core plugin also works in full without desktop enhancement.
 - **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK API mode batches up to 8 WebP images per call so none are skipped.
 - **Major desktop upgrades**: The official core plugin survives client upgrades untouched. If an Antigravity update overwrites `app.asar` while the ASAR desktop mode is enabled, re-run `install.bat` or `./install.sh` to re-attach it (or switch to the zero-patch `Sidecar + CDP` channel).
@@ -208,7 +208,7 @@ agy-stickers/
 ```bash
 npm install
 npm run build        # Build dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # Run all 50 unit & cross-platform E2E tests
+npm test             # Run all 51 unit & cross-platform E2E tests
 npm run release      # Package dependency-free Release ZIP into release/
 ```
 

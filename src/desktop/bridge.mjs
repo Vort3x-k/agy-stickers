@@ -122,10 +122,18 @@ export function buildMainBridgeSnippet({ dataDir }) {
       try {
         const frame = event?.senderFrame;
         const sender = event?.sender;
-        if (!frame || !sender) return false;
-        if (sender.mainFrame && frame !== sender.mainFrame) return false;
-        const url = String(frame.url || '');
-        return /^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:\\/|$)/i.test(url);
+        if (!frame || !sender || !sender.mainFrame || frame !== sender.mainFrame) return false;
+        if (typeof sender.isDestroyed === 'function' && sender.isDestroyed()) return false;
+        if (electron.BrowserWindow && typeof electron.BrowserWindow.fromWebContents === 'function') {
+          const win = electron.BrowserWindow.fromWebContents(sender);
+          if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) return false;
+        }
+        const frameUrl = String(frame.url || '');
+        if (typeof sender.getURL === 'function') {
+          const senderUrl = String(sender.getURL() || '');
+          if (senderUrl && senderUrl !== frameUrl) return false;
+        }
+        return /^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:\\/|$)/i.test(frameUrl);
       } catch {
         return false;
       }

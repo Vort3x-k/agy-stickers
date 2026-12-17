@@ -97,13 +97,14 @@ test('Desktop IPC bridge rejects remote origins, subframes, and missing senders 
 
     const trustedEvt = { senderFrame: mainFrameLocal, sender: { mainFrame: mainFrameLocal } };
     const subframeEvt = { senderFrame: subFrameLocal, sender: { mainFrame: mainFrameLocal } };
+    const missingMainFrameEvt = { senderFrame: mainFrameLocal, sender: {} };
     const evilEvt = { senderFrame: evilFrame, sender: { mainFrame: evilFrame } };
     const missingEvt = {};
 
     const toHost = (v) => JSON.parse(JSON.stringify(v));
 
-    // Untrusted callers must be blocked across all 5 channels
-    for (const badEvt of [subframeEvt, evilEvt, missingEvt]) {
+    // Untrusted callers (including missing sender.mainFrame) must be blocked across all 5 channels
+    for (const badEvt of [subframeEvt, missingMainFrameEvt, evilEvt, missingEvt]) {
       assert.deepEqual(toHost(handlers.get('agy-stickers:list')(badEvt)), []);
       assert.deepEqual(toHost(handlers.get('agy-stickers:prefs')(badEvt)), {});
       assert.equal(handlers.get('agy-stickers:media')(badEvt, { hash: sticker.hash, ext: sticker.ext }), null);
@@ -160,13 +161,14 @@ test('StickerStore.doctor read-only mode never touches disk and flags all anomal
     fs.writeFileSync(path.join(store.mediaDir, 'deadbeef.png'), makePng(99, 99, 99));
     // Write a stale fingerprint
     store.writeFingerprints({ [validA.hash]: { dhash: '0'.repeat(32) }, stale_hash_1234: { dhash: 'f'.repeat(32) } });
-    // Leave a leftover temp sheet in batches/
+    // Leave leftover temp sheets (both real tag_batch_*.png and legacy sheet_*.png) in batches/
+    fs.writeFileSync(path.join(store.batchesDir, 'tag_batch_1234.png'), makePng(1, 2, 3));
     fs.writeFileSync(path.join(store.batchesDir, 'sheet_stale_test.png'), makePng(1, 2, 3));
-    // Corrupt metadata in library.json: duplicate name + duplicate id + invalid colon name
+    // Corrupt metadata in library.json: duplicate id + colon-only invalid name (must NOT throw!)
     const doc = store.readIndex({ fresh: true });
     const recB = doc.stickers.find((s) => s.id === validB.id);
     recB.id = validA.id;
-    recB.name = 'alpha:bad';
+    recB.name = ':::';
     const rawBefore = JSON.stringify(doc, null, 2);
     fs.writeFileSync(store.indexPath, rawBefore, 'utf8');
 
@@ -179,7 +181,7 @@ test('StickerStore.doctor read-only mode never touches disk and flags all anomal
     assert.equal(report.issues.staleFingerprints.length, 1);
     assert.equal(report.issues.duplicateIds.length, 1);
     assert.equal(report.issues.invalidNames.length, 1);
-    assert.equal(report.issues.staleBatches.length, 1);
+    assert.equal(report.issues.staleBatches.length, 2);
     // Read-only run must NOT mutate library.json or delete orphan files
     assert.equal(fs.readFileSync(store.indexPath, 'utf8'), rawBefore);
     assert.equal(fs.existsSync(path.join(store.mediaDir, 'deadbeef.png')), true);
@@ -276,6 +278,70 @@ test('Single-source APP_VERSION stays synced across package.json, plugin.json, M
     assert.equal(parsed.healthy, true);
     assert.equal(parsed.issueCount, 0);
     assert.equal(fs.existsSync(coldDataDir), false, 'Read-only CLI doctor must not create non-existent dataDir');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Doctor safety invariants: never deletes media on missing/corrupted index, handles case-insensitive extensions, corrupted fingerprints, and --repair=false', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-doc-safe-'));
+  const cliPath = path.join(ROOT, 'dist', 'cli.mjs');
+  try {
+    // 1. Missing library.json with existing media/ MUST refuse auto-deletion
+    const missingIdxDir = path.join(tmpRoot, 'missing-idx');
+    const mediaSub = path.join(missingIdxDir, 'media');
+    fs.mkdirSync(mediaSub, { recursive: true });
+    const preciousPic = path.join(mediaSub, `${'a'.repeat(64)}.png`);
+    fs.writeFileSync(preciousPic, makePng(12, 34, 56));
+    const missingRes = new StickerStore(missingIdxDir, { createDirs: false }).doctor({ repair: true });
+    assert.equal(missingRes.healthy, false);
+    assert.equal(missingRes.issues.missingIndexWithMedia, true);
+    assert.equal(fs.existsSync(preciousPic), true, 'Missing library.json must NEVER delete user media files');
+
+    // 2. Corrupted library.json MUST NOT be overwritten or wipe media/
+    const corruptIdxDir = path.join(tmpRoot, 'corrupt-idx');
+    const storeC = new StickerStore(corruptIdxDir);
+    const { sticker: sC } = storeC.addSticker({ buffer: makePng(77, 88, 99), name: 'keep_me' });
+    fs.writeFileSync(storeC.indexPath, '{ broken json', 'utf8');
+    const corruptRes = storeC.doctor({ repair: true });
+    assert.equal(corruptRes.healthy, false);
+    assert.equal(corruptRes.issues.corruptedIndex, true);
+    assert.equal(fs.existsSync(storeC.mediaPathFor(sC)), true, 'Corrupted library.json must NEVER delete media');
+    assert.equal(fs.readFileSync(storeC.indexPath, 'utf8'), '{ broken json');
+
+    // 3. Corrupted fingerprints.json + colon-only name + uppercase .PNG on case-insensitive FS
+    const edgeDir = path.join(tmpRoot, 'edge-repair');
+    const storeE = new StickerStore(edgeDir);
+    const { sticker: sE } = storeE.addSticker({ buffer: makePng(120, 40, 200), name: 'upper_test' });
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      const lowerPath = storeE.mediaPathFor(sE);
+      const upperPath = lowerPath.replace(/\.png$/, '.PNG');
+      fs.renameSync(lowerPath, upperPath);
+    }
+    fs.writeFileSync(storeE.fingerprintsPath, '{ corrupt_fp', 'utf8');
+    const docE = storeE.readIndex({ fresh: true });
+    docE.stickers[0].name = '   :::   ';
+    fs.writeFileSync(storeE.indexPath, JSON.stringify(docE, null, 2), 'utf8');
+
+    // --repair=false and --repair=0 MUST stay strictly read-only!
+    for (const flagVal of ['--repair=false', '--repair=0']) {
+      let exitStatus = 0;
+      try {
+        execFileSync(process.execPath, [cliPath, 'doctor', flagVal, '--data-dir', edgeDir], { encoding: 'utf8' });
+      } catch (err) {
+        exitStatus = err.status || 1;
+      }
+      assert.equal(exitStatus, 1, `Read-only ${flagVal} should exit 1 on unhealthy library without repairing`);
+      assert.equal(fs.readFileSync(storeE.fingerprintsPath, 'utf8'), '{ corrupt_fp');
+    }
+
+    // Repair fixes corrupted fingerprints + colon-only name AND preserves the uppercase .PNG file!
+    const fixed = storeE.doctor({ repair: true });
+    assert.equal(fixed.healthy, true);
+    assert.equal(fixed.repairedCounts.resetCorruptedFingerprints, 1);
+    assert.equal(fixed.repairedCounts.fixedMetadata, 1);
+    assert.equal(fixed.repairedCounts.removedOrphanMedia, 0, 'Case-insensitive .PNG must NEVER be treated as orphan');
+    assert.equal(fs.existsSync(storeE.mediaPathFor(sE)), true);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

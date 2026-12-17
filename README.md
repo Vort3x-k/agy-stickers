@@ -190,15 +190,15 @@ agy-stickers/
 │   ├── sidecar/                               # 可选零改包回环 Sidecar + 纯 JS RFC 6455 CDP 挂载通道
 │   └── cli.mjs                                # 一体化安装/卸载向导、doctor 体检修复与命令行工具
 ├── scripts/                                   # esbuild 打包脚本与 Release ZIP 生成器
-└── test/                                      # Node 内置测试套件（50 项单元、检索黄金集与跨平台端到端测试）
+└── test/                                      # Node 内置测试套件（51 项单元、检索黄金集与跨平台端到端测试）
 ```
 
 - **纯本地存储与零密钥落盘**：全部原图、索引 `library.json` 与视觉指纹 `fingerprints.json` 只保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测、无云端上传。外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描用户磁盘配置文件，也绝不将任何 Key 写入硬盘或导出包。
-- **双层安全隔离**：核心插件（`dist/server.mjs` 约 157 KB）不触碰客户端任何文件，也不会后台拉起常驻子进程。只有当你明确同意启用可选桌面 UI 增强时，才会按需选择「ASAR 隔离补丁（含 `mainFrame` 回环 IPC 校验与 SHA-256 块校验，卸载按字节还原）」或「零改包 Sidecar + CDP 通道（随机回环端口 + 24 字节随机 Token + 回环 Origin 白名单）」。
+- **双层安全隔离**：核心插件（`dist/server.mjs` 约 159 KB）不触碰客户端任何文件，也不会后台拉起常驻子进程。只有当你明确同意启用可选桌面 UI 增强时，才会按需选择「ASAR 隔离补丁（含 `mainFrame` 回环 IPC 校验与 SHA-256 块校验，卸载按字节还原）」或「零改包 Sidecar + CDP 通道（随机回环端口 + 24 字节随机 Token + 隔离执行世界 + 精确 Origin 绑定）」。
 
 ## 现状与已知限制
 
-- **实测环境**：已在 Windows 11 + Antigravity `2.41.1` + Node.js `v22` 上完成全功能实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 50 项单元与跨平台端到端测试并校验 `dist/` 零漂移。
+- **实测环境**：已在 Windows 11 + Antigravity `2.41.1` + Node.js `v22` 上完成全功能实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 51 项单元与跨平台端到端测试并校验 `dist/` 零漂移。
 - **macOS 签名校验与零改包通道**：若 macOS 版 Antigravity 在 `Info.plist` 中启用了 `ElectronAsarIntegrity`，安装向导会自动检测并跳过 `app.asar` 修改以防客户端闪退，并可引导启用零改包 `Sidecar + CDP` 通道（需附带 `--remote-debugging-port=9222` 启动客户端）；不启用桌面增强时，官方核心插件的全部功能同样完整可用。
 - **WebP 接触表回退**：纯 JS 图像解码器目前原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；库里的 `WebP` 梗图可正常入库与展示，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK API 模式则自动按每 8 张合批发送，不会漏标。
 - **客户端大版本升级**：官方核心插件不受影响；如启用了 ASAR 轨道且 Antigravity 升级覆盖了 `app.asar`，重新运行一次 `install.bat` 或 `./install.sh` 即可恢复（或改用免改包 `Sidecar + CDP` 轨道）。
@@ -208,7 +208,7 @@ agy-stickers/
 ```bash
 npm install
 npm run build        # 构建 dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # 运行全部 50 项单元与跨平台端到端测试
+npm test             # 运行全部 51 项单元与跨平台端到端测试
 npm run release      # 打包免依赖 Release ZIP 至 release/
 ```
 

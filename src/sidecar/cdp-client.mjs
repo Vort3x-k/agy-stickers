@@ -8,6 +8,8 @@ import path from 'node:path';
 const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|localhost|::1|\[::1\])$/i;
 const LOOPBACK_HTTP_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i;
 const LOOPBACK_WS_RE = /^ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//i;
+const MAX_WS_MESSAGE_BYTES = 8 * 1024 * 1024;
+const MAX_HTTP_LIST_BYTES = 4 * 1024 * 1024;
 
 export function isLoopbackHostname(hostname) {
   return LOOPBACK_HOST_RE.test(String(hostname || '').trim());
@@ -47,31 +49,54 @@ export function readDevToolsPort({ portFile = defaultPortFile(), env = process.e
 
 export function listDevToolsTargets(port, { timeoutMs = 2000 } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.get(
-      { host: '127.0.0.1', port, path: '/json/list', timeout: timeoutMs },
-      (res) => {
-        if (res.statusCode !== 200) {
-          res.resume();
-          return reject(new Error(`CDP /json/list returned HTTP ${res.statusCode}`));
+    let settled = false;
+    let req = null;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) {
+        try { req?.destroy(); } catch {}
+        reject(err);
+      } else {
+        resolve(val);
+      }
+    };
+
+    const timer = setTimeout(() => finish(new Error('CDP /json/list timed out')), timeoutMs);
+
+    req = http.get({ host: '127.0.0.1', port, path: '/json/list' }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        return finish(new Error(`CDP /json/list returned HTTP ${res.statusCode}`));
+      }
+      const chunks = [];
+      let total = 0;
+      let completed = false;
+      res.on('data', (c) => {
+        total += c.length;
+        if (total > MAX_HTTP_LIST_BYTES) {
+          res.destroy();
+          return finish(new Error('CDP /json/list exceeded 4 MiB limit'));
         }
-        const chunks = [];
-        let total = 0;
-        res.on('data', (c) => {
-          total += c.length;
-          if (total <= 4 * 1024 * 1024) chunks.push(c);
-        });
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            resolve(Array.isArray(parsed) ? parsed : []);
-          } catch (err) {
-            reject(err);
-          }
-        });
-      },
-    );
-    req.on('timeout', () => req.destroy(new Error('CDP /json/list timed out')));
-    req.on('error', reject);
+        chunks.push(c);
+      });
+      res.on('aborted', () => finish(new Error('CDP /json/list response aborted')));
+      res.on('error', (err) => finish(err));
+      res.on('end', () => {
+        completed = true;
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          finish(null, Array.isArray(parsed) ? parsed : []);
+        } catch (err) {
+          finish(err);
+        }
+      });
+      res.on('close', () => {
+        if (!completed) finish(new Error('CDP /json/list connection closed prematurely'));
+      });
+    });
+    req.on('error', (err) => finish(err));
   });
 }
 
@@ -136,6 +161,9 @@ function tryConsumeServerWsFrame(buf) {
     payloadLen = Number(buf.readBigUInt64BE(2));
     offset = 10;
   }
+  if (!Number.isSafeInteger(payloadLen) || payloadLen > MAX_WS_MESSAGE_BYTES) {
+    throw new Error('CDP WebSocket frame exceeded 8 MiB limit');
+  }
   const maskLen = isMasked ? 4 : 0;
   if (buf.length < offset + maskLen + payloadLen) return null;
   const payload = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + payloadLen));
@@ -147,9 +175,10 @@ function tryConsumeServerWsFrame(buf) {
 }
 
 /**
- * Pure Node.js RFC 6455 loopback-only WebSocket CDP Runtime.evaluate client (Node 18/20/22 zero-warning).
+ * Pure Node.js RFC 6455 loopback-only CDP WebSocket session helper (Node 18/20/22 zero-warning).
+ * Runs `handler(send)` where `send(method, params)` resolves the CDP result object.
  */
-export function cdpEvaluate(wsUrl, expression, { timeoutMs = 4000 } = {}) {
+export function withCdpSession(wsUrl, handler, { timeoutMs = 4000 } = {}) {
   return new Promise((resolve, reject) => {
     let parsed;
     try {
@@ -174,14 +203,24 @@ export function cdpEvaluate(wsUrl, expression, { timeoutMs = 4000 } = {}) {
     let upgraded = false;
     let rxBuf = Buffer.alloc(0);
     let fragChunks = [];
+    let fragBytes = 0;
+    let inFragment = false;
+    let nextId = 1;
+    const pending = new Map();
 
     const socket = net.connect({ host, port });
-    const timer = setTimeout(() => finish(new Error('CDP Runtime.evaluate timed out')), timeoutMs);
+    const timer = setTimeout(() => finish(new Error('CDP session timed out')), timeoutMs);
+
+    const rejectPending = (err) => {
+      for (const { reject: rej } of pending.values()) rej(err);
+      pending.clear();
+    };
 
     const finish = (err, val) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (err) rejectPending(err);
       try {
         if (upgraded && !socket.destroyed) socket.write(encodeClientWsFrame(Buffer.alloc(0), 0x8));
       } catch {}
@@ -190,9 +229,23 @@ export function cdpEvaluate(wsUrl, expression, { timeoutMs = 4000 } = {}) {
       else resolve(val);
     };
 
+    const send = (method, params = {}) =>
+      new Promise((res, rej) => {
+        if (settled || !upgraded) return rej(new Error('CDP session is not open'));
+        const id = nextId++;
+        pending.set(id, { resolve: res, reject: rej });
+        const msg = JSON.stringify({ id, method, params });
+        try {
+          socket.write(encodeClientWsFrame(Buffer.from(msg, 'utf8'), 0x1));
+        } catch (err) {
+          pending.delete(id);
+          rej(err);
+        }
+      });
+
     socket.on('error', (err) => finish(err));
     socket.on('close', () => {
-      if (!settled) finish(new Error('CDP WebSocket closed before response'));
+      if (!settled) finish(new Error('CDP WebSocket closed before completion'));
     });
 
     socket.on('connect', () => {
@@ -211,7 +264,8 @@ export function cdpEvaluate(wsUrl, expression, { timeoutMs = 4000 } = {}) {
 
     socket.on('data', (chunk) => {
       rxBuf = Buffer.concat([rxBuf, chunk]);
-      if (rxBuf.length > 8 * 1024 * 1024) return finish(new Error('CDP WebSocket frame exceeded 8 MiB limit'));
+      if (rxBuf.length > MAX_WS_MESSAGE_BYTES) return finish(new Error('CDP WebSocket receive buffer exceeded 8 MiB limit'));
+
       if (!upgraded) {
         const hdrEnd = rxBuf.indexOf('\r\n\r\n');
         if (hdrEnd < 0) return;
@@ -225,16 +279,19 @@ export function cdpEvaluate(wsUrl, expression, { timeoutMs = 4000 } = {}) {
           return finish(new Error('CDP WebSocket Sec-WebSocket-Accept mismatch'));
         }
         upgraded = true;
-        const msg = JSON.stringify({
-          id: 1,
-          method: 'Runtime.evaluate',
-          params: { expression: String(expression), returnByValue: true, awaitPromise: false },
-        });
-        socket.write(encodeClientWsFrame(Buffer.from(msg, 'utf8'), 0x1));
+        Promise.resolve()
+          .then(() => handler(send))
+          .then((result) => finish(null, result))
+          .catch((err) => finish(err));
       }
 
-      while (true) {
-        const frame = tryConsumeServerWsFrame(rxBuf);
+      while (!settled) {
+        let frame;
+        try {
+          frame = tryConsumeServerWsFrame(rxBuf);
+        } catch (err) {
+          return finish(err);
+        }
         if (!frame) break;
         rxBuf = frame.remaining;
 
@@ -242,26 +299,55 @@ export function cdpEvaluate(wsUrl, expression, { timeoutMs = 4000 } = {}) {
           socket.write(encodeClientWsFrame(frame.payload, 0xa));
           continue;
         }
+        if (frame.opcode === 0xa) continue;
         if (frame.opcode === 0x8) {
           return finish(new Error('CDP WebSocket closed by target'));
         }
-        if (frame.opcode === 0x1 || frame.opcode === 0x0) {
-          fragChunks.push(frame.payload);
-          if (!frame.fin) continue;
-          const text = Buffer.concat(fragChunks).toString('utf8');
-          fragChunks = [];
-          try {
-            const parsedMsg = JSON.parse(text);
-            if (parsedMsg.id === 1) {
-              if (parsedMsg.error) return finish(new Error(parsedMsg.error.message || 'CDP error'));
-              if (parsedMsg.result?.exceptionDetails) {
-                return finish(new Error(parsedMsg.result.exceptionDetails.text || 'CDP evaluation exception'));
-              }
-              return finish(null, parsedMsg.result?.result?.value);
-            }
-          } catch {}
+        if (frame.opcode === 0x0) {
+          if (!inFragment) return finish(new Error('Unexpected WebSocket continuation frame'));
+        } else if (frame.opcode === 0x1 || frame.opcode === 0x2) {
+          if (inFragment) return finish(new Error('Interleaved WebSocket data frame inside fragmented message'));
+          inFragment = !frame.fin;
+        } else {
+          return finish(new Error(`Unsupported WebSocket opcode: ${frame.opcode}`));
         }
+
+        fragBytes += frame.payload.length;
+        if (fragBytes > MAX_WS_MESSAGE_BYTES) {
+          return finish(new Error('CDP WebSocket message exceeded 8 MiB cumulative limit'));
+        }
+        fragChunks.push(frame.payload);
+        if (!frame.fin) continue;
+
+        const text = Buffer.concat(fragChunks).toString('utf8');
+        fragChunks = [];
+        fragBytes = 0;
+        inFragment = false;
+
+        try {
+          const parsedMsg = JSON.parse(text);
+          if (parsedMsg && typeof parsedMsg.id === 'number' && pending.has(parsedMsg.id)) {
+            const entry = pending.get(parsedMsg.id);
+            pending.delete(parsedMsg.id);
+            if (parsedMsg.error) entry.reject(new Error(parsedMsg.error.message || 'CDP error'));
+            else entry.resolve(parsedMsg.result);
+          }
+        } catch {}
       }
     });
   });
+}
+
+export function cdpEvaluate(wsUrl, expression, { timeoutMs = 4000, contextId = undefined } = {}) {
+  return withCdpSession(
+    wsUrl,
+    async (send) => {
+      const params = { expression: String(expression), returnByValue: true, awaitPromise: false };
+      if (contextId !== undefined) params.contextId = contextId;
+      const res = await send('Runtime.evaluate', params);
+      if (res?.exceptionDetails) throw new Error(res.exceptionDetails.text || 'CDP evaluation exception');
+      return res?.result?.value;
+    },
+    { timeoutMs },
+  );
 }

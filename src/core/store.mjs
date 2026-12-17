@@ -791,7 +791,10 @@ export class StickerStore {
    * With `repair: true`, backs up library.json before writing and NEVER deletes valid user stickers.
    */
   doctor({ repair = false } = {}) {
-    const runAudit = () => {
+    const caseInsensitiveFs = process.platform === 'win32' || process.platform === 'darwin';
+    const normFs = (name) => (caseInsensitiveFs ? String(name || '').toLowerCase() : String(name || ''));
+
+    const inspectOnce = () => {
       const hasIndex = fs.existsSync(this.indexPath);
       const hasMediaDir = fs.existsSync(this.mediaDir);
       const hasFps = fs.existsSync(this.fingerprintsPath);
@@ -799,13 +802,19 @@ export class StickerStore {
 
       if (!hasIndex && !hasMediaDir && !hasFps && !hasBatchesDir) {
         return {
-          healthy: true,
-          hadIssues: false,
-          repaired: false,
-          dataDir: this.dataDir,
-          totalStickers: 0,
-          issueCount: 0,
+          empty: true,
+          doc: null,
+          hasIndex: false,
+          corruptedIndex: false,
+          missingIndexWithMedia: false,
+          corruptedFingerprints: false,
+          stickers: [],
+          keptStickers: [],
+          fps: {},
           issues: {
+            corruptedIndex: false,
+            missingIndexWithMedia: false,
+            corruptedFingerprints: false,
             missingMedia: [],
             orphanMedia: [],
             staleFingerprints: [],
@@ -815,20 +824,33 @@ export class StickerStore {
             invalidNames: [],
             staleBatches: [],
           },
-          repairedCounts: {
-            removedBrokenEntries: 0,
-            removedOrphanMedia: 0,
-            prunedFingerprints: 0,
-            compactedFingerprints: 0,
-            fixedMetadata: 0,
-            cleanedBatches: 0,
-          },
-          backupPath: null,
+          issueCount: 0,
         };
       }
 
-      const doc = hasIndex ? this.readIndex({ fresh: true }) : this._emptyIndex();
-      const stickers = Array.isArray(doc.stickers) ? doc.stickers : [];
+      const mediaFiles = [];
+      if (hasMediaDir) {
+        for (const entry of fs.readdirSync(this.mediaDir)) {
+          if (entry.endsWith('.tmp')) continue;
+          const full = path.join(this.mediaDir, entry);
+          try {
+            if (fs.statSync(full).isFile()) mediaFiles.push(entry);
+          } catch {}
+        }
+      }
+
+      let corruptedIndex = false;
+      let doc = null;
+      if (hasIndex) {
+        try {
+          doc = this.readIndex({ fresh: true });
+        } catch {
+          corruptedIndex = true;
+        }
+      }
+
+      const missingIndexWithMedia = !hasIndex && mediaFiles.length > 0;
+      const stickers = doc && Array.isArray(doc.stickers) ? doc.stickers : [];
 
       const missingMedia = [];
       const duplicateNames = [];
@@ -838,68 +860,89 @@ export class StickerStore {
       const seenIds = new Set();
       const seenNamesLower = new Set();
 
-      for (const s of stickers) {
-        let safeFile = '';
-        let mediaExists = false;
-        try {
-          safeFile = this._safeMediaFilename(s);
-          mediaExists = fs.existsSync(path.join(this.mediaDir, safeFile));
-        } catch {
-          mediaExists = false;
-        }
-        if (!mediaExists) {
-          missingMedia.push({ id: s.id || '', name: s.name || '', hash: s.hash || '', ext: s.ext || '' });
-          continue;
-        }
-        keptStickers.push(s);
-        const idStr = String(s.id || '').trim();
-        if (!idStr || seenIds.has(idStr)) duplicateIds.push({ id: idStr, name: s.name || '' });
-        else seenIds.add(idStr);
+      if (!corruptedIndex && !missingIndexWithMedia) {
+        for (const s of stickers) {
+          let safeFile = '';
+          let mediaExists = false;
+          try {
+            safeFile = this._safeMediaFilename(s);
+            mediaExists = fs.existsSync(path.join(this.mediaDir, safeFile));
+          } catch {
+            mediaExists = false;
+          }
+          if (!mediaExists) {
+            missingMedia.push({ id: s.id || '', name: s.name || '', hash: s.hash || '', ext: s.ext || '' });
+            continue;
+          }
+          keptStickers.push(s);
+          const idStr = String(s.id || '').trim();
+          if (!idStr || seenIds.has(idStr)) duplicateIds.push({ id: idStr, name: s.name || '' });
+          else seenIds.add(idStr);
 
-        const rawName = String(s.name || '');
-        const cleaned = sanitizeName(rawName);
-        if (!rawName || cleaned !== rawName) invalidNames.push({ id: idStr, name: rawName });
+          const rawName = String(s.name || '');
+          let cleaned = '';
+          let validName = false;
+          try {
+            cleaned = sanitizeName(rawName);
+            validName = Boolean(rawName) && cleaned === rawName;
+          } catch {
+            cleaned = '';
+            validName = false;
+          }
+          if (!validName) invalidNames.push({ id: idStr, name: rawName });
 
-        const lowName = cleaned.toLowerCase();
-        if (seenNamesLower.has(lowName)) duplicateNames.push({ id: idStr, name: rawName });
-        else seenNamesLower.add(lowName);
+          if (cleaned) {
+            const lowName = cleaned.toLowerCase();
+            if (seenNamesLower.has(lowName)) duplicateNames.push({ id: idStr, name: rawName });
+            else seenNamesLower.add(lowName);
+          }
+        }
       }
 
-      const referencedMedia = new Set();
+      const referencedMediaNorm = new Set();
       const referencedHashes = new Set();
       for (const s of keptStickers) {
         try {
-          referencedMedia.add(this._safeMediaFilename(s));
+          referencedMediaNorm.add(normFs(this._safeMediaFilename(s)));
         } catch {}
         if (s.hash) referencedHashes.add(s.hash);
       }
 
-      const orphanMedia = [];
-      if (hasMediaDir) {
-        for (const entry of fs.readdirSync(this.mediaDir)) {
-          if (entry.endsWith('.tmp')) continue;
-          const full = path.join(this.mediaDir, entry);
-          try {
-            if (!fs.statSync(full).isFile()) continue;
-          } catch {
-            continue;
-          }
-          if (!referencedMedia.has(entry)) orphanMedia.push(entry);
+      // Never treat media files as orphans when library.json is missing or corrupted
+      const orphanMedia =
+        corruptedIndex || missingIndexWithMedia
+          ? []
+          : mediaFiles.filter((entry) => !referencedMediaNorm.has(normFs(entry)));
+
+      let corruptedFingerprints = false;
+      let fps = {};
+      if (hasFps) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(this.fingerprintsPath, 'utf8'));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) fps = parsed;
+          else corruptedFingerprints = true;
+        } catch {
+          corruptedFingerprints = true;
         }
       }
 
-      const fps = hasFps ? this.readFingerprints() : {};
-      const staleFingerprints = Object.keys(fps).filter((h) => !referencedHashes.has(h));
-      const bloatedFingerprints = Object.entries(fps)
-        .filter(([h, rec]) => referencedHashes.has(h) && rec && typeof rec === 'object' && Object.keys(rec).some((k) => k.startsWith('_')))
-        .map(([h]) => h);
+      const staleFingerprints =
+        corruptedIndex || missingIndexWithMedia || corruptedFingerprints
+          ? []
+          : Object.keys(fps).filter((h) => !referencedHashes.has(h));
+      const bloatedFingerprints =
+        corruptedIndex || missingIndexWithMedia || corruptedFingerprints
+          ? []
+          : Object.entries(fps)
+              .filter(([h, rec]) => referencedHashes.has(h) && rec && typeof rec === 'object' && Object.keys(rec).some((k) => k.startsWith('_')))
+              .map(([h]) => h);
 
       const staleBatches = [];
       if (hasBatchesDir) {
         for (const entry of fs.readdirSync(this.batchesDir)) {
           const full = path.join(this.batchesDir, entry);
           try {
-            if (fs.statSync(full).isFile() && (/^sheet_.*\.(png|jpg|webp)$/i.test(entry) || entry.endsWith('.tmp'))) {
+            if (fs.statSync(full).isFile() && (/^(?:tag_batch_|sheet_).*\.(png|jpg|webp)$/i.test(entry) || entry.endsWith('.tmp'))) {
               staleBatches.push(entry);
             }
           } catch {}
@@ -907,6 +950,9 @@ export class StickerStore {
       }
 
       const issues = {
+        corruptedIndex,
+        missingIndexWithMedia,
+        corruptedFingerprints,
         missingMedia,
         orphanMedia,
         staleFingerprints,
@@ -917,6 +963,9 @@ export class StickerStore {
         staleBatches,
       };
       const issueCount =
+        (corruptedIndex ? 1 : 0) +
+        (missingIndexWithMedia ? 1 : 0) +
+        (corruptedFingerprints ? 1 : 0) +
         missingMedia.length +
         orphanMedia.length +
         staleFingerprints.length +
@@ -926,77 +975,130 @@ export class StickerStore {
         invalidNames.length +
         staleBatches.length;
 
+      return {
+        empty: false,
+        doc,
+        hasIndex,
+        corruptedIndex,
+        missingIndexWithMedia,
+        corruptedFingerprints,
+        stickers,
+        keptStickers,
+        fps,
+        issues,
+        issueCount,
+      };
+    };
+
+    const runAudit = () => {
+      const initial = inspectOnce();
       const repairedCounts = {
         removedBrokenEntries: 0,
         removedOrphanMedia: 0,
         prunedFingerprints: 0,
         compactedFingerprints: 0,
+        resetCorruptedFingerprints: 0,
         fixedMetadata: 0,
         cleanedBatches: 0,
       };
+
+      if (initial.empty) {
+        return {
+          healthy: true,
+          hadIssues: false,
+          repaired: false,
+          dataDir: this.dataDir,
+          totalStickers: 0,
+          issueCount: 0,
+          issues: initial.issues,
+          repairedCounts,
+          backupPath: null,
+        };
+      }
+
       let backupPath = null;
       let didRepair = false;
 
-      if (repair && issueCount > 0) {
-        const needsIndexWrite =
-          missingMedia.length > 0 || duplicateIds.length > 0 || invalidNames.length > 0 || duplicateNames.length > 0;
+      if (repair && initial.issueCount > 0) {
+        const { doc, hasIndex, corruptedIndex, missingIndexWithMedia, corruptedFingerprints, keptStickers, fps, issues } = initial;
 
-        if (needsIndexWrite) {
-          if (hasIndex) {
-            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-            backupPath = path.join(this.dataDir, `library.json.bak.${stamp}`);
-            atomicWriteFileSync(backupPath, fs.readFileSync(this.indexPath));
-          }
-          const usedIds = new Set();
-          const usedNamesLower = new Set();
-          const finalStickers = [];
-          for (const s of keptStickers) {
-            const rec = { ...s };
-            let metaFixed = false;
-            const curId = String(rec.id || '').trim();
-            if (!curId || usedIds.has(curId)) {
-              rec.id = `stk_${crypto.randomBytes(6).toString('hex')}`;
-              metaFixed = true;
-            }
-            usedIds.add(rec.id);
+        if (!corruptedIndex && !missingIndexWithMedia) {
+          const needsIndexWrite =
+            issues.missingMedia.length > 0 ||
+            issues.duplicateIds.length > 0 ||
+            issues.invalidNames.length > 0 ||
+            issues.duplicateNames.length > 0;
 
-            const baseClean = sanitizeName(rec.name || `sticker_${rec.id.slice(-6)}`);
-            const uniqueName = allocateUniqueNameFromLookup((k) => usedNamesLower.has(k), baseClean);
-            usedNamesLower.add(uniqueName.toLowerCase());
-            if (uniqueName !== rec.name) {
-              rec.name = uniqueName;
-              metaFixed = true;
+          if (needsIndexWrite && doc) {
+            if (hasIndex) {
+              const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+              backupPath = path.join(this.dataDir, `library.json.bak.${stamp}`);
+              atomicWriteFileSync(backupPath, fs.readFileSync(this.indexPath));
             }
-            if (metaFixed) {
-              rec.updatedAt = new Date().toISOString();
-              repairedCounts.fixedMetadata++;
-            }
-            finalStickers.push(rec);
-          }
-          repairedCounts.removedBrokenEntries = missingMedia.length;
-          doc.stickers = finalStickers;
-          this._writeIndex(doc);
-          didRepair = true;
-        }
+            const usedIds = new Set();
+            const usedNamesLower = new Set();
+            const finalStickers = [];
+            for (const s of keptStickers) {
+              const rec = { ...s };
+              let metaFixed = false;
+              const curId = String(rec.id || '').trim();
+              if (!curId || usedIds.has(curId)) {
+                rec.id = `stk_${crypto.randomBytes(6).toString('hex')}`;
+                metaFixed = true;
+              }
+              usedIds.add(rec.id);
 
-        for (const file of orphanMedia) {
-          try {
-            fs.unlinkSync(path.join(this.mediaDir, file));
-            this._evictMediaLru(file);
-            repairedCounts.removedOrphanMedia++;
+              let baseClean = '';
+              try {
+                baseClean = sanitizeName(rec.name || '');
+              } catch {
+                baseClean = `sticker_${rec.id.slice(-6)}`;
+              }
+              const uniqueName = allocateUniqueNameFromLookup((k) => usedNamesLower.has(k), baseClean);
+              usedNamesLower.add(uniqueName.toLowerCase());
+              if (uniqueName !== rec.name) {
+                rec.name = uniqueName;
+                metaFixed = true;
+              }
+              if (metaFixed) {
+                rec.updatedAt = new Date().toISOString();
+                repairedCounts.fixedMetadata++;
+              }
+              finalStickers.push(rec);
+            }
+            repairedCounts.removedBrokenEntries = issues.missingMedia.length;
+            doc.stickers = finalStickers;
+            this._writeIndex(doc);
             didRepair = true;
-          } catch {}
+          }
+
+          for (const file of issues.orphanMedia) {
+            try {
+              fs.unlinkSync(path.join(this.mediaDir, file));
+              this._evictMediaLru(file);
+              repairedCounts.removedOrphanMedia++;
+              didRepair = true;
+            } catch {}
+          }
+
+          if (corruptedFingerprints) {
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            try {
+              atomicWriteFileSync(path.join(this.dataDir, `fingerprints.json.bak.${stamp}`), fs.readFileSync(this.fingerprintsPath));
+            } catch {}
+            this.writeFingerprints({});
+            repairedCounts.resetCorruptedFingerprints = 1;
+            didRepair = true;
+          } else if (issues.staleFingerprints.length > 0 || issues.bloatedFingerprints.length > 0) {
+            for (const h of issues.staleFingerprints) delete fps[h];
+            this.writeFingerprints(fps);
+            repairedCounts.prunedFingerprints = issues.staleFingerprints.length;
+            repairedCounts.compactedFingerprints = issues.bloatedFingerprints.length;
+            didRepair = true;
+          }
         }
 
-        if (staleFingerprints.length > 0 || bloatedFingerprints.length > 0) {
-          for (const h of staleFingerprints) delete fps[h];
-          this.writeFingerprints(fps);
-          repairedCounts.prunedFingerprints = staleFingerprints.length;
-          repairedCounts.compactedFingerprints = bloatedFingerprints.length;
-          didRepair = true;
-        }
-
-        for (const file of staleBatches) {
+        for (const file of issues.staleBatches) {
           try {
             fs.unlinkSync(path.join(this.batchesDir, file));
             repairedCounts.cleanedBatches++;
@@ -1005,14 +1107,16 @@ export class StickerStore {
         }
       }
 
+      // Re-audit after repair so partial failures or unrecoverable index damage NEVER report false healthy: true
+      const post = repair && didRepair ? inspectOnce() : initial;
       return {
-        healthy: issueCount === 0 || didRepair,
-        hadIssues: issueCount > 0,
+        healthy: post.issueCount === 0,
+        hadIssues: initial.issueCount > 0,
         repaired: didRepair,
         dataDir: this.dataDir,
-        totalStickers: repair && didRepair ? keptStickers.length : stickers.length,
-        issueCount,
-        issues,
+        totalStickers: post.stickers.length,
+        issueCount: post.issueCount,
+        issues: post.issues,
         repairedCounts,
         backupPath,
       };

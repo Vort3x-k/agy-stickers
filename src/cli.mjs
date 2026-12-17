@@ -6,7 +6,7 @@ import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { detectSystemLang } from './core/i18n.mjs';
 import { APP_VERSION } from './core/version.mjs';
-import { StickerStore, resolveDataDir } from './core/store.mjs';
+import { StickerStore, atomicWriteFileSync, resolveDataDir } from './core/store.mjs';
 import { exportStickerPack, importLocalFolder, importStickerPack } from './core/pack.mjs';
 import { runByokAutoTag } from './core/vlm.mjs';
 import { applyDesktopAction, hasMacAsarIntegrityFuse, statusDesktop, watchUntilUnlocked } from './desktop/manager.mjs';
@@ -318,7 +318,7 @@ function assertSafeRemoveDir(dirPath, kind) {
   }
 }
 
-function uninstallPlugin(targetDir, { silentDesktopHint = false, purgeData = false, dataDir, lang } = {}) {
+function uninstallPlugin(targetDir, { silentDesktopHint = false, purgeData = false, dataDir, configPath, lang } = {}) {
   const T = CLI_TEXT[detectSystemLang(lang)];
   const dest = path.resolve(targetDir || defaultPluginInstallDir());
   if (!fs.existsSync(dest)) {
@@ -326,6 +326,7 @@ function uninstallPlugin(targetDir, { silentDesktopHint = false, purgeData = fal
   } else {
     assertSafeRemoveDir(dest, 'plugin');
     fs.rmSync(dest, { recursive: true, force: true });
+    try { updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), false); } catch {}
     console.log(T.uninstalledDir(dest));
   }
 
@@ -368,41 +369,115 @@ async function runInteractiveUninstall({ targetDir, target, dataDir, purgeFlag, 
   uninstallPlugin(targetDir, { silentDesktopHint: desktopHandled, purgeData: shouldPurge, dataDir, lang });
 }
 
+function parseBoolFlag(val, flagName = '', defaultVal = false) {
+  if (val === undefined) return defaultVal;
+  if (val === true || val === false) return val;
+  const norm = String(val).trim().toLowerCase();
+  if (norm === 'true' || norm === '1' || norm === 'yes' || norm === 'on') return true;
+  if (norm === 'false' || norm === '0' || norm === 'no' || norm === 'off' || norm === '') return false;
+  throw new Error(`Invalid boolean value for --${flagName}: "${val}"`);
+}
+
+function defaultGlobalConfigPath(explicitPath) {
+  return path.resolve(explicitPath || path.join(os.homedir(), '.gemini', 'config', 'config.json'));
+}
+
+function assertRecognizedPluginDir(dirPath) {
+  const dest = path.resolve(dirPath || defaultPluginInstallDir());
+  const manifestPath = path.join(dest, 'plugin.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`Plugin is not installed at "${dest}". Run "node dist/cli.mjs install" first.`);
+  }
+  let manifest = null;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch {}
+  if (manifest?.name !== 'agy-stickers') {
+    throw new Error(`Refusing operation on "${dest}": not a recognized agy-stickers plugin directory`);
+  }
+  return dest;
+}
+
+const SIDECAR_CONFIG_KEY = 'agy-stickers/agy_stickers';
+
+function readGlobalConfigSafe(configPath) {
+  if (!fs.existsSync(configPath)) return { exists: false, data: {}, valid: true };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { exists: true, data: null, valid: false };
+    return { exists: true, data: parsed, valid: true };
+  } catch {
+    return { exists: true, data: null, valid: false };
+  }
+}
+
+function updateSidecarGlobalConfig(configPath, enabled) {
+  const state = readGlobalConfigSafe(configPath);
+  if (!state.valid) {
+    throw new Error(`Refusing to overwrite corrupted Antigravity config file: ${configPath}`);
+  }
+  const doc = state.data || {};
+  if (enabled) {
+    if (!doc.sidecars || typeof doc.sidecars !== 'object' || Array.isArray(doc.sidecars)) doc.sidecars = {};
+    doc.sidecars[SIDECAR_CONFIG_KEY] = { ...(doc.sidecars[SIDECAR_CONFIG_KEY] || {}), enabled: true };
+    atomicWriteFileSync(configPath, JSON.stringify(doc, null, 2) + '\n');
+    return true;
+  }
+  if (doc.sidecars && typeof doc.sidecars === 'object' && Object.prototype.hasOwnProperty.call(doc.sidecars, SIDECAR_CONFIG_KEY)) {
+    delete doc.sidecars[SIDECAR_CONFIG_KEY];
+    atomicWriteFileSync(configPath, JSON.stringify(doc, null, 2) + '\n');
+    return true;
+  }
+  return false;
+}
+
 function resolveSidecarConfigPath(targetDir) {
   const dest = path.resolve(targetDir || defaultPluginInstallDir());
   return { dest, dir: path.join(dest, 'sidecars', 'agy_stickers'), file: path.join(dest, 'sidecars', 'agy_stickers', 'sidecar.json') };
 }
 
-function enableSidecarMode(targetDir) {
+function enableSidecarMode(targetDir, { configPath } = {}) {
   const srcRoot = resolveSourceRoot();
-  const { dest, dir, file } = resolveSidecarConfigPath(targetDir);
-  const manifestPath = path.join(dest, 'plugin.json');
-  if (!fs.existsSync(manifestPath)) {
-    throw new Error(`Plugin is not installed at "${dest}". Run "node dist/cli.mjs install" first.`);
-  }
+  const dest = assertRecognizedPluginDir(targetDir);
+  const { dir, file } = resolveSidecarConfigPath(dest);
   const tplSrc = [path.join(dest, 'assets', 'sidecar.template.json'), path.join(srcRoot, 'assets', 'sidecar.template.json')].find((p) =>
     fs.existsSync(p),
   );
   if (!tplSrc) throw new Error('Missing assets/sidecar.template.json; rebuild or re-download release ZIP.');
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(tplSrc, file);
+  const cfgPath = defaultGlobalConfigPath(configPath);
+  updateSidecarGlobalConfig(cfgPath, true);
   return file;
 }
 
-function disableSidecarMode(targetDir) {
-  const { dest, dir, file } = resolveSidecarConfigPath(targetDir);
-  if (!fs.existsSync(file) && !fs.existsSync(dir)) return { removed: false, dest };
-  fs.rmSync(dir, { recursive: true, force: true });
+function disableSidecarMode(targetDir, { configPath } = {}) {
+  const dest = assertRecognizedPluginDir(targetDir);
+  const { dir, file } = resolveSidecarConfigPath(dest);
+  const cfgPath = defaultGlobalConfigPath(configPath);
+  const configChanged = updateSidecarGlobalConfig(cfgPath, false);
+  let fileRemoved = false;
+  if (fs.existsSync(file)) {
+    fs.unlinkSync(file);
+    fileRemoved = true;
+  }
+  // Remove only empty directories; NEVER recursively delete user-placed files
+  try {
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+  } catch {}
   const parent = path.join(dest, 'sidecars');
   try {
     if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
   } catch {}
-  return { removed: true, dest: file };
+  return { removed: fileRemoved || configChanged, dest: file };
 }
 
-async function getSidecarStatus({ targetDir, target, dataDir } = {}) {
+async function getSidecarStatus({ targetDir, target, dataDir, configPath } = {}) {
   const { file } = resolveSidecarConfigPath(targetDir);
-  const enabled = fs.existsSync(file);
+  const installed = fs.existsSync(file);
+  const cfgPath = defaultGlobalConfigPath(configPath);
+  const cfgState = readGlobalConfigSafe(cfgPath);
+  const enabledInConfig = Boolean(cfgState.valid && cfgState.data?.sidecars?.[SIDECAR_CONFIG_KEY]?.enabled === true);
   const portInfo = readDevToolsPort({ portFile: defaultPortFile() });
   let cdpReachable = false;
   if (portInfo.port) {
@@ -413,8 +488,11 @@ async function getSidecarStatus({ targetDir, target, dataDir } = {}) {
   }
   const desktop = statusDesktop({ target, dataDir });
   return {
-    enabled,
+    installed,
+    enabledInConfig,
+    enabled: installed && enabledInConfig,
     sidecarConfigPath: file,
+    globalConfigPath: cfgPath,
     devToolsPortFile: portInfo.portFile,
     devToolsPort: portInfo.port,
     portSource: portInfo.source,
@@ -434,19 +512,26 @@ async function main() {
 
   const dataDir = flags['data-dir'];
   if (cmd === 'install') {
-    return flags.interactive
-      ? runInteractiveInstall({ targetDir: flags.dir, target: flags.target, dataDir, coreOnly: Boolean(flags['core-only']), lang })
+    return parseBoolFlag(flags.interactive, 'interactive')
+      ? runInteractiveInstall({ targetDir: flags.dir, target: flags.target, dataDir, coreOnly: parseBoolFlag(flags['core-only'], 'core-only'), lang })
       : installPlugin(flags.dir, { lang, dataDir });
   }
   if (cmd === 'uninstall') {
-    return flags.interactive
-      ? runInteractiveUninstall({ targetDir: flags.dir, target: flags.target, dataDir, purgeFlag: Boolean(flags.purge), keepDataFlag: Boolean(flags['keep-data']), lang })
-      : uninstallPlugin(flags.dir, { purgeData: Boolean(flags.purge), dataDir, lang });
+    return parseBoolFlag(flags.interactive, 'interactive')
+      ? runInteractiveUninstall({
+          targetDir: flags.dir,
+          target: flags.target,
+          dataDir,
+          purgeFlag: parseBoolFlag(flags.purge, 'purge'),
+          keepDataFlag: parseBoolFlag(flags['keep-data'], 'keep-data'),
+          lang,
+        })
+      : uninstallPlugin(flags.dir, { purgeData: parseBoolFlag(flags.purge, 'purge'), dataDir, configPath: flags.config, lang });
   }
   if (cmd === 'desktop') {
     const sub = pos[1];
     const target = flags.target;
-    const restart = Boolean(flags.restart);
+    const restart = parseBoolFlag(flags.restart, 'restart');
     if (sub === 'install' || sub === 'uninstall') {
       const res = applyDesktopAction(sub, { target, dataDir, restart });
       const msg =
@@ -460,21 +545,21 @@ async function main() {
     if (sub === 'status') return printJson(statusDesktop({ target, dataDir }));
     if (sub === 'watch') return void watchUntilUnlocked({ target, dataDir });
     if (sub === 'sidecar-enable') {
-      const cfgPath = enableSidecarMode(flags.dir);
+      const cfgPath = enableSidecarMode(flags.dir, { configPath: flags.config });
       return console.log(T.sidecarEnabled(cfgPath));
     }
     if (sub === 'sidecar-disable') {
-      const r = disableSidecarMode(flags.dir);
+      const r = disableSidecarMode(flags.dir, { configPath: flags.config });
       return console.log(r.removed ? T.sidecarDisabled(r.dest) : T.sidecarNotEnabled(r.dest));
     }
     if (sub === 'sidecar-status') {
-      return printJson(await getSidecarStatus({ targetDir: flags.dir, target, dataDir }));
+      return printJson(await getSidecarStatus({ targetDir: flags.dir, target, dataDir, configPath: flags.config }));
     }
     throw new Error(`Unknown desktop subcommand: ${sub}`);
   }
 
   if (cmd === 'doctor') {
-    const repair = Boolean(flags.repair);
+    const repair = parseBoolFlag(flags.repair, 'repair');
     const report = new StickerStore(dataDir, { createDirs: repair }).doctor({ repair });
     printJson(report);
     if (!report.healthy) process.exitCode = 1;
@@ -487,8 +572,8 @@ async function main() {
     if (!pos[1]) throw new Error('Please specify a local folder path');
     return printJson(
       importLocalFolder(store, pos[1], {
-        recursive: !flags['no-recursive'],
-        dedupePerceptual: !flags['no-dedupe'],
+        recursive: !parseBoolFlag(flags['no-recursive'], 'no-recursive'),
+        dedupePerceptual: !parseBoolFlag(flags['no-dedupe'], 'no-dedupe'),
         limit: Number(flags.limit) || 300,
       }),
     );
@@ -501,7 +586,7 @@ async function main() {
   if (cmd === 'auto-tag') {
     const res = await runByokAutoTag(store, {
       provider: flags.provider || (flags['env-key'] ? '' : 'gemini'),
-      keySource: flags['env-key'] ? 'env' : flags['no-key'] ? 'none' : 'auto',
+      keySource: flags['env-key'] ? 'env' : parseBoolFlag(flags['no-key'], 'no-key') ? 'none' : 'auto',
       envKeyName: flags['env-key'] || '',
       apiKey: flags['api-key'],
       baseUrl: flags['base-url'],

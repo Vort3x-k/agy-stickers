@@ -236,7 +236,10 @@ export function searchStickers(
   });
   const singleSameTerm = preparedTerms.length === 1 && preparedTerms[0].term === q;
   const isSingleShortAscii = singleSameTerm && qRequireRight;
-  const allowBigramFallback = !isSingleShortAscii && !preparedTerms.every((pt) => pt.requireRight);
+  // Soft bigram fallback is restricted strictly to non-pure-ASCII terms (e.g. CJK phrases)
+  // so pure ASCII queries (`here`, `ok`, `ai`, `ok 瞎猜`) NEVER bypass word-boundary guards.
+  const fuzzyTerms = preparedTerms.filter((pt) => !pt.isPureAscii && pt.term.length >= 2);
+  const allowBigramFallback = fuzzyTerms.length > 0;
 
   // Stage 1: Narrow exact/boundary candidates via rarest posting list per term (O(min_df) instead of O(union_df))
   let exactCandidates = null; // Array | Set | null (null = scan all rows)
@@ -323,13 +326,23 @@ export function searchStickers(
     for (const idx of exactCandidates) evaluateExactRow(index.rows[idx]);
   }
 
-  // Stage 2: Lazy bigram soft fallback only when exact/boundary search found nothing
+  // Stage 2: Lazy bigram soft fallback strictly on non-ASCII (CJK/mixed) terms only
   if (scored.length === 0 && allowBigramFallback) {
-    const qBigrams = extractBigrams(q);
-    if (qBigrams.length > 0) {
+    const fallbackBigrams = [];
+    const seenBg = new Set();
+    for (let t = 0; t < fuzzyTerms.length; t++) {
+      const bgs = extractBigrams(fuzzyTerms[t].term);
+      for (let b = 0; b < bgs.length; b++) {
+        if (!seenBg.has(bgs[b])) {
+          seenBg.add(bgs[b]);
+          fallbackBigrams.push(bgs[b]);
+        }
+      }
+    }
+    if (fallbackBigrams.length > 0) {
       const overlapCounts = new Map();
-      for (let b = 0; b < qBigrams.length; b++) {
-        const list = index.bigramPostings.get(qBigrams[b]);
+      for (let b = 0; b < fallbackBigrams.length; b++) {
+        const list = index.bigramPostings.get(fallbackBigrams[b]);
         if (!list) continue;
         for (let j = 0; j < list.length; j++) {
           const rowIdx = list[j];

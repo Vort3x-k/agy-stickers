@@ -119,6 +119,16 @@ function createMockDom() {
     }
   }
 
+  class MockComment extends MockNode {
+    constructor(val) {
+      super(8);
+      this.nodeValue = String(val);
+    }
+    get textContent() {
+      return '';
+    }
+  }
+
   class MockFragment extends MockNode {
     constructor() {
       super(11);
@@ -175,6 +185,11 @@ function createMockDom() {
       return sr;
     }
     assign(...nodes) {
+      for (const n of nodes) {
+        if (!n || (n.nodeType !== 1 && n.nodeType !== 3)) {
+          throw new TypeError('HTMLSlotElement.assign only accepts Element or Text nodes');
+        }
+      }
       this._assignedNodes = nodes;
     }
     assignedNodes() {
@@ -233,6 +248,7 @@ function createMockDom() {
     body: new MockElement('body'),
     createElement: (tag) => new MockElement(tag),
     createTextNode: (txt) => new MockText(txt),
+    createComment: (txt) => new MockComment(txt),
     createDocumentFragment: () => new MockFragment(),
     getElementById: (id) => doc.head.querySelectorAll('*').concat(doc.body.querySelectorAll('*')).find((e) => e.id === id) || null,
     querySelectorAll: (sel) => doc.body.querySelectorAll(sel),
@@ -289,13 +305,13 @@ test('Non-destructive Shadow DOM manual-slot bubble projection preserves Light D
   pRow.appendChild(doc.createTextNode(':问号狗: :点赞猫:'));
   bRow.appendChild(pRow);
 
-  // Bubble 3: Mixed inline text + <code> protection -> 48px (.agy-stk-inline), code untouched
+  // Bubble 3: Mixed inline text + <code> protection + React Comment placeholder -> 48px (.agy-stk-inline), no throw!
   const bInline = doc.createElement('div');
   bInline.setAttribute('data-testid', 'user-message-content');
   const pInline = doc.createElement('p');
   const codeEl = doc.createElement('code');
   codeEl.appendChild(doc.createTextNode(':问号狗:'));
-  pInline.append(doc.createTextNode('看看这个 :点赞猫: 以及 '), codeEl);
+  pInline.append(doc.createTextNode('看看这个 :点赞猫: 以及 '), doc.createComment('react-placeholder'), codeEl);
   bInline.appendChild(pInline);
 
   // Bubble 4: Pre-existing foreign shadowRoot must NOT be overwritten
@@ -309,10 +325,11 @@ test('Non-destructive Shadow DOM manual-slot bubble projection preserves Light D
 
   doc.body.append(bSolo, bRow, bInline, bForeign);
 
+  let currentList = sampleStickers;
   let changedHandler = null;
   const fakeIpc = {
     invoke: async (ch, args) => {
-      if (ch === 'agy-stickers:list') return sampleStickers;
+      if (ch === 'agy-stickers:list') return currentList;
       if (ch === 'agy-stickers:prefs') return { lang: 'zh' };
       if (ch === 'agy-stickers:media') return `data:image/png;base64,MOCK_${args.hash.slice(0, 6)}`;
       if (ch === 'agy-stickers:media-batch') return {};
@@ -355,8 +372,8 @@ test('Non-destructive Shadow DOM manual-slot bubble projection preserves Light D
   assert.equal(pSolo.childNodes.length, 1);
   assert.equal(pSolo.childNodes[0], tSolo);
   assert.equal(tSolo.nodeValue, ':问号狗:');
-  assert.equal(pInline.childNodes.length, 2);
-  assert.equal(pInline.childNodes[1], codeEl);
+  assert.equal(pInline.childNodes.length, 3);
+  assert.equal(pInline.childNodes[2], codeEl);
   assert.equal(codeEl.textContent, ':问号狗:');
 
   // 2. Shadow DOM manual-slot projection & 3-tier sizing
@@ -393,21 +410,28 @@ test('Non-destructive Shadow DOM manual-slot bubble projection preserves Light D
   assert.equal(restoredSlots.length, 1);
   assert.deepEqual(restoredSlots[0].assignedNodes(), [tSolo]);
   assert.equal(pSolo.shadowRoot.querySelectorAll('img').length, 0);
+
+  // 5. Clearing entire library restores previously projected bubbles (even when byName.size === 0 + Comment node present!)
+  currentList = [];
+  changedHandler();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(pRow.shadowRoot.querySelectorAll('img').length, 0);
+  assert.equal(pInline.shadowRoot.querySelectorAll('img').length, 0);
+  assert.equal(pInline.shadowRoot.querySelectorAll('slot')[0].assignedNodes().length, 2, 'Comment node filtered out on restore');
 });
 
-test('CDP HTTP overlay script compiles cleanly, sends X-Agy-Stickers-Token, and guards against double mount', async () => {
+test('CDP HTTP overlay respects shared DOM IPC guard, retries failed poll refreshes, and hot-recovers on sidecar restart', async () => {
   const { doc } = createMockDom();
-  const script = buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:41234', token: 'tok_secret_123' });
-  assert.doesNotThrow(() => new vm.Script(script));
 
-  const seenHeaders = [];
-  const seenUrls = [];
-  const sandbox = {
+  // Case A: When ASAR IPC overlay already set shared DOM marker, CDP overlay MUST stay silent (cross-contextIsolation mutex)
+  doc.documentElement.setAttribute('data-agy-stickers-overlay', 'ipc');
+  let fetchCalled = 0;
+  const blockedSandbox = {
     document: doc,
-    window: { innerWidth: 1280, innerHeight: 800, addEventListener: () => {}, matchMedia: () => ({ matches: true }) },
+    window: { innerWidth: 1280, innerHeight: 800, addEventListener: () => {}, removeEventListener: () => {}, matchMedia: () => ({ matches: true }) },
     navigator: { language: 'en-US' },
     NodeFilter: { SHOW_TEXT: 4 },
-    MutationObserver: class { observe() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
     getComputedStyle: () => ({ backgroundColor: 'rgb(255, 255, 255)', color: 'rgb(20, 20, 20)' }),
     requestAnimationFrame: (cb) => cb(),
     setTimeout,
@@ -415,27 +439,87 @@ test('CDP HTTP overlay script compiles cleanly, sends X-Agy-Stickers-Token, and 
     setInterval: () => 1,
     clearInterval: () => {},
     localStorage: { getItem: () => null, setItem: () => {} },
+    fetch: async () => {
+      fetchCalled++;
+      return { ok: true, json: async () => [] };
+    },
+    globalThis: {},
+  };
+  blockedSandbox.globalThis = blockedSandbox;
+  vm.runInNewContext(buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:41234', token: 'tok_a', instanceId: 'inst_a' }), blockedSandbox);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(fetchCalled, 0, 'Sidecar must not mount when IPC overlay already owns shared DOM marker');
+
+  // Case B: Clean mount -> transient /api/list failure does NOT advance lastSig -> retries next poll -> sidecar restart hot-recovers!
+  const { doc: doc2 } = createMockDom();
+  const seenHeaders = [];
+  const seenUrls = [];
+  let versionSig = 'v1';
+  let failNextList = false;
+  let pollFn = null;
+
+  const sandbox = {
+    document: doc2,
+    window: { innerWidth: 1280, innerHeight: 800, addEventListener: () => {}, removeEventListener: () => {}, matchMedia: () => ({ matches: true }) },
+    navigator: { language: 'en-US' },
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    getComputedStyle: () => ({ backgroundColor: 'rgb(255, 255, 255)', color: 'rgb(20, 20, 20)' }),
+    requestAnimationFrame: (cb) => cb(),
+    setTimeout,
+    clearTimeout,
+    setInterval: (fn) => {
+      pollFn = fn;
+      return 1;
+    },
+    clearInterval: () => {},
+    localStorage: { getItem: () => null, setItem: () => {} },
     fetch: async (url, init) => {
       seenUrls.push(url);
       seenHeaders.push(init?.headers?.['X-Agy-Stickers-Token']);
-      if (url.endsWith('/api/list')) return { ok: true, json: async () => [] };
+      if (url.endsWith('/api/list')) {
+        if (failNextList) {
+          failNextList = false;
+          return { ok: false, status: 500, json: async () => ({}) };
+        }
+        return { ok: true, json: async () => [] };
+      }
       if (url.endsWith('/api/prefs')) return { ok: true, json: async () => ({ lang: 'en' }) };
-      if (url.endsWith('/api/version')) return { ok: true, json: async () => ({ sig: 'v1' }) };
+      if (url.endsWith('/api/version')) return { ok: true, json: async () => ({ sig: versionSig }) };
       return { ok: true, json: async () => ({}) };
     },
     globalThis: {},
   };
   sandbox.globalThis = sandbox;
 
-  vm.runInNewContext(script, sandbox);
+  const script1 = buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:41234', token: 'tok_1', instanceId: 'inst_1' });
+  assert.doesNotThrow(() => new vm.Script(script1));
+  vm.runInNewContext(script1, sandbox);
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal(sandbox.__agyStickersOverlayMode, 'sidecar');
-  assert.ok(seenUrls.some((u) => u === 'http://127.0.0.1:41234/api/list'));
-  assert.ok(seenHeaders.every((h) => h === 'tok_secret_123'));
+  assert.equal(sandbox.__agyStickersInstanceId, 'inst_1');
+  assert.equal(doc2.documentElement.getAttribute('data-agy-stickers-overlay'), 'sidecar:inst_1');
 
-  // Second injection is a clean no-op due to shared __agyStickersOverlayReady guard
+  // Same instanceId re-injection is a clean no-op
   const callsBefore = seenUrls.length;
-  vm.runInNewContext(script, sandbox);
+  vm.runInNewContext(script1, sandbox);
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(seenUrls.length, callsBefore);
+
+  // Version changes to v2 while /api/list transiently fails -> next poll MUST retry /api/list!
+  versionSig = 'v2';
+  failNextList = true;
+  await pollFn();
+  const listCallsAfterFail = seenUrls.filter((u) => u.endsWith('/api/list')).length;
+  await pollFn();
+  const listCallsAfterRetry = seenUrls.filter((u) => u.endsWith('/api/list')).length;
+  assert.equal(listCallsAfterRetry, listCallsAfterFail + 1, 'Failed list refresh must NOT commit lastSig and must retry on next poll');
+
+  // Sidecar crash & restart with a new port, token, and instanceId hot-recovers cleanly!
+  const script2 = buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:49999', token: 'tok_2', instanceId: 'inst_2' });
+  vm.runInNewContext(script2, sandbox);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sandbox.__agyStickersInstanceId, 'inst_2');
+  assert.equal(doc2.documentElement.getAttribute('data-agy-stickers-overlay'), 'sidecar:inst_2');
+  assert.ok(seenUrls.some((u) => u === 'http://127.0.0.1:49999/api/list'));
+  assert.ok(seenHeaders.includes('tok_2'));
 });
