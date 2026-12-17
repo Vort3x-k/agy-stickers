@@ -44,3 +44,27 @@ test('matchInlineSuggestions handles explicit :colon autocomplete & stays silent
   assert.equal(matchInlineSuggestions('为什么 :旋转红问号:', FIXTURE), null);
   assert.equal(matchInlineSuggestions('为什么\n第二行还要编辑', FIXTURE), null);
 });
+
+test('matchInlineSuggestions triggers on natural English chat slang (why / lmao / lgtm / bruh)', () => {
+  const enFixture = [
+    { id: 'e1', name: 'Confused Dog', category: '疑惑思考', keywords: 'confused why wtf huh question skeptical', animated: false, annotated: true, pinned: true, useCount: 3 },
+    { id: 'e2', name: 'Wheezing Cat', category: '开心大笑', keywords: 'laugh lol lmao haha funny hilarious', animated: true, annotated: true, pinned: false, useCount: 2 },
+    { id: 'e3', name: 'Thumbs Up Bear', category: '点赞收到', keywords: 'ok lgtm nice approved thumbs good', animated: false, annotated: false, pinned: false, useCount: 1 },
+    { id: 'e4', name: 'Bruh Stare', category: '无语吐槽', keywords: 'bruh speechless sarcastic wtf shock', animated: false, annotated: true, pinned: false, useCount: 2 },
+  ];
+
+  const r1 = matchInlineSuggestions('wait why', enFixture);
+  assert.ok(r1 && r1.items[0].name === 'Confused Dog');
+
+  const r2 = matchInlineSuggestions('lmao', enFixture);
+  assert.ok(r2 && r2.items[0].name === 'Wheezing Cat');
+
+  const r3 = matchInlineSuggestions('lgtm', enFixture);
+  assert.ok(r3 && r3.items[0].name === 'Thumbs Up Bear');
+
+  const r4 = matchInlineSuggestions('bruh', enFixture);
+  assert.ok(r4 && r4.items[0].name === 'Bruh Stare');
+
+  // Completed multi-word English cue must NOT trigger phrase suggestions
+  assert.equal(matchInlineSuggestions('why :Confused Dog:', enFixture), null);
+});

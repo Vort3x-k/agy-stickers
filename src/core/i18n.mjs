@@ -1,7 +1,6 @@
 /**
- * Lightweight zero-dependency internationalization & category mapping helpers.
- * Automatically resolves user locale from environment/runtime without touching
- * any external files, while keeping legacy Chinese category keys 100% compatible.
+ * Zero-dependency internationalization & category mapping helpers.
+ * Keeps legacy Chinese category keys 100% compatible while exposing localized EN/ZH labels.
  */
 
 export const CATEGORY_MAP = [
@@ -21,72 +20,110 @@ const CANONICAL_BY_LOWER = new Map();
 for (const entry of CATEGORY_MAP) {
   CANONICAL_BY_LOWER.set(entry.key.toLowerCase(), entry.key);
   CANONICAL_BY_LOWER.set(entry.en.toLowerCase(), entry.key);
-  for (const a of entry.aliases) {
-    CANONICAL_BY_LOWER.set(a.toLowerCase(), entry.key);
-  }
+  for (const a of entry.aliases) CANONICAL_BY_LOWER.set(a.toLowerCase(), entry.key);
 }
 
 export function normalizeLang(raw) {
   const s = String(raw || '').trim().toLowerCase();
   if (!s || s === 'auto') return 'auto';
-  if (s.startsWith('zh')) return 'zh';
-  return 'en';
+  return s.startsWith('zh') ? 'zh' : 'en';
 }
 
-/**
- * Detect system language cleanly using standard locale APIs and POSIX env vars.
- * Returns 'zh' for Chinese locales and 'en' for all other locales.
- */
 export function detectSystemLang(override) {
-  const explicit = normalizeLang(override || process.env.AGY_STICKERS_LANG);
-  if (explicit !== 'auto') return explicit;
+  const fromArg = normalizeLang(override);
+  if (fromArg !== 'auto') return fromArg;
+  const fromEnv = normalizeLang(process.env.AGY_STICKERS_LANG);
+  if (fromEnv !== 'auto') return fromEnv;
   const envLocale = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '';
   if (envLocale) {
     const low = envLocale.toLowerCase();
     if (low.startsWith('zh')) return 'zh';
-    if (/^[a-z]{2}([_-]|$)/.test(low) && !low.startsWith('c.') && low !== 'c' && low !== 'posix') {
-      return 'en';
-    }
+    if (/^[a-z]{2}([_-]|$)/.test(low) && !low.startsWith('c.') && low !== 'c' && low !== 'posix') return 'en';
   }
   try {
-    const intlLocale = Intl.DateTimeFormat().resolvedOptions().locale || '';
-    return String(intlLocale).toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    return String(Intl.DateTimeFormat().resolvedOptions().locale || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
   } catch {
     return 'en';
   }
 }
 
-/**
- * Normalize known Chinese or English category names (and aliases) to the canonical internal key,
- * while preserving arbitrary user-defined custom categories untouched.
- */
 export function normalizeCategoryKey(raw) {
-  const clean = String(raw || '').trim();
+  const clean = String(raw || '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!clean) return '日常反应';
   return CANONICAL_BY_LOWER.get(clean.toLowerCase()) || clean.slice(0, 40);
 }
 
 export function categoryLabel(key, lang = 'en') {
   const found = CATEGORY_MAP.find((c) => c.key === key);
-  if (!found) return key;
-  return lang === 'zh' ? found.zh : found.en;
+  return found ? (lang === 'zh' ? found.zh : found.en) : key;
 }
 
 export function allowedCategoriesForPrompt(lang = 'en') {
   return CATEGORY_MAP.map((c) => (lang === 'zh' ? c.zh : c.en));
 }
 
-/**
- * Inspect standard environment variables only (12-Factor convention).
- * Never scans arbitrary user files and never returns raw secret values to UI.
- */
+export function isLoopbackHostname(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+}
+
+export function sanitizeSafeBaseUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  let parsed;
+  try { parsed = new URL(s); } catch { return ''; }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return '';
+  if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname))) {
+    return parsed.href.replace(/\/+$/, '');
+  }
+  return '';
+}
+
+/** Auditable allowlist of standard 12-Factor Vision API env vars (memory-only, never exposes secrets). */
+export const STANDARD_BYOK_ENV_CATALOG = [
+  ['OPENAI', 'openai', 'https://api.openai.com/v1'],
+  ['GEMINI', 'gemini', 'https://generativelanguage.googleapis.com/v1beta'],
+  ['DEEPSEEK', 'openai', 'https://api.deepseek.com/v1'],
+  ['OPENROUTER', 'openai', 'https://openrouter.ai/api/v1'],
+  ['SILICONFLOW', 'openai', 'https://api.siliconflow.cn/v1'],
+  ['DASHSCOPE', 'openai', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
+  ['MOONSHOT', 'openai', 'https://api.moonshot.cn/v1'],
+  ['ZHIPU', 'openai', 'https://open.bigmodel.cn/api/paas/v4'],
+  ['GROQ', 'openai', 'https://api.groq.com/openai/v1'],
+  ['TOGETHER', 'openai', 'https://api.together.xyz/v1'],
+].map(([prefix, provider, defaultBaseUrl]) => ({
+  envName: `${prefix}_API_KEY`,
+  provider,
+  defaultBaseUrl,
+  baseUrlEnv: `${prefix}_BASE_URL`,
+  modelEnv: `${prefix}_MODEL`,
+}));
+
+export function findByokEnvEntry(envName) {
+  const name = String(envName || '').trim();
+  return STANDARD_BYOK_ENV_CATALOG.find((e) => e.envName === name) || null;
+}
+
 export function getStandardByokEnvStatus() {
+  const detectedEnvKeys = [];
+  for (const entry of STANDARD_BYOK_ENV_CATALOG) {
+    if ((process.env[entry.envName] || '').trim()) {
+      detectedEnvKeys.push({
+        envName: entry.envName,
+        provider: entry.provider,
+        defaultBaseUrl: entry.defaultBaseUrl,
+        envBaseUrl: sanitizeSafeBaseUrl(process.env[entry.baseUrlEnv]),
+        envModel: (process.env[entry.modelEnv] || '').trim(),
+      });
+    }
+  }
   return {
+    detectedEnvKeys,
     hasGeminiEnvKey: Boolean((process.env.GEMINI_API_KEY || '').trim()),
     geminiEnvModel: (process.env.GEMINI_MODEL || '').trim(),
-    geminiEnvBaseUrl: (process.env.GEMINI_BASE_URL || '').trim(),
+    geminiEnvBaseUrl: sanitizeSafeBaseUrl(process.env.GEMINI_BASE_URL),
     hasOpenAiEnvKey: Boolean((process.env.OPENAI_API_KEY || '').trim()),
     openAiEnvModel: (process.env.OPENAI_MODEL || '').trim(),
-    openAiEnvBaseUrl: (process.env.OPENAI_BASE_URL || '').trim(),
+    openAiEnvBaseUrl: sanitizeSafeBaseUrl(process.env.OPENAI_BASE_URL),
   };
 }

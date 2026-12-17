@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./docs/brand-logo.svg" width="92" height="92" alt="AGY Stickers Logo" />
   <h1>AGY Stickers</h1>
-  <p>Bring your personal meme culture into Antigravity: zero-image-token instant replies, zero-API-key vision batch tagging, and a local-first MCP App sticker studio.</p>
+  <p>Bring your personal meme culture into Antigravity: zero-image-token instant replies, full English &amp; Chinese auto-detected UI, and 3-mode token-saving vision tagging (built-in lightweight, zero-disk BYOK API, or pure manual).</p>
   <p>
     <a href="./README.md">简体中文</a> · <strong>English</strong>
   </p>
@@ -17,7 +17,7 @@
     <a href="#why-i-built-this">Why This Exists</a> ·
     <a href="#visual-showcase">Showcase</a> ·
     <a href="#quick-start">Quick Start</a> ·
-    <a href="#importing--tagging-memes">Import &amp; Tag</a> ·
+    <a href="#importing--3-mode-token-saving-tagging">Import &amp; Tag</a> ·
     <a href="#mcp-tools-reference">MCP Tools</a> ·
     <a href="#status--limitations">Limitations</a>
   </p>
@@ -37,7 +37,7 @@ Uploading reaction memes as raw chat attachments burns multimodal tokens quickly
 
 ### Dual-Theme Personal Meme Studio
 
-Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps`, with 4 themes (including Obsidian Dark and Warm Paper), 3 grid densities, pinned favorites, an inline annotation drawer, and drag-and-drop import:
+Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps` with automatic system-locale detection (English / Chinese) plus a topbar `🌐 EN / 中文` toggle, 4 themes (including Obsidian Dark and Warm Paper), 3 grid densities, pinned favorites, inline annotation drawer, and a zero-disk External Vision API drawer:
 
 <p align="center">
   <img src="./docs/screenshots/studio-showcase-en.png" alt="AGY Stickers Studio in Obsidian Dark and Warm Paper themes" width="100%" />
@@ -64,10 +64,10 @@ When importing a local folder, the pure-JS sheet builder packs up to 16 untagged
 | Module | What It Does | Implementation Details |
 | :--- | :--- | :--- |
 | Silent Palette Hook (`hooks.json`) | Injects an 18-sticker multi-mood text mapping on session start and decodes `:token:` cues before invocation | Everyday replies use 0 tool calls, 0 tool cards, and 0 image tokens; rare lookups fall back to single-step `pick_sticker` |
-| Zero-Key Vision Tagging (`prepare_tag_batch`) | Packs up to 16 untagged memes into a numbered 4×4 contact sheet PNG read in one pass by built-in vision | Static memes render full-frame; animated GIFs pick 3 peak-motion frames as a `GIF 1>2>3` filmstrip for accurate motion reading |
+| Zero-Key Vision Tagging (`prepare_tag_batch`) | Packs up to 16 untagged memes into a numbered 4×4 contact sheet PNG read in one pass by built-in vision | Static memes render full-frame; animated GIFs scan 100% of frames with dwell-weighted anti-blur sampling into a 2×2 `GIF 1>2>3>4` cinema quad (~2.5× larger frame area, 0 extra tokens) |
 | 4-Stage Pixel Dedup (`dedup.mjs`) | `SHA-256` exact skip -> 128-bit `dHash` filter -> `16×16` RGB chroma & `4×4` local patch peak diff -> lazy 3-keyframe GIF check | Blocks resized or recompressed duplicates while preserving color variants, text-edited templates, and distinct GIF motions |
-| Sidebar Studio (`dist/studio.html`) | Built on `@modelcontextprotocol/ext-apps` with 4 themes, 3 densities, inline annotation drawer, and drag-and-drop import | `mtime` hot cache + bigram inverted index searches in `< 0.05ms`; thumbnails stream via batched `ui_media_batch` RPC + LRU cache |
-| Optional Desktop UI (`src/desktop/`) | Shadow-DOM isolated overlay and IPC bridge, prompted explicitly during the install wizard | Adds WeChat-style inline suggestions, left-side `Alt+E` picker button, live GIF user bubbles, and caption-free 136px AI stickers |
+| Sidebar Studio (`dist/studio.html`) | Built on `@modelcontextprotocol/ext-apps` with auto-detected EN/ZH UI + topbar `🌐` switcher, 4 themes, 3 densities, and BYOK vision drawer | `mtime` hot cache + bigram inverted index searches in `< 0.05ms`; thumbnails stream via batched `ui_media_batch` RPC + LRU cache |
+| Optional Desktop UI (`src/desktop/`) | Shadow-DOM isolated overlay and IPC bridge that syncs live with Studio's language preference | Adds EN/ZH inline type-to-suggest, left-side `Alt+E` picker button, live GIF user bubbles, and caption-free 136px AI stickers |
 
 ## Quick Start
 
@@ -80,7 +80,7 @@ Prerequisites: Antigravity Desktop (with MCP Apps support) and Node.js `18.18+` 
    - **Windows**: double-click `install.bat`
    - **macOS / Linux**: run `./install.sh` (or `sh install.sh`)
 3. The wizard installs the official core plugin first (zero edits to Antigravity files), then asks whether to enable the optional Desktop UI enhancement. Press `Y` to enable both, or `N` to stay on the 100% unmodified official core plugin.
-4. Confirm **AGY Stickers** is enabled in Antigravity's Plugins Manager and open **个人表情库** from the sidebar `+` menu.
+4. Confirm **AGY Stickers** is enabled in Antigravity's Plugins Manager and open **AGY Stickers** from the sidebar `+` menu (toggle English / Chinese anytime via the topbar `🌐` button).
 
 > Uninstalling works the same way: double-click `uninstall.bat` (Windows) or run `./uninstall.sh` (macOS / Linux). The wizard restores `app.asar` byte-for-byte if the optional desktop enhancement is active, then asks whether to remove `~/.gemini/antigravity/plugin_data/agy-stickers/` (**defaults to a clean wipe when pressing Enter** so no leftover files remain; enter `N` to keep your personal memes).
 
@@ -96,34 +96,46 @@ node dist/cli.mjs install --interactive
 
 For non-interactive installs in scripts or CI, run `node dist/cli.mjs install`. To manage the optional desktop enhancement independently, use `node dist/cli.mjs desktop install|uninstall|status`.
 
-## Importing & Tagging Memes
+## Importing & 3-Mode Token-Saving Tagging
 
-Fresh empty installs place one original starter placeholder sticker (`by Vort3x`, never resurrected once deleted), and the Studio top-right menu includes 4 original CC0 demo stickers for testing right away.
+Fresh empty installs place one locale-matched original starter sticker (`DROP MEMES!` for English or `快传你的图!` for Chinese, both `by Vort3x`) which **automatically removes itself and cleans up its media file as soon as you import your first memes** (never resurrected afterward). The Studio top-right menu also includes 4 original bilingual CC0 demo stickers for testing right away.
 
-Three ways to import your own meme collection:
+Once memes are imported, choose whichever tagging workflow fits your quota and privacy preference:
 
-1. **Drag & Drop**: Drop local `PNG / JPG / GIF / WebP` files or exported `.zip` packs straight into the sidebar Studio, then click the zero-key tagging button in the top banner so Antigravity names and categorizes them using its built-in vision.
+| Tagging Mode | Best For | Quota / Cost Estimate | Privacy & Mechanics |
+| :--- | :--- | :--- | :--- |
+| **1. Built-in Zero-Key (Recommended · `Hydrogen Low` / Lightweight Tier)** | Default choice for most users: uses your existing Antigravity quota with `$0` extra API spend and strong GIF accuracy | **Measured usage**: Each 16-meme 4×4 contact sheet uses just **`1,064` image tokens** (**`12×–16×`** fewer than sending memes individually). **Open a fresh empty chat and switch to `Hydrogen (Low)` or a lightweight vision tier** (~77% fewer thinking tokens and ~3× faster than heavy default reasoning): **100 memes (7 sheets) ≈ 20k–25k net tokens** (~7 ordinary Q&A turns) | Zero API keys, zero extra cost; avoid running 10+ batches inside a huge ongoing coding chat so past history doesn't snowball across turns |
+| **2. External Cheap Vision API (BYOK)** | Pro users conserving built-in quota, large libraries, DeepSeek / Qwen / OpenRouter / SiliconFlow, or local Ollama users | Supports two universal protocols (**OpenAI-Compatible** and **Gemini Native** — works with any provider without fixed vendor lists) using the same **16-in-1 filmstrip sheets + batched WebP (8/call)**; measured on **200 memes**: ~**`$0.04`** on Flash-Lite, ~**`$0.24`** on `Hydrogen (Low)`, or **`$0`** on local Ollama | **Zero disk persistence & explicit key choice**: detects only allowlisted standard env var names in memory (e.g., `GEMINI_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `DASHSCOPE_API_KEY`) and lets you **explicitly choose** which one to use in Studio's "API Key Source" dropdown — or choose **Manual Session Key** (memory-only, ignores env vars) or **Local No-Key** |
+| **3. Pure Manual Queue** | Users who want zero AI involvement and full hand-crafted cues | **0 quota / `$0` / 0 AI calls** | Click **Manual Queue** on the banner to step strictly through untagged memes inside the inline drawer (`Ctrl+Enter` saves and advances) |
+
+Three ways to import and tag your library:
+
+1. **Drag & Drop + 3-Mode Studio Banner**: Drop local `PNG / JPG / GIF / WebP` files or `.zip` packs straight into the sidebar Studio. The banner strictly targets **newly imported untagged memes** and lets you choose **Built-in (No Key)** (clear first-time paste guide, quiet button pulse afterward), **External API** (universal 2-protocol + explicit multi-key picker + live `GET /models` multimodal vision filtering + 1-click **Ask Agent**), or **Manual Queue**.
 2. **Import a local folder via chat**: Tell Antigravity directly in any conversation:
-   > Import `D:\MyStickers` into agy-stickers and batch-tag them using your built-in vision.
-3. **Optional BYOK CLI batch tagging**: If you have hundreds of images and already hold a Gemini or OpenAI-compatible VLM key (such as SiliconFlow, OpenRouter, or local Ollama):
+   > Import `D:\MyStickers` into agy-stickers and batch-tag them using a lightweight vision tier.
+3. **Optional BYOK CLI batch tagging** (uses the same 16-in-1 filmstrip + batched WebP token-saving engine):
 
 ```bash
 # Scan and import with 4-stage deduplication
 node dist/cli.mjs import-folder "/path/to/stickers"
 
-# Option A: Gemini API (use your preferred multimodal model or set GEMINI_MODEL)
-GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model <your-gemini-model>
+# Option A: Gemini API (reads standard GEMINI_API_KEY; pass your preferred low-cost multimodal model)
+GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model <your-vision-model> --lang en
 
-# Option B: Any OpenAI-compatible VLM endpoint (including local Ollama)
+# Option B: Any OpenAI-compatible VLM endpoint (or pick a specific local env var with --env-key)
 OPENAI_API_KEY=your_key OPENAI_BASE_URL=https://api.example.com/v1 \
-  node dist/cli.mjs auto-tag --provider openai --model your-vlm-model
+  node dist/cli.mjs auto-tag --provider openai --model <your-vision-model> --lang en
+
+# Option C: Explicitly choose a specific local env key or keyless local Ollama
+node dist/cli.mjs auto-tag --env-key DEEPSEEK_API_KEY --model <your-vision-model> --lang en
+node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang en
 ```
 
-If an auto-generated label misses the real nuance of a meme, open the inline annotation drawer on any card (`Ctrl+Enter` saves and advances to the next sticker), or tell Antigravity in chat what `:that-meme:` actually means so it calls `update_sticker` and boosts that entry in future lookups.
+> **Honest note on accuracy**: Auto-tagging — whether built-in or via expensive external APIs — is **not 100% exact**. Fast or non-smooth animated **GIFs** and **subjective inside-joke expressions** are especially prone to misinterpretation. After a batch finishes, take 10 seconds to skim the gallery in Studio; open the inline annotation drawer on any card (`Ctrl+Enter` saves and advances), or tell Antigravity in chat what `:that-meme:` actually means so it calls `update_sticker` and permanently boosts that entry in future lookups.
 
 ## MCP Tools Reference
 
-The server exposes 12 zero-image-token model tools plus 11 internal `ui_*` RPC tools hidden from LLM context via `visibility: ["app"]`.
+The server exposes 12 zero-image-token model tools plus 15 internal `ui_*` RPC tools hidden from LLM context via `visibility: ["app"]`.
 
 <details>
 <summary>Expand all 12 model-visible MCP tools and parameters</summary>
@@ -138,7 +150,7 @@ The server exposes 12 zero-image-token model tools plus 11 internal `ui_*` RPC t
 | `collect_sticker` | Add a single local image file into your library | `path`*, `name?`, `category?`, `keywords?` |
 | `delete_sticker` | Delete a sticker by name or ID and clean up orphaned media files | `name`* |
 | `import_folder` | Recursively scan a folder, run 4-stage dedup, and queue untagged items | `path`*, `recursive?`, `dedupe_perceptual?`, `limit?` |
-| `prepare_tag_batch` | Build a 4×4 numbered filmstrip contact sheet PNG (up to 16 items) | `batch_size?` (1–16) |
+| `prepare_tag_batch` | Build a 4×4 numbered filmstrip contact sheet PNG (up to 16 items) | `batch_size?` (1–16), `lang?` (`en`/`zh`) |
 | `apply_tag_batch` | Save batch tagging results and remove the temporary contact sheet | `items`*, `cleanup_sheet_path?` |
 | `export_pack` | Export your library as a portable `agy-stickers/1` ZIP pack | `out_path?` |
 | `import_pack` | Import an `agy-stickers/1` pack or plain image ZIP (streaming ZIP-bomb guard) | `path`*, `dedupe_perceptual?` |
@@ -161,17 +173,17 @@ agy-stickers/
 │   ├── desktop/                               # Optional pure Node.js ASAR codec, IPC bridge & Shadow DOM overlay
 │   └── cli.mjs                                # Unified install/uninstall wizard and CLI
 ├── scripts/                                   # esbuild bundler and Release ZIP packager
-└── test/                                      # Node built-in test runner suite (14 unit tests)
+└── test/                                      # Node built-in test runner suite (34 unit & cross-platform E2E tests)
 ```
 
-- **Local-only storage**: All images, `library.json`, and `fingerprints.json` stay strictly under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry and no cloud uploads.
-- **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~130 KB) never touches client files and spawns no background daemons. Only when you explicitly confirm enabling the optional Desktop UI enhancement during setup does it inject an isolated block into `resources/app.asar` and recompute Electron SHA-256 block integrity hashes; uninstall removes that block byte-for-byte.
+- **Local-only storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay strictly under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry and no cloud uploads. Optional BYOK APIs strictly read standard environment variables (`GEMINI_API_KEY` / `OPENAI_API_KEY`) or use memory-only session keys in Studio — never scanning arbitrary files on disk and never persisting keys into `library.json` or exported packs.
+- **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~139 KB) never touches client files and spawns no background daemons. Only when you explicitly confirm enabling the optional Desktop UI enhancement during setup does it inject an isolated block into `resources/app.asar` and recompute Electron SHA-256 block integrity hashes; uninstall removes that block byte-for-byte.
 
 ## Status & Limitations
 
-- **Tested environment**: Live-tested end-to-end on Windows 11 + Antigravity `2.41.1` + Node.js `v22`. GitHub Actions CI runs all 14 unit tests across Ubuntu, macOS, and Windows (Node 20 and 22).
+- **Tested environment**: Live-tested end-to-end on Windows 11 + Antigravity `2.41.1` + Node.js `v22`. GitHub Actions CI runs all 34 unit & cross-platform E2E tests plus `dist/` reproducibility checks across Ubuntu, macOS, and Windows (Node 20 and 22).
 - **macOS ASAR integrity fuse**: If Antigravity on macOS enables `ElectronAsarIntegrity` in `Info.plist`, the installer detects it automatically and skips desktop patching so the app stays launchable. The zero-modification official core plugin works in full without it.
-- **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally, and fall back to individual `direct_items` reads during zero-key tagging.
+- **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK API mode batches up to 8 WebP images per call so none are skipped.
 - **Major desktop upgrades**: The official core plugin survives client upgrades untouched. If an Antigravity update overwrites `app.asar` while the optional Desktop UI enhancement is enabled, re-run `install.bat` or `./install.sh` to re-attach it.
 
 ## Development & Testing
@@ -179,7 +191,7 @@ agy-stickers/
 ```bash
 npm install
 npm run build        # Build dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/studio.html
-npm test             # Run all 14 unit tests
+npm test             # Run all 34 unit & cross-platform E2E tests
 npm run release      # Package dependency-free Release ZIP into release/
 ```
 

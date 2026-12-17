@@ -65,7 +65,7 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5) 
   ) {
     return null;
   }
-  if (/:[^:\s]{1,32}:\s*$/.test(trimmed)) return null;
+  if (/:[^:\r\n]{1,32}:\s*$/.test(trimmed)) return null;
 
   const parts = trimmed.split(/[\r\n，,。.!！;；\s]+/).filter(Boolean);
   const tail = (parts[parts.length - 1] || trimmed).slice(-10);

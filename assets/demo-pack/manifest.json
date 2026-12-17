@@ -5,26 +5,34 @@
   "stickers": [
     {
       "name": "团子元气蹦迪",
+      "name_en": "Party Bounce",
       "category": "开心大笑",
-      "keywords": "黄色团子 动图 跳跃 开心 大笑 庆祝 撒花 搞定 爽了 高兴",
+      "keywords": "黄色团子 动图 跳跃 开心 大笑 庆祝 撒花 搞定 爽了 高兴 party bounce happy celebrate hype gif",
+      "keywords_en": "yellow blob gif bounce happy laugh celebrate party hype cheers done awesome 开心 庆祝",
       "file": "demo_party.gif"
     },
     {
       "name": "歪头小问号",
+      "name_en": "Huh Question",
       "category": "疑惑思考",
-      "keywords": "蓝色团子 红色问号 疑惑 不懂 什么情况 真的假的 好奇 思考",
+      "keywords": "蓝色团子 红色问号 疑惑 不懂 什么情况 真的假的 好奇 思考 huh confused question why wtf",
+      "keywords_en": "blue blob red question mark confused huh why wtf curious thinking 疑惑 问号",
       "file": "demo_huh.png"
     },
     {
       "name": "团子说稳了",
+      "name_en": "All Good OK",
       "category": "点赞收到",
-      "keywords": "绿色团子 对勾 OK 没问题 收到 稳了 妥妥的 赞成 肯定",
+      "keywords": "绿色团子 对勾 OK 没问题 收到 稳了 妥妥的 赞成 肯定 ok approved nice good lgtm ship it",
+      "keywords_en": "green blob checkmark ok approved nice good lgtm ship it fixed thumbs up 稳了 收到",
       "file": "demo_ok.png"
     },
     {
       "name": "流汗无语子",
+      "name_en": "Sweat Bruh",
       "category": "无语吐槽",
-      "keywords": "橙色团子 流汗 无语 尴尬 绷不住 沉默 汗颜 吐槽 离谱",
+      "keywords": "橙色团子 流汗 无语 尴尬 绷不住 沉默 汗颜 吐槽 离谱 sweat awkward bruh speechless sigh",
+      "keywords_en": "orange blob sweat drop awkward speechless bruh sarcastic sigh facepalm 无语 流汗",
       "file": "demo_sweat.png"
     }
   ]

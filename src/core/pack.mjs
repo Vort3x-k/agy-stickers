@@ -19,7 +19,7 @@ const SUPPORTED_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 function safeZipRelPath(rel) {
   const norm = String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
   if (!norm || norm.includes('..') || /^[a-zA-Z]:/.test(norm)) {
-    throw new Error(`非法压缩包路径: ${rel}`);
+    throw new Error(`Invalid archive path: ${rel}`);
   }
   return norm;
 }
@@ -63,34 +63,27 @@ export function buildDedupIndexFromStore(
   }
 
   if (fpsUpgraded) {
-    try {
-      store.writeFingerprints(fps);
-    } catch {}
+    try { store.writeFingerprints(fps); } catch {}
   }
   return idx;
 }
 
 /**
- * Single unified 4-stage dedup + staging helper shared across folder import, ZIP import & UI upload.
- * Stage 0: O(1) SHA-256 skip BEFORE pixel decode; Stages 1-3: 128-bit dHash + 16x16 RGB + lazy 3-frame GIF check.
+ * Unified 4-stage dedup + staging helper shared across folder import, ZIP import & UI upload.
  */
 export function stageStickerCandidate(dedup, buf, { dedupePerceptual = true, ...fields } = {}) {
-  if (!detectImageFormat(buf) || buf.length > MAX_IMAGE_BYTES) {
-    return { status: 'unsupported' };
-  }
+  const ext = detectImageFormat(buf);
+  if (!ext || buf.length > MAX_IMAGE_BYTES) return { status: 'unsupported' };
   const hash = sha256Hex(buf);
-  if (dedup.hasExactHash(hash)) {
-    return { status: 'exact_dup' };
-  }
+  if (dedup.hasExactHash(hash)) return { status: 'exact_dup' };
   const meta = inspectImage(buf, { includeFingerprint: true, fullGifKeyframes: false });
+  if (ext !== 'webp' && (!meta.width || !meta.height)) return { status: 'unsupported' };
   if (dedupePerceptual && meta.fingerprint) {
     const check = dedup.findDuplicate(meta.fingerprint, hash, {
       getCandidateBuffer: () => buf,
       upgradeGifFp: (b) => inspectImage(b, { includeFingerprint: true, fullGifKeyframes: true }).fingerprint,
     });
-    if (check.duplicate) {
-      return { status: 'perceptual_dup' };
-    }
+    if (check.duplicate) return { status: 'perceptual_dup' };
   }
   dedup.add(meta.fingerprint, hash, meta.animated ? () => buf : null);
   return {
@@ -110,10 +103,25 @@ export function stageStickerCandidate(dedup, buf, { dedupePerceptual = true, ...
   };
 }
 
+function recordStagedResult(res, counts, staged, countPending = false) {
+  if (res.status === 'ok') {
+    if (countPending && res.entry.pendingTag) counts.pendingTag++;
+    staged.push(res.entry);
+  } else if (res.status === 'exact_dup') {
+    counts.skippedDuplicate++;
+    counts.skippedExact++;
+  } else if (res.status === 'perceptual_dup') {
+    counts.skippedDuplicate++;
+    counts.skippedPerceptual++;
+  } else {
+    counts.skippedUnsupported++;
+  }
+}
+
 export function exportStickerPack(store, { outPath } = {}) {
   const stickers = store.listAll();
-  if (stickers.length === 0) throw new Error('图库为空，请先添加至少一张表情');
-  if (stickers.length > MAX_PACK_COUNT) throw new Error(`单个图包最多导出 ${MAX_PACK_COUNT} 张表情`);
+  if (stickers.length === 0) throw new Error('Library is empty; add at least one sticker first');
+  if (stickers.length > MAX_PACK_COUNT) throw new Error(`A pack can contain at most ${MAX_PACK_COUNT} stickers`);
 
   const files = {};
   const manifestEntries = [];
@@ -123,7 +131,7 @@ export function exportStickerPack(store, { outPath } = {}) {
     const bytes = store.readMediaBytes(s);
     totalBytes += bytes.length;
     if (totalBytes > MAX_PACK_BYTES - 1024 * 1024) {
-      throw new Error(`图包总大小超过上限（${Math.round(MAX_PACK_BYTES / 1024 / 1024)} MiB）`);
+      throw new Error(`Pack size exceeds limit (${Math.round(MAX_PACK_BYTES / 1024 / 1024)} MiB)`);
     }
     const rel = `media/${idx}.${s.ext}`;
     files[rel] = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -158,20 +166,12 @@ export function safeUnzipLimited(zipBuffer, { maxEntries = MAX_PACK_COUNT + 5, m
     const rawName = String(file.name || '');
     if (rawName.endsWith('/')) return;
     safeZipRelPath(rawName);
-    entryCount++;
-    if (entryCount > maxEntries) {
-      throw new Error(`图包条目过多（上限 ${MAX_PACK_COUNT}）`);
-    }
-    const perEntryLimit =
-      rawName === 'manifest.json' ? Math.min(maxEntryBytes, 4 * 1024 * 1024) : maxEntryBytes;
+    if (++entryCount > maxEntries) throw new Error(`Too many entries in pack (limit ${MAX_PACK_COUNT})`);
+    const perEntryLimit = rawName === 'manifest.json' ? Math.min(maxEntryBytes, 4 * 1024 * 1024) : maxEntryBytes;
     if (typeof file.originalSize === 'number' && file.originalSize >= 0) {
-      if (file.originalSize > perEntryLimit) {
-        throw new Error(`${rawName} 超过单图大小限制`);
-      }
+      if (file.originalSize > perEntryLimit) throw new Error(`${rawName} exceeds per-image size limit`);
       declaredTotal += file.originalSize;
-      if (declaredTotal > maxTotalBytes) {
-        throw new Error('图包解压后体积超出安全限制');
-      }
+      if (declaredTotal > maxTotalBytes) throw new Error('Uncompressed pack size exceeds safety limit');
     }
 
     const chunks = [];
@@ -181,17 +181,11 @@ export function safeUnzipLimited(zipBuffer, { maxEntries = MAX_PACK_COUNT + 5, m
       if (chunk && chunk.byteLength > 0) {
         entryBytes += chunk.byteLength;
         totalUncompressed += chunk.byteLength;
-        if (entryBytes > perEntryLimit) {
-          throw new Error(`${rawName} 超过单图大小限制`);
-        }
-        if (totalUncompressed > maxTotalBytes) {
-          throw new Error('图包解压后体积超出安全限制');
-        }
+        if (entryBytes > perEntryLimit) throw new Error(`${rawName} exceeds per-image size limit`);
+        if (totalUncompressed > maxTotalBytes) throw new Error('Uncompressed pack size exceeds safety limit');
         chunks.push(chunk);
       }
-      if (final) {
-        entries[rawName] = chunks.length === 1 ? chunks[0] : new Uint8Array(Buffer.concat(chunks));
-      }
+      if (final) entries[rawName] = chunks.length === 1 ? chunks[0] : new Uint8Array(Buffer.concat(chunks));
     };
     file.start();
   });
@@ -208,29 +202,27 @@ export function safeUnzipLimited(zipBuffer, { maxEntries = MAX_PACK_COUNT + 5, m
 }
 
 export function importStickerPack(store, zipBuffer, { dedupePerceptual = false } = {}) {
-  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length === 0) throw new Error('图包数据为空');
+  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length === 0) throw new Error('Pack archive is empty');
   if (zipBuffer.length > MAX_PACK_BYTES) {
-    throw new Error(`图包过大（上限 ${Math.round(MAX_PACK_BYTES / 1024 / 1024)} MiB）`);
+    throw new Error(`Pack archive is too large (limit ${Math.round(MAX_PACK_BYTES / 1024 / 1024)} MiB)`);
   }
 
   const entries = safeUnzipLimited(zipBuffer);
-  const names = Object.keys(entries);
-
-  const manifestKey = entries['manifest.json'] ? 'manifest.json' : null;
-  const sourceItems = manifestKey
-    ? (JSON.parse(strFromU8(entries[manifestKey]))?.stickers || []).map((item) => ({
+  const cleanField = (v) => String(v || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
+  const sourceItems = entries['manifest.json']
+    ? (JSON.parse(strFromU8(entries['manifest.json']))?.stickers || []).map((item) => ({
         rel: safeZipRelPath(item.file),
-        name: item.name,
-        category: item.category || '日常反应',
-        keywords: String(item.keywords || '').trim(),
+        name: cleanField(item.name),
+        category: cleanField(item.category) || '日常反应',
+        keywords: cleanField(item.keywords),
         annotated: Boolean(item.annotated),
-        pendingTag: item.pendingTag !== undefined ? Boolean(item.pendingTag) : !String(item.keywords || '').trim(),
+        pendingTag: item.pendingTag !== undefined ? Boolean(item.pendingTag) : !cleanField(item.keywords),
       }))
-    : names
+    : Object.keys(entries)
         .filter((k) => SUPPORTED_EXTS.has(path.extname(k).toLowerCase()))
         .map((k) => ({
           rel: k,
-          name: `待打标_${path.parse(k).name.slice(0, 18)}`,
+          name: `untagged_${path.parse(k).name.slice(0, 18)}`,
           category: '日常反应',
           keywords: '',
           annotated: false,
@@ -239,18 +231,15 @@ export function importStickerPack(store, zipBuffer, { dedupePerceptual = false }
 
   const dedup = buildDedupIndexFromStore(store, { includePerceptual: dedupePerceptual });
   const staged = [];
-  let skippedDuplicate = 0;
-  let skippedExact = 0;
-  let skippedPerceptual = 0;
-  let pendingTagCount = 0;
+  const counts = { skippedDuplicate: 0, skippedExact: 0, skippedPerceptual: 0, skippedUnsupported: 0, pendingTag: 0 };
   const errors = [];
 
   for (const item of sourceItems) {
     try {
       const raw = entries[item.rel];
-      if (!raw) throw new Error(`缺失图片文件 ${item.rel}`);
+      if (!raw) throw new Error(`Missing image file ${item.rel}`);
       const buf = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
-      if (buf.length > MAX_IMAGE_BYTES) throw new Error(`${item.rel} 超过单图大小限制`);
+      if (buf.length > MAX_IMAGE_BYTES) throw new Error(`${item.rel} exceeds per-image size limit`);
       const res = stageStickerCandidate(dedup, buf, {
         dedupePerceptual,
         name: item.name || path.parse(item.rel).name,
@@ -259,30 +248,21 @@ export function importStickerPack(store, zipBuffer, { dedupePerceptual = false }
         annotated: item.annotated,
         pendingTag: item.pendingTag,
       });
-      if (res.status === 'ok') {
-        if (item.pendingTag) pendingTagCount++;
-        staged.push(res.entry);
-      } else if (res.status === 'exact_dup') {
-        skippedDuplicate++;
-        skippedExact++;
-      } else if (res.status === 'perceptual_dup') {
-        skippedDuplicate++;
-        skippedPerceptual++;
-      }
+      recordStagedResult(res, counts, staged, true);
     } catch (err) {
       errors.push(err.message);
     }
   }
 
   const batchRes = store.addStickersBatch(staged);
-  skippedDuplicate += batchRes.duplicates.length;
+  counts.skippedDuplicate += batchRes.duplicates.length;
   errors.push(...batchRes.errors);
   return {
     added: batchRes.added.length,
-    skippedDuplicate,
-    skippedExact,
-    skippedPerceptual,
-    pendingTag: pendingTagCount,
+    skippedDuplicate: counts.skippedDuplicate,
+    skippedExact: counts.skippedExact,
+    skippedPerceptual: counts.skippedPerceptual,
+    pendingTag: counts.pendingTag,
     total: sourceItems.length,
     errors,
   };
@@ -309,16 +289,13 @@ export function importLocalFolder(
 ) {
   const absDir = path.resolve(folderPath);
   if (!fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory()) {
-    throw new Error(`找不到文件夹: ${absDir}`);
+    throw new Error(`Folder not found: ${absDir}`);
   }
   const files = walkImages(absDir, recursive);
   const dedup = buildDedupIndexFromStore(store, { includePerceptual: dedupePerceptual });
 
   let scanned = 0;
-  let skippedDuplicate = 0;
-  let skippedExact = 0;
-  let skippedPerceptual = 0;
-  let skippedUnsupported = 0;
+  const counts = { skippedDuplicate: 0, skippedExact: 0, skippedPerceptual: 0, skippedUnsupported: 0, pendingTag: 0 };
   const staged = [];
   const errors = [];
 
@@ -328,41 +305,32 @@ export function importLocalFolder(
     try {
       const st = fs.statSync(file);
       if (st.size === 0 || st.size > MAX_IMAGE_BYTES) {
-        skippedUnsupported++;
+        counts.skippedUnsupported++;
         continue;
       }
       const buf = fs.readFileSync(file);
       const base = path.parse(file).name.replace(/^[0-9a-f]{16,}$/i, '').trim();
       const res = stageStickerCandidate(dedup, buf, {
         dedupePerceptual,
-        name: base ? base.slice(0, 20) : `待打标_${staged.length + 1}`,
+        name: base ? base.slice(0, 20) : `untagged_${staged.length + 1}`,
       });
-      if (res.status === 'ok') staged.push(res.entry);
-      else if (res.status === 'exact_dup') {
-        skippedDuplicate++;
-        skippedExact++;
-      } else if (res.status === 'perceptual_dup') {
-        skippedDuplicate++;
-        skippedPerceptual++;
-      } else {
-        skippedUnsupported++;
-      }
+      recordStagedResult(res, counts, staged);
     } catch (err) {
       errors.push(`${path.basename(file)}: ${err.message}`);
     }
   }
 
   const batchRes = store.addStickersBatch(staged);
-  skippedDuplicate += batchRes.duplicates.length;
+  counts.skippedDuplicate += batchRes.duplicates.length;
   errors.push(...batchRes.errors);
   return {
     folder: absDir,
     scanned,
     added: batchRes.added.length,
-    skippedDuplicate,
-    skippedExact,
-    skippedPerceptual,
-    skippedUnsupported,
+    skippedDuplicate: counts.skippedDuplicate,
+    skippedExact: counts.skippedExact,
+    skippedPerceptual: counts.skippedPerceptual,
+    skippedUnsupported: counts.skippedUnsupported,
     pendingTagTotal: store.stats().pendingTag,
     errors: errors.slice(0, 20),
   };

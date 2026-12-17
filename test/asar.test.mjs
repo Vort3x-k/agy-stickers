@@ -18,6 +18,13 @@ test('Generated main bridge and preload overlay scripts compile as valid JS and 
   assert.match(overlay, /theme-light/);
   assert.match(overlay, /__agyStickersOverlayReady/);
   assert.doesNotMatch(overlay, /nameEl\.innerHTML/);
+
+  // ASI safety: appending snippets after a semicolon-free expression MUST NOT throw "is not a function"
+  const fakeRequire = () => ({ ipcMain: null, ipcRenderer: null });
+  const mainWithNoSemi = `const e = require('electron')\n${buildMainBridgeSnippet({ dataDir: '/tmp/test' })}`;
+  assert.doesNotThrow(() => vm.runInNewContext(mainWithNoSemi, { require: fakeRequire, global: {} }));
+  const preloadWithNoSemi = `const e = require('electron')\n${overlay}`;
+  assert.doesNotThrow(() => vm.runInNewContext(preloadWithNoSemi, { require: fakeRequire, globalThis: {} }));
 });
 
 function buildSyntheticAsar(filesMap) {

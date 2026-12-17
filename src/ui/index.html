@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,170 +7,212 @@
   <style>/* __INLINE_CSS__ */</style>
 </head>
 <body data-surface="auto" data-density="cozy">
+  <!-- Zero-size visible defs container (avoid display:none so Chromium renders url(#ag-g) cleanly) -->
+  <svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
+    <defs>
+      <linearGradient id="ag-g" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse"><stop stop-color="#FF7A45"/><stop offset="1" stop-color="#F43F5E"/></linearGradient>
+      <symbol id="ag-logo" viewBox="0 0 32 32">
+        <path d="M8 4H24C26.2 4 28 5.8 28 8V19L19 28H8C5.8 28 4 26.2 4 24V8C4 5.8 5.8 4 8 4Z" fill="url(#ag-g)" stroke="#FFFDF9" stroke-width="1.6"/>
+        <circle cx="12.2" cy="13.5" r="1.5" fill="#FFFDF9"/>
+        <circle cx="19.8" cy="13.5" r="1.5" fill="#FFFDF9"/>
+        <path d="M11.6 17.6C13.2 20.2 18.8 20.2 20.4 17.6" stroke="#FFFDF9" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M19 28V22C19 20.3 20.3 19 22 19H28L19 28Z" fill="#FFFDF9" fill-opacity="0.92"/>
+      </symbol>
+    </defs>
+  </svg>
+
   <div id="app" class="studio">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
-            <path d="M8 4H24C26.2 4 28 5.8 28 8V19L19 28H8C5.8 28 4 26.2 4 24V8C4 5.8 5.8 4 8 4Z" fill="url(#ag-g)" stroke="#FFFDF9" stroke-width="1.6"/>
-            <circle cx="12.2" cy="13.5" r="1.5" fill="#FFFDF9"/>
-            <circle cx="19.8" cy="13.5" r="1.5" fill="#FFFDF9"/>
-            <path d="M11.6 17.6C13.2 20.2 18.8 20.2 20.4 17.6" stroke="#FFFDF9" stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M19 28V22C19 20.3 20.3 19 22 19H28L19 28Z" fill="#FFFDF9" fill-opacity="0.92"/>
-            <defs><linearGradient id="ag-g" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse"><stop stop-color="#FF7A45"/><stop offset="1" stop-color="#F43F5E"/></linearGradient></defs>
-          </svg>
-        </div>
+        <div class="brand-mark" aria-hidden="true"><svg width="22" height="22"><use href="#ag-logo"/></svg></div>
         <div class="brand-copy">
           <div class="brand-row">
-            <h1 class="brand-title">AGY Stickers</h1>
+            <h1 id="brandTitle" class="brand-title">AGY Stickers</h1>
             <span id="totalPill" class="count-pill">0</span>
           </div>
-          <div id="statsLine" class="brand-sub">正在载入个人表情库…</div>
+          <div id="statsLine" class="brand-sub">Loading library...</div>
         </div>
       </div>
 
       <div class="actions">
-        <button id="btnRandom" class="icon-pill" title="手气不错：随机抽一张惊喜表情">
+        <button id="btnLangToggle" class="lang-pill" title="Switch Language" aria-label="Switch Language">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+          <span id="langBadgeText">中/EN</span>
+        </button>
+        <button id="btnRefresh" class="icon-pill" title="Refresh">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+        <button id="btnRandom" class="icon-pill" title="Random">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>
         </button>
-        <button id="btnThemeMenu" class="icon-pill" title="切换界面质感与网格密度">
+        <button id="btnThemeMenu" class="icon-pill" title="Appearance">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18v-5a4 4 0 0 1 0-8V3Z" fill="currentColor" fill-opacity="0.18"/></svg>
         </button>
-        <button id="btnPackMenu" class="icon-pill" title="导入 / 导出便携图包">
+        <button id="btnPackMenu" class="icon-pill" title="Packs">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
         </button>
-        <button id="btnAddFiles" class="btn btn-primary" title="选择多张图片或 GIF 批量导入">
+        <button id="btnSelectMode" class="icon-pill" title="Bulk manage">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="6" height="6" rx="1.5"/><path d="m4.7 8 1.1 1.1 2-2.2"/><path d="M13 8h8"/><rect x="3" y="14" width="6" height="6" rx="1.5"/><path d="M13 17h8"/></svg>
+        </button>
+        <button id="btnAddFiles" class="btn btn-primary" title="Import">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-          <span>导入</span>
+          <span id="txtBtnImport">Import</span>
         </button>
       </div>
 
-      <!-- Compact floating Appearance & Density Popover -->
       <div id="themePopover" class="menu-popover hidden">
-        <div class="menu-label">界面质感（自动兼容宿主主题）</div>
+        <div id="lblSurface" class="menu-label">Surface Theme</div>
         <div id="surfacePicker" class="menu-grid">
-          <button data-surface="auto" class="menu-opt">跟随宿主</button>
-          <button data-surface="glass" class="menu-opt">液态毛玻璃</button>
-          <button data-surface="paper" class="menu-opt">暖白手账</button>
-          <button data-surface="obsidian" class="menu-opt">深空黑曜</button>
+          <button data-surface="auto" class="menu-opt">Auto Host</button>
+          <button data-surface="glass" class="menu-opt">Liquid Glass</button>
+          <button data-surface="paper" class="menu-opt">Warm Paper</button>
+          <button data-surface="obsidian" class="menu-opt">Obsidian Dark</button>
         </div>
-        <div class="menu-label" style="margin-top:10px;">画廊密度</div>
+        <div id="lblDensity" class="menu-label" style="margin-top:10px;">Grid Density</div>
         <div id="densityPicker" class="menu-grid cols-3">
-          <button data-density="compact" class="menu-opt">紧凑</button>
-          <button data-density="cozy" class="menu-opt">舒适</button>
-          <button data-density="large" class="menu-opt">大图</button>
+          <button data-density="compact" class="menu-opt">Compact</button>
+          <button data-density="cozy" class="menu-opt">Cozy</button>
+          <button data-density="large" class="menu-opt">Large</button>
         </div>
       </div>
 
-      <!-- Pack Import/Export Popover -->
       <div id="packPopover" class="menu-popover hidden">
-        <div class="menu-label">图包与数据流转</div>
+        <div id="lblPackMenu" class="menu-label">Packs &amp; Tagging Tools</div>
+        <button id="btnOpenByokMenu" class="menu-row">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m6.36-.36-2.12 2.12M21 12h-3m.36 6.36-2.12-2.12M12 21v-3m-6.36.36 2.12-2.12M3 12h3m-.36-6.36 2.12 2.12"/><circle cx="12" cy="12" r="3"/></svg>
+          <span id="txtMenuByok">External Vision API (BYOK)</span>
+        </button>
+        <button id="btnImportFolder" class="menu-row">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+          <span id="txtMenuImportFolder">Import Folder</span>
+        </button>
         <button id="btnImportZip" class="menu-row">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span>导入 ZIP 图包</span>
+          <span id="txtMenuImportZip">Import ZIP Pack</span>
         </button>
         <button id="btnExportZip" class="menu-row">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <span>导出个人图包 ZIP</span>
+          <span id="txtMenuExportZip">Export ZIP Pack</span>
         </button>
         <button id="btnMenuDemo" class="menu-row">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
-          <span>载入 4 张 CC0 示例（含动图）</span>
+          <span id="txtMenuDemo">Load 4 CC0 Demo Stickers</span>
+        </button>
+        <div class="menu-sep"></div>
+        <button id="btnClearAllMenu" class="menu-row danger">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+          <span id="txtMenuClearAll">Clear Entire Library</span>
         </button>
       </div>
     </header>
 
-    <!-- Visual Mood Distribution Bar (click any segment to filter!) -->
-    <div id="moodBar" class="mood-bar hidden" title="点击色段按情绪分类筛选"></div>
+    <div id="moodBar" class="mood-bar hidden"></div>
 
-    <!-- Zero-API-Key Vision Auto-Tagging Banner -->
     <section id="tagBanner" class="tag-banner hidden">
-      <div class="tag-banner-left">
-        <div class="sparkle-badge" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
+      <div class="tag-banner-main">
+        <div class="tag-banner-left">
+          <div class="sparkle-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
+          </div>
+          <div class="tag-banner-info">
+            <strong id="tagBannerTitle"></strong>
+            <span id="tagBannerSub"></span>
+          </div>
         </div>
-        <div class="tag-banner-info">
-          <strong>有 <span id="pendingCount">0</span> 张表情待识别打标</strong>
-          <span>免外部 API Key，直接用 Antigravity 内置视觉能力 4×4 拼图批量起名归类</span>
+        <div class="tag-banner-actions">
+          <button id="btnAutoTag" class="btn btn-sparkle"></button>
+          <button id="btnOpenByok" class="btn btn-soft"></button>
+          <button id="btnManualQueue" class="btn btn-soft"></button>
         </div>
       </div>
-      <button id="btnAutoTag" class="btn btn-sparkle">一键免 Key 打标</button>
+      <div id="autoTagGuide" class="autotag-guide hidden">
+        <div class="autotag-guide-copy">
+          <strong id="autoTagGuideTitle"></strong>
+          <span id="autoTagGuideSub"></span>
+        </div>
+        <div class="autotag-guide-btns">
+          <button id="btnAutoTagRecopy" class="btn btn-soft" type="button"></button>
+          <button id="btnAutoTagGotIt" class="btn btn-primary" type="button"></button>
+        </div>
+      </div>
     </section>
 
     <section class="toolbar">
       <div class="search-box">
         <svg class="search-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="searchInput" class="search-input" type="search" placeholder="搜情绪、动作或暗号名…" />
+        <input id="searchInput" class="search-input" type="search" />
       </div>
-      <div id="clickModeGroup" class="segmented" title="点击贴纸卡片时的默认动作">
-        <button data-mode="attach" class="seg-btn active">附带胶囊</button>
-        <button data-mode="send" class="seg-btn">直接发出</button>
-        <button data-mode="copy" class="seg-btn">仅复制</button>
+      <div id="clickModeGroup" class="segmented">
+        <button data-mode="attach" class="seg-btn active">Attach</button>
+        <button data-mode="send" class="seg-btn">Send</button>
+        <button data-mode="copy" class="seg-btn">Copy</button>
       </div>
     </section>
 
     <nav class="filters">
       <div id="tabRow" class="chip-row">
-        <button data-tab="all" class="chip active">全部</button>
-        <button data-tab="pinned" class="chip">常用置顶</button>
-        <button data-tab="gif" class="chip">真动图</button>
-        <button data-tab="pending" class="chip">待打标</button>
-        <button data-tab="annotated" class="chip">已批注</button>
+        <button data-tab="all" class="chip active">All</button>
+        <button data-tab="pinned" class="chip">Pinned</button>
+        <button data-tab="gif" class="chip">GIFs</button>
+        <button data-tab="pending" class="chip">Untagged</button>
+        <button data-tab="annotated" class="chip">Annotated</button>
       </div>
       <div id="catRow" class="chip-row cat-row"></div>
     </nav>
 
+    <section id="bulkBar" class="bulk-bar hidden">
+      <div class="bulk-left">
+        <span id="bulkCount" class="bulk-count"></span>
+        <button id="btnBulkSelectAll" class="btn btn-soft" type="button"></button>
+      </div>
+      <div class="bulk-right">
+        <button id="btnBulkDelete" class="btn btn-danger" type="button"></button>
+        <button id="btnBulkClearAll" class="btn btn-danger" type="button"></button>
+        <button id="btnBulkDone" class="btn btn-soft" type="button"></button>
+      </div>
+    </section>
+
     <main id="gridWrap" class="grid-wrap">
-      <!-- Pinned Favorites Quick Shelf -->
       <section id="pinnedShelf" class="pinned-shelf hidden">
         <div class="shelf-head">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-          <span>顺手常用</span>
+          <span id="txtPinnedShelf">Pinned Favorites</span>
         </div>
         <div id="pinnedStrip" class="pinned-strip"></div>
       </section>
 
-      <!-- Tactile Welcome Empty State -->
       <div id="emptyState" class="empty-state hidden">
         <div class="empty-art" aria-hidden="true">
           <div class="empty-card c1"></div>
           <div class="empty-card c2"></div>
-          <div class="empty-card c3">
-            <svg viewBox="0 0 32 32" width="34" height="34" fill="none">
-              <path d="M8 4H24C26.2 4 28 5.8 28 8V19L19 28H8C5.8 28 4 26.2 4 24V8C4 5.8 5.8 4 8 4Z" fill="url(#eg)" stroke="#FFFDF9" stroke-width="1.6"/>
-              <circle cx="12.2" cy="13.5" r="1.6" fill="#FFFDF9"/>
-              <circle cx="19.8" cy="13.5" r="1.6" fill="#FFFDF9"/>
-              <path d="M11.6 17.6C13.2 20.2 18.8 20.2 20.4 17.6" stroke="#FFFDF9" stroke-width="1.8" stroke-linecap="round"/>
-              <path d="M19 28V22C19 20.3 20.3 19 22 19H28L19 28Z" fill="#FFFDF9" fill-opacity="0.92"/>
-              <defs><linearGradient id="eg" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse"><stop stop-color="#FF7A45"/><stop offset="1" stop-color="#F43F5E"/></linearGradient></defs>
-            </svg>
-          </div>
+          <div class="empty-card c3"><svg width="34" height="34"><use href="#ag-logo"/></svg></div>
         </div>
-        <h2>你的私人表情手账还是空的</h2>
-        <p>把表情图片或动图直接拖进来，或者让 Antigravity 扫描本地文件夹——支持免外部 API Key 自动识图起名，零图片 Token 双向斗图。</p>
+        <h2 id="txtEmptyTitle"></h2>
+        <p id="txtEmptyDesc"></p>
         <div class="empty-actions">
-          <button id="btnEmptyAdd" class="btn btn-primary">选择本地图片 / GIF</button>
-          <button id="btnLoadDemo" class="btn">载入 4 张原创示例（含动图）</button>
+          <button id="btnEmptyFolder" class="btn btn-primary"></button>
+          <button id="btnEmptyAdd" class="btn"></button>
+          <button id="btnLoadDemo" class="btn"></button>
         </div>
       </div>
 
       <div id="grid" class="grid"></div>
     </main>
 
-    <!-- Slide-up Inline Annotation Drawer -->
+    <!-- Inline Annotation & Manual Queue Drawer -->
     <aside id="drawer" class="drawer hidden" aria-hidden="true">
       <div class="drawer-backdrop" id="drawerBackdrop"></div>
       <div class="drawer-panel">
         <div class="drawer-head">
           <div class="drawer-title-row">
-            <h2>批注纠偏</h2>
+            <h2 id="txtDrawerTitle">Edit Annotation</h2>
             <span id="drawerStatus" class="status-pill"></span>
           </div>
           <div class="drawer-head-right">
-            <button id="btnDrawerPin" class="icon-pill" title="置顶 / 取消置顶">
+            <button id="btnDrawerPin" class="icon-pill" title="Pin / Unpin">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             </button>
-            <button id="btnDrawerClose" class="icon-pill" title="关闭 (Esc)">
+            <button id="btnDrawerClose" class="icon-pill" title="Close (Esc)">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </div>
@@ -178,53 +220,133 @@
 
         <div class="drawer-body">
           <div class="preview-stage">
-            <img id="drawerImg" alt="表情原速预览" />
+            <img id="drawerImg" alt="Sticker preview" />
             <span id="drawerMeta" class="preview-meta"></span>
           </div>
           <div class="field-row">
             <div class="field" style="flex:1.4">
-              <label for="editName">暗号名称</label>
-              <input id="editName" type="text" maxlength="32" placeholder="如：白狗歪头问号" />
+              <label id="lblEditName" for="editName"></label>
+              <input id="editName" type="text" maxlength="32" />
             </div>
             <div class="field" style="flex:1">
-              <label for="editCat">情绪分类</label>
+              <label id="lblEditCat" for="editCat"></label>
               <select id="editCat"></select>
             </div>
           </div>
           <div class="field">
             <div class="field-head">
-              <label for="editKeywords">真实含义与聊天场景（人工批注自动加权优先）</label>
-              <button id="btnClearKw" class="link-btn" type="button">清空重写</button>
+              <label id="lblEditKw" for="editKeywords"></label>
+              <button id="btnClearKw" class="link-btn" type="button"></button>
             </div>
-            <textarea id="editKeywords" rows="3" maxlength="500" placeholder="例如：绷不住 笑嘻了 无奈 捂眼 扶额 破防"></textarea>
+            <textarea id="editKeywords" rows="3" maxlength="500"></textarea>
           </div>
         </div>
 
         <div class="drawer-foot">
-          <button id="btnDelete" class="btn btn-danger">删除</button>
+          <button id="btnDelete" class="btn btn-danger"></button>
           <div class="drawer-foot-right">
-            <button id="btnSave" class="btn">保存</button>
-            <button id="btnSaveNext" class="btn btn-primary" title="快捷键 Ctrl + Enter">保存并下一张 →</button>
+            <button id="btnSave" class="btn"></button>
+            <button id="btnSaveNext" class="btn btn-primary" title="Ctrl + Enter"></button>
           </div>
         </div>
       </div>
     </aside>
 
-    <!-- Full-pane Drag & Drop Overlay -->
+    <!-- External Vision API (BYOK) Drawer (Zero-Disk Secret Architecture) -->
+    <aside id="apiDrawer" class="drawer hidden" aria-hidden="true">
+      <div class="drawer-backdrop" id="apiDrawerBackdrop"></div>
+      <div class="drawer-panel">
+        <div class="drawer-head">
+          <div class="drawer-title-row">
+            <h2 id="txtApiTitle"></h2>
+            <span id="apiTokenBadge" class="status-pill ok"></span>
+          </div>
+          <div class="drawer-head-right">
+            <button id="btnApiClose" class="icon-pill" title="Close (Esc)">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="drawer-body">
+          <div id="apiTrustNote" class="trust-box"></div>
+          <div id="apiEnvPill" class="env-status hidden"></div>
+
+          <div class="field">
+            <label id="lblApiProtocol"></label>
+            <div id="apiProtocolRow" class="preset-row">
+              <button type="button" class="chip active" data-protocol="openai" id="btnProtoOpenai"></button>
+              <button type="button" class="chip" data-protocol="gemini" id="btnProtoGemini"></button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label id="lblApiKeySource" for="apiKeySource"></label>
+            <select id="apiKeySource"></select>
+          </div>
+
+          <div class="field" id="apiKeyField">
+            <label id="lblApiKey" for="apiKeyInput"></label>
+            <input id="apiKeyInput" type="password" autocomplete="off" spellcheck="false" />
+          </div>
+
+          <div class="field">
+            <label id="lblApiBase" for="apiBaseUrl"></label>
+            <input id="apiBaseUrl" type="url" autocomplete="off" />
+          </div>
+
+          <div class="field-row">
+            <div class="field" style="flex:1.3">
+              <label id="lblApiModel" for="apiModel"></label>
+              <div class="model-input-row">
+                <input id="apiModel" type="text" list="apiModelList" autocomplete="off" />
+                <datalist id="apiModelList"></datalist>
+                <button id="btnFetchModels" class="btn btn-soft btn-fetch-models" type="button">↻</button>
+              </div>
+            </div>
+            <div class="field" style="flex:0.7">
+              <label id="lblApiLang" for="apiTagLang"></label>
+              <select id="apiTagLang">
+                <option value="en">English</option>
+                <option value="zh">简体中文</option>
+              </select>
+            </div>
+          </div>
+          <div id="apiModelHint" class="model-hint hidden"></div>
+          <div id="apiErrorBox" class="api-error hidden"></div>
+
+          <div id="apiProgressWrap" class="api-progress hidden">
+            <div class="api-progress-track"><div id="apiProgressBar" class="api-progress-bar"></div></div>
+            <div id="apiProgressText" class="api-progress-text"></div>
+          </div>
+        </div>
+
+        <div class="drawer-foot">
+          <div class="drawer-foot-left">
+            <button id="btnApiAskAgent" class="btn btn-soft" type="button"></button>
+            <button id="btnCopyCli" class="btn btn-soft" type="button"></button>
+          </div>
+          <div class="drawer-foot-right">
+            <button id="btnApiStop" class="btn btn-danger hidden" type="button"></button>
+            <button id="btnApiRun" class="btn btn-primary" type="button"></button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
     <div id="dropOverlay" class="drop-overlay hidden">
       <div class="drop-box">
         <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
-        <div class="drop-title">松开鼠标批量收录到表情手账</div>
-        <small>支持 PNG / JPG / GIF / WebP 多图与 ZIP 图包，自动精确去重</small>
+        <div id="txtDropTitle" class="drop-title"></div>
+        <small id="txtDropSub"></small>
       </div>
     </div>
 
-    <!-- Micro-confetti layer -->
     <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
-
     <div id="toast" class="toast hidden"></div>
 
     <input id="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden />
+    <input id="folderInput" type="file" webkitdirectory multiple hidden />
     <input id="zipInput" type="file" accept=".zip,application/zip" hidden />
   </div>
 

@@ -93,6 +93,96 @@ test('MCP server protocol: initialize, studio UI resource, and zero-API-key cont
       params: { name: 'get_sticker', arguments: { name: '测试表情1' } },
     });
     assert.match(getRes.result.structuredContent.reply, /^!\[\]\(file:\/\/\/.*\/media\/[a-f0-9]{64}\.\w+\)$/);
+
+    // 5. Bilingual prefs persistence & zero-secret BYOK env probe
+    const prevGemKey = process.env.GEMINI_API_KEY;
+    const dummyKey = ['example', 'test', 'placeholder', 'token'].join('-');
+    process.env.GEMINI_API_KEY = dummyKey;
+    try {
+      const envRes = handleMessage({
+        jsonrpc: '2.0',
+        id: 9,
+        method: 'tools/call',
+        params: { name: 'ui_byok_env', arguments: {} },
+      });
+      assert.equal(envRes.result.structuredContent.hasGeminiEnvKey, true);
+      assert.equal(JSON.stringify(envRes).includes(dummyKey), false);
+    } finally {
+      if (prevGemKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemKey;
+    }
+
+    const prefRes = handleMessage({
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: { name: 'ui_save_prefs', arguments: { lang: 'en', surface: 'obsidian' } },
+    });
+    assert.equal(prefRes.result.structuredContent.prefs.lang, 'en');
+    assert.equal(prefRes.result.structuredContent.prefs.surface, 'obsidian');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('MCP ui_load_demo_pack localizes names & keywords for English users', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-mcp-en-'));
+  try {
+    const { handleMessage } = createMcpHandler({ dataDir: tmp, pluginRoot: ROOT });
+    const loaded = handleMessage({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'ui_load_demo_pack', arguments: { lang: 'en' } },
+    });
+    assert.equal(loaded.result.structuredContent.added, 4);
+    const listed = handleMessage({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'ui_list', arguments: {} },
+    });
+    const names = listed.result.structuredContent.stickers.map((s) => s.name);
+    assert.ok(names.includes('Party Bounce'));
+    assert.ok(names.includes('Huh Question'));
+    assert.ok(names.includes('All Good OK'));
+    assert.ok(names.includes('Sweat Bruh'));
+
+    // ui_delete_batch must reject non-boolean clearAll (e.g. string "false") and ambiguous ids+clearAll
+    const ids = listed.result.structuredContent.stickers.map((s) => s.id);
+    const badStr = handleMessage({
+      jsonrpc: '2.0',
+      id: 30,
+      method: 'tools/call',
+      params: { name: 'ui_delete_batch', arguments: { ids: [ids[0]], clearAll: 'false' } },
+    });
+    assert.equal(badStr.result.isError, true);
+    const badBoth = handleMessage({
+      jsonrpc: '2.0',
+      id: 31,
+      method: 'tools/call',
+      params: { name: 'ui_delete_batch', arguments: { ids: [ids[0]], clearAll: true } },
+    });
+    assert.equal(badBoth.result.isError, true);
+
+    // ui_delete_batch removes selected IDs and supports clearAll cleanly
+    const partDel = handleMessage({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'ui_delete_batch', arguments: { ids: ids.slice(0, 2) } },
+    });
+    assert.equal(partDel.result.structuredContent.deletedCount, 2);
+    assert.equal(partDel.result.structuredContent.stats.total, 2);
+
+    const clearRes = handleMessage({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'ui_delete_batch', arguments: { clearAll: true } },
+    });
+    assert.equal(clearRes.result.structuredContent.deletedCount, 2);
+    assert.equal(clearRes.result.structuredContent.stats.total, 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

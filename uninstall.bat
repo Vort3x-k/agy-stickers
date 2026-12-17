@@ -1,18 +1,24 @@
 @echo off
 setlocal
-chcp 65001 >nul 2>&1
-echo [AGY Stickers] Launching uninstaller...
-where node >nul 2>&1
-if errorlevel 1 (
-  echo [ERROR] Node.js 18+ is required. Please install Node.js from https://nodejs.org/
+set "SCRIPT_DIR=%~dp0"
+cd /d "%TEMP%"
+echo [AGY Stickers] Starting interactive uninstaller...
+set "NODE_BIN="
+where node >nul 2>nul && set "NODE_BIN=node"
+if not defined NODE_BIN if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_BIN=%ProgramFiles%\nodejs\node.exe"
+if not defined NODE_BIN if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "NODE_BIN=%LOCALAPPDATA%\Programs\nodejs\node.exe"
+if not defined NODE_BIN if exist "%USERPROFILE%\scoop\shims\node.exe" set "NODE_BIN=%USERPROFILE%\scoop\shims\node.exe"
+if not defined NODE_BIN (
+  echo [ERROR] Node.js 18+ was not found in PATH.
   pause
   exit /b 1
 )
-node "%~dp0dist\cli.mjs" uninstall --interactive %*
-if errorlevel 1 (
-  echo [ERROR] Operation failed. See message above.
-  pause
-  exit /b 1
+chcp 65001 >nul 2>nul
+"%NODE_BIN%" "%SCRIPT_DIR%dist\cli.mjs" uninstall --interactive %*
+set "EXIT_CODE=%errorlevel%"
+echo.
+if not "%EXIT_CODE%"=="0" (
+  echo [Hint] Please close Antigravity completely and double-click uninstall.bat again.
 )
-echo [OK] Done.
 pause
+exit /b %EXIT_CODE%

@@ -1,35 +1,56 @@
 ---
 name: agy-stickers
-description: "管理个人专属表情库（AGY Stickers）：支持零图片 Token 检索发图、打开交互式表情库工作台、批注纠偏、导入导出图包，以及完全免外部 API Key 的 4x4 编号接触表批量视觉自动打标。"
+description: "Manage a local personal meme & sticker library (AGY Stickers): zero-image-token instant replies, interactive bilingual Studio, human annotation overrides, ZIP packs, and 3-mode tagging (built-in lightweight 4x4 filmstrip vision, zero-disk external BYOK APIs, or pure manual queue)."
 metadata:
-  display-name: "个人表情库管理与免 API 视觉打标 (agy-stickers)"
+  display-name: "AGY Stickers — Personal Meme Studio & Vision Tagging"
 ---
 
-# AGY Stickers 个人表情库操作指南
+# AGY Stickers Operating Guide
 
-## 1. 日常检索与发图（0 图片 Token · 优先 0 工具瞬发）
-1. **默认直出（0 工具调用）**：优先直接从插件静默 Hook 注入的「瞬发表情板」中挑选最贴切的 1 张 `![](file:///...)` 原样输出（无多余工具调用与延迟）。
-2. **单步兜底**：仅当需要瞬发板之外的特定冷门表情时，单步调用 `pick_sticker(query="简短情绪词")` 一次拿到候选与 `reply`（保持无 alt 的 `![](file:///...)` 格式，每条回复最多 1 张）。
+## 1. Routine Meme Replies (0 Image Tokens · 0-Tool Instant Path)
+1. **Default direct reply (0 tool calls)**: Pick the single best-matching `![](file:///...)` verbatim from the Instant Palette injected by the plugin's silent Hook. Do not fire extra search/pick tool cards for normal chat.
+2. **Single-step fallback**: Only when the user asks for a specific rare meme not present in the Instant Palette, call `pick_sticker(query="short mood cue")` once and output its bare `![](file:///...)` Markdown (no alt text, max 1 sticker per reply).
 
-## 2. 免外部 API Key 批量视觉打标工作流（核心特色）
-当用户提供本地表情包文件夹、导入无描述图片，或在侧边栏点击自动打标时，**直接使用 Antigravity 内置多模态视觉能力**，无需用户配置任何外部 API Key：
+## 2. Three Flexible Vision Tagging Modes
+AGY Stickers supports three independent tagging workflows so users on any tier (Pro, Ultra, external API, or zero-AI) stay in full control:
 
-1. 若用户提供了本地文件夹路径，先调用 `import_folder(path="文件夹绝对路径")` 扫描去重并入库。
-2. 循环执行以下批处理，直到 `remaining_pending === 0`（单次对话如待打标数量极大，可每处理 4~5 批向用户汇报一次进度）：
-   - 调用 `prepare_tag_batch(batch_size=16)`：工具会将最多 16 张未打标表情拼成一张高清晰度带蓝色编号 `#1..#16` 的 4×4 接触表 PNG（动图采用深色电影胶片边框 + 齿孔 + `F1 → F2 → F3` 箭头按周期 0%/33%/67% 展开，并附带原图路径 `media_path`）。
-   - 用 `read_file` 读取返回的 `contact_sheet_path`（若 `direct_items` 非空，例如 WebP 文件，逐个用 `read_file` 查看对应路径）。
-   - **识图防误判铁律（必须严格遵守）**：
-     - **GIF 胶片绝不误数**：凡带粉色 `GIF 1>2>3` 角标与深色胶片边框的格子，`F1 → F2 → F3` 是**同一张动图、同一个主角在 3 个时间点的连续截图**！**严禁把 3 帧里的同一个物体数成“三个问号/三只猫”**，必须通过 3 帧姿态/角度变化读出真实动作（如旋转、摇头、点头、颤抖、爆炸、闪烁）。
-     - **先读字、再判微表情与网梗语境**：优先读准图内文字；无字图细看眼神方向（斜眼/瞪眼/翻白眼）、嘴角和手势，准确区分「怀疑质疑 vs 委屈低头」「绷不住/无奈笑嘻了 vs 冷笑」「震惊呆住 vs 开心大笑」。
-     - **小字/极速动图二次复核**：若某个格子因文字过小或动作模糊导致不确定，直接对 `sheet_items` 中该条目的 `media_path` 单独调用一次 `read_file` 看原图确认，绝不凭印象瞎猜。
-   - 为每个编号生成：
-     - `name`：3~8 字顺口中文暗号名（`主体+动作/情绪/图内文字`，不含冒号与标点，严禁写“三帧/拼图/胶片”）
-     - `category`：从 `allowed_categories` 10 类中单选 1 个
-     - `keywords`：8~12 个空格分隔中文词 = 画面元素（2~3 词）+ 动作/图内字（2 词）+ 真实聊天口语触发词（5~7 词）
-   - 调用 `apply_tag_batch(items=[...], cleanup_sheet_path=contact_sheet_path)` 一次性保存整批并清理临时拼图。
-3. 全部完成后汇报总入库数、动图数与分类分布，提示用户可随时在侧边栏「个人表情库」做精细批注微调。
+### Mode A · Built-in Zero-Key 4×4 Filmstrip Vision (Recommended Default · Zero External Cost)
+When the user provides a local meme folder or clicks **Built-in (Recommended)** in Studio, use Antigravity's built-in vision without needing any external API key or spending extra money:
+- **Quota-Saving Best Practices (Important for Pro & Ultra users)**:
+  1. **Use `Hydrogen (Low)` or a lightweight vision tier**: Cuts thinking tokens by ~77% and runs ~3× faster than heavy default reasoning while preserving strong animated GIF accuracy.
+  2. **Start in a fresh empty chat**: Running batch tagging inside a long coding session re-sends old chat history on every sheet; a fresh chat keeps each 16-meme sheet to ~`1,064` image tokens + ~`1.5k–2.5k` output/thinking tokens (roughly equal to 1 normal Q&A turn).
+  3. **Avoid multi-sheet history snowball on large libraries (>48 memes)**: For large imports, delegate chunks of 2–3 sheets to fresh lightweight subagents or advise running in small batches so earlier contact-sheet PNGs do not pile up in context history.
+  4. **Never inspect single memes unnecessarily**: Only call `read_file` on an individual `media_path` if text is genuinely unreadable in the 4×4 sheet.
 
-## 3. 打开工作台与图包导入导出
-- 用户说「打开表情库」「整理表情」「批注表情」时，调用 `open_studio()` 打开侧边栏交互工作台。
-- 导出图包调用 `export_pack()`；导入本机 ZIP 图包调用 `import_pack(path="...")`。
-- 纠正含义或改名调用 `update_sticker(name="...", new_name="...", category="...", keywords="...")`。
+Workflow:
+1. If the user supplied a local folder path, call `import_folder(path="<absolute-folder-path>")` first (4-stage pixel dedup keeps near-duplicate variants with different captions/colors distinct).
+2. Loop until `remaining_pending === 0` (for large batches, briefly report progress every 4–5 sheets):
+   - Call `prepare_tag_batch(batch_size=16, lang="en"|"zh")` matching the user's conversation or Studio language. Up to 16 pending memes are rendered into a high-resolution `#1..#16` 4×4 contact sheet PNG. Animated GIFs use a dark filmstrip frame with sprocket holes and anti-blur peak-climax keyframes (`F1 → F2 → F3 → F4` 2×2 quad for square/landscape GIFs or `F1 → F2 → F3` strip for tall GIFs).
+   - Inspect `contact_sheet_path` via `read_file` (and inspect any `direct_items`, e.g., WebP files, individually via `read_file`).
+   - **Anti-Miscount & Context Accuracy Rules**:
+     - **Never miscount GIF filmstrips**: Any cell with the pink `GIF 1>2>3` or `GIF 1>2>3>4` badge shows **the exact same subject at consecutive timestamps** (`F1 → F2 → F3 → F4`). Never count keyframes as "three/four cats or question marks"; read the motion and punchline transition across frames (spinning, sudden shocked head-turn, nodding, shaking, exploding, blinking).
+     - **Read caption text first, then micro-expressions & meme tone**: Transcribe overlaid text accurately; for textless memes, check gaze direction (side-eye, glare, eye-roll), mouth, and gestures to distinguish subtle vibes (`skeptical side-eye` vs `sad puppy`, `holding back laugh / wheezing` vs `cold sneer`, `stunned disbelief` vs `happy laugh`).
+     - **Zoom in when unsure**: If tiny text or fast GIF motion is ambiguous, call `read_file` once on that specific item's `media_path` instead of guessing.
+   - Generate per-sticker metadata in the target language (`en` or `zh`):
+     - `name`: Short catchy cue name (`subject + action/vibe/caption`, 2–5 English words or 3–8 Chinese chars, no colons/punctuation, never mention "3 frames / collage / filmstrip").
+     - `category`: Pick 1 from `allowed_categories` (both English and Chinese canonical names are auto-normalized).
+     - `keywords`: 8–12 space-separated terms = visual elements (2–3) + action/caption (2) + real casual chat slang triggers (5–7).
+   - Call `apply_tag_batch(items=[...], cleanup_sheet_path=contact_sheet_path)` to persist the batch and delete the temporary sheet.
+3. Report final imported count, GIF count, and category breakdown, and explicitly remind the user: **auto-tagging (especially fast/non-smooth GIFs and subjective/inside-joke memes) is not 100% exact — a quick glance in AGY Stickers Studio (`✎`) lets them fine-tune any cue in 1 second with permanent priority boost.**
+
+### Mode B · External Cheap Vision API (BYOK · Zero Disk Persistence)
+For users who want to preserve Antigravity quota or use low-cost external VLMs (Gemini Flash-Lite, OpenAI, OpenRouter, SiliconFlow, Qwen-VL, or local `$0` Ollama):
+- **In Studio (Direct GUI)**: Click **External API** on the tagging banner. Pick a universal protocol (`OpenAI-Compatible` or `Gemini Native`) and explicitly choose an **API Key Source** (manual session key, keyless local Ollama, or a detected local env var). Studio auto-fetches live multimodal vision models via `GET /models` (filtering out text-only/embedding/audio models) and runs 16-in-1 filmstrip contact sheets + batched WebP support (~16× fewer tokens).
+- **Agent-Guided Setup ("Ask Agent")**: If the user asks you to configure and run external API tagging on their behalf, present a concise interactive checklist first (`ask_question`) confirming: (1) which local env key / endpoint they want to use (`--env-key` or `--no-key`), (2) a confirmed **multimodal vision model** (NEVER a text-only model like `deepseek-chat`), and (3) tag language (`en`/`zh`), then run `node dist/cli.mjs auto-tag ...` strictly on newly imported pending stickers.
+- **Via CLI**:
+  - Gemini: `GEMINI_API_KEY=... node dist/cli.mjs auto-tag --provider gemini --model <your-vision-model> --lang en`
+  - Explicit env key or OpenAI-compatible: `node dist/cli.mjs auto-tag --env-key OPENROUTER_API_KEY --model <your-vision-model> --lang en`
+  - Keyless local Ollama: `node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang en`
+
+### Mode C · Pure Manual Queue (0 Quota · 0 API · 0 AI)
+Users who want zero AI involvement can click **Manual Queue** in Studio's tagging banner to step strictly through untagged memes inside the inline annotation drawer (`Ctrl+Enter` saves and advances to the next untagged sticker).
+
+## 3. Studio, Annotations & Packs
+- Open Studio: `open_studio()`
+- Fix meaning / rename: `update_sticker(name="...", new_name="...", category="...", keywords="...")`
+- Export / Import ZIP pack: `export_pack()` / `import_pack(path="...")`

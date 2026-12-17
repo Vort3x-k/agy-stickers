@@ -6,7 +6,7 @@ import path from 'node:path';
 import { PNG } from 'pngjs';
 import { StickerStore } from '../src/core/store.mjs';
 import { createMcpHandler } from '../src/mcp/server.mjs';
-import { runHookPayload } from '../src/hook/pre-invocation.mjs';
+import { runHookPayload, formatCompactLine } from '../src/hook/pre-invocation.mjs';
 
 function makePng(rgb) {
   const png = new PNG({ width: 32, height: 32 });
@@ -23,7 +23,9 @@ test('Zero-tool-call Hook (SessionStart + PreInvocation) and 1-step pick_sticker
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-hook-test-'));
   const artDir = path.join(dir, 'artifacts');
   const prevEnv = process.env.AGY_STICKERS_DATA;
+  const prevLang = process.env.AGY_STICKERS_LANG;
   process.env.AGY_STICKERS_DATA = dir;
+  process.env.AGY_STICKERS_LANG = 'zh';
 
   try {
     // 0. Brand-new fresh install auto-seeds 1 starter placeholder sticker (:快传你的图:) ONCE
@@ -126,6 +128,95 @@ test('Zero-tool-call Hook (SessionStart + PreInvocation) and 1-step pick_sticker
   } finally {
     if (prevEnv === undefined) delete process.env.AGY_STICKERS_DATA;
     else process.env.AGY_STICKERS_DATA = prevEnv;
+    if (prevLang === undefined) delete process.env.AGY_STICKERS_LANG;
+    else process.env.AGY_STICKERS_LANG = prevLang;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Zero-tool-call Hook adapts cleanly to English locale (starter seeding, palette, and cue decoding)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-hook-en-'));
+  const artDir = path.join(dir, 'artifacts');
+  const prevEnv = process.env.AGY_STICKERS_DATA;
+  const prevLang = process.env.AGY_STICKERS_LANG;
+  process.env.AGY_STICKERS_DATA = dir;
+  process.env.AGY_STICKERS_LANG = 'en';
+
+  try {
+    const starterStart = runHookPayload({
+      hookEventName: 'SessionStart',
+      conversationId: 'conv-en-starter',
+      artifactDirectoryPath: artDir,
+    });
+    const starterMsg = starterStart.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.match(starterMsg, /Starter Placeholder/);
+    assert.match(starterMsg, /Drop Memes/);
+    assert.match(starterMsg, /!\[\]\(file:\/\/\//);
+
+    const store = new StickerStore(dir);
+    store.deleteSticker('Drop Memes');
+    store.addStickersBatch([
+      { name: 'Confused Dog', category: 'Confused', keywords: 'why wtf huh skeptical dog', buffer: makePng([200, 120, 60]), annotated: true },
+      { name: 'Ship It', category: 'Approved', keywords: 'ok lgtm nice approved thumbs', buffer: makePng([60, 200, 120]), annotated: true },
+    ]);
+
+    const startRes = runHookPayload({
+      hookEventName: 'SessionStart',
+      conversationId: 'conv-en-1',
+      artifactDirectoryPath: artDir,
+    });
+    const startMsg = startRes.injectSteps[0].systemMessage.systemMessage;
+    assert.match(startMsg, /Instant Palette/);
+    assert.match(startMsg, /Confused Dog\(Confused\//);
+
+    const tokRes = runHookPayload({
+      hookEventName: 'PreInvocation',
+      invocationNum: 0,
+      conversationId: 'conv-en-1',
+      artifactDirectoryPath: artDir,
+      lastUserInput: 'Note: check :Ship It: looks great',
+    });
+    const tokMsg = tokRes.injectSteps[0].systemMessage.systemMessage;
+    assert.match(tokMsg, /Decoded User Cues/);
+    assert.match(tokMsg, /User cue :Ship It: -> \[Approved\]/);
+  } finally {
+    if (prevEnv === undefined) delete process.env.AGY_STICKERS_DATA;
+    else process.env.AGY_STICKERS_DATA = prevEnv;
+    if (prevLang === undefined) delete process.env.AGY_STICKERS_LANG;
+    else process.env.AGY_STICKERS_LANG = prevLang;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('formatCompactLine deduplicates keywords already present in name/category and keeps fallback keyword', () => {
+  const mediaDir = path.join(os.tmpdir(), 'agy-hook-fmt');
+  const lineZh = formatCompactLine(
+    mediaDir,
+    {
+      name: '白狗问号疑惑',
+      category: '疑惑思考',
+      keywords: '白狗 问号 疑惑 歪头 什么情况 啊 懵圈',
+      animated: true,
+      hash: 'a'.repeat(64),
+      ext: 'gif',
+    },
+    'zh',
+  );
+  // Redundant words covered by name/cat are filtered out, surfacing colloquial triggers instead
+  assert.match(lineZh, /白狗问号疑惑\(GIF·疑惑思考\/歪头\/什么情况\/啊\):/);
+
+  // Fallback keeps at least 1 keyword when every keyword overlaps name/category
+  const lineFallback = formatCompactLine(
+    mediaDir,
+    {
+      name: 'Confused Dog',
+      category: '疑惑思考',
+      keywords: 'confused dog',
+      animated: false,
+      hash: 'b'.repeat(64),
+      ext: 'png',
+    },
+    'en',
+  );
+  assert.match(lineFallback, /Confused Dog\(Confused\/confused\):/);
 });

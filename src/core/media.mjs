@@ -11,6 +11,8 @@ import {
   sampleAreaRGB,
 } from './dedup.mjs';
 
+const IS_LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
 // Crisp 5x7 bitmap font for contact-sheet cell numbers (#0-9, G, I, F, >)
 const FONT_5X7 = {
   '#': ['01010', '01010', '11111', '01010', '11111', '01010', '01010'],
@@ -37,8 +39,7 @@ function parseWebpHeader(buf) {
   if (buf.length < 30) return { width, height, animated };
   const chunk = buf.toString('ascii', 12, 16);
   if (chunk === 'VP8X' && buf.length >= 30) {
-    const flags = buf[20];
-    animated = Boolean(flags & 0x02);
+    animated = Boolean(buf[20] & 0x02);
     width = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
     height = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
   } else if (chunk === 'VP8 ' && buf.length >= 30) {
@@ -52,10 +53,74 @@ function parseWebpHeader(buf) {
   return { width, height, animated };
 }
 
-function decodeGifFrames(buf, maxSamples = 3) {
+function microSample64(rgba, w, h) {
+  const out = new Uint8Array(192);
+  let k = 0;
+  for (let gy = 0; gy < 8; gy++) {
+    const row = Math.min(h - 1, Math.floor(((gy + 0.5) * h) / 8)) * w;
+    for (let gx = 0; gx < 8; gx++) {
+      const p = (row + Math.min(w - 1, Math.floor(((gx + 0.5) * w) / 8))) << 2;
+      out[k++] = rgba[p];
+      out[k++] = rgba[p + 1];
+      out[k++] = rgba[p + 2];
+    }
+  }
+  return out;
+}
+
+function microMad64(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+function compositeGifFrame(reader, i, width, height, canvas, canvas32, prevCanvas, frameBuf, frame32, bgColor32, onFrame) {
+  const info = reader.frameInfo(i);
+  if (info.disposal === 3) prevCanvas.set(canvas);
+  const { x: x0, y: y0, width: fw, height: fh } = info;
+  const xEnd = Math.min(width, x0 + fw);
+  const yEnd = Math.min(height, y0 + fh);
+
+  if (fw === width && fh === height) frame32.fill(0);
+  else for (let y = y0; y < yEnd; y++) frame32.fill(0, y * width + x0, y * width + xEnd);
+
+  reader.decodeAndBlitFrameRGBA(i, frameBuf);
+  for (let y = y0; y < yEnd; y++) {
+    const row = y * width;
+    for (let x = x0; x < xEnd; x++) {
+      const p = row + x;
+      if (frameBuf[(p << 2) + 3] > 0) canvas32[p] = frame32[p];
+    }
+  }
+
+  onFrame(info);
+
+  if (info.disposal === 2) {
+    const clearVal = info.transparent_index === null || info.transparent_index < 0 ? bgColor32 : 0;
+    for (let y = y0; y < yEnd; y++) canvas32.fill(clearVal, y * width + x0, y * width + xEnd);
+  } else if (info.disposal === 3) {
+    canvas.set(prevCanvas);
+  }
+}
+
+function readGifGlobalBg32(buf) {
+  if (!IS_LE || buf.length < 16) return 0;
+  const packed = buf[10];
+  if ((packed & 0x80) === 0) return 0;
+  const gctSize = 1 << ((packed & 0x07) + 1);
+  const bgIdx = buf[11];
+  const off = 13 + bgIdx * 3;
+  if (bgIdx >= gctSize || off + 2 >= buf.length) return 0;
+  return (0xff000000 | (buf[off + 2] << 16) | (buf[off + 1] << 8) | buf[off]) >>> 0;
+}
+
+function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
   const reader = new GifReader(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
-  const width = reader.width;
-  const height = reader.height;
+  const { width, height } = reader;
+  if (width <= 0 || height <= 0 || width * height > 16_000_000) {
+    throw new Error('GIF dimensions exceed safety limit');
+  }
+  const bgColor32 = readGifGlobalBg32(buf);
   const count = reader.numFrames();
   let durationMs = 0;
   for (let i = 0; i < count; i++) {
@@ -63,21 +128,25 @@ function decodeGifFrames(buf, maxSamples = 3) {
     durationMs += (d > 0 ? d : 6) * 10;
   }
 
-  // For contact sheets (maxSamples > 1), sample up to 6 candidate timestamps across the cycle
-  // so buildContactSheet can pick the 3 maximally distinct motion phases (never repeating frame 0!).
+  const maxDenseProbes = width * height > 500_000 ? 6 : 12;
   let sampleIndices;
   if (maxSamples <= 1 || count <= 1) sampleIndices = [0];
-  else if (count <= maxSamples) sampleIndices = Array.from({ length: count }, (_, i) => i);
-  else {
-    const probes = Math.min(count, maxSamples >= 3 ? 6 : maxSamples);
-    const set = new Set();
-    for (let k = 0; k < probes; k++) {
-      set.add(Math.floor((k * count) / probes));
+  else if (count <= (densePeaks ? (width * height > 500_000 ? 6 : 16) : maxSamples)) {
+    sampleIndices = Array.from({ length: count }, (_, i) => i);
+  } else {
+    const probes = densePeaks ? Math.min(count, maxDenseProbes) : Math.min(count, maxSamples >= 3 ? 6 : maxSamples);
+    const set = new Set([0]);
+    for (let k = 1; k < probes; k++) {
+      set.add(
+        densePeaks
+          ? Math.min(count - 1, Math.round((k * (count - 1)) / probes))
+          : Math.floor((k * count) / probes),
+      );
     }
     sampleIndices = Array.from(set).sort((a, b) => a - b);
   }
 
-  const maxTarget = Math.max(...sampleIndices);
+  const maxTarget = densePeaks && count > 1 ? count - 1 : Math.max(...sampleIndices);
   const canvas = new Uint8Array(width * height * 4);
   const canvas32 = new Uint32Array(canvas.buffer);
   const prevCanvas = new Uint8Array(width * height * 4);
@@ -86,93 +155,128 @@ function decodeGifFrames(buf, maxSamples = 3) {
   const sampleSet = new Set(sampleIndices);
   const samples = [];
 
+  const collectAllSigs = densePeaks && count > 1;
+  const sigs = collectAllSigs ? new Array(count) : null;
+  const delays = collectAllSigs ? new Float64Array(count) : null;
+  const stepMads = collectAllSigs ? new Float64Array(count) : null;
+
   for (let i = 0; i <= maxTarget; i++) {
-    const info = reader.frameInfo(i);
-    if (info.disposal === 3) {
-      prevCanvas.set(canvas);
-    }
-    const x0 = info.x;
-    const y0 = info.y;
-    const fw = info.width;
-    const fh = info.height;
-    const xEnd = Math.min(width, x0 + fw);
-    const yEnd = Math.min(height, y0 + fh);
+    compositeGifFrame(reader, i, width, height, canvas, canvas32, prevCanvas, frameBuf, frame32, bgColor32, (info) => {
+      if (collectAllSigs) {
+        const sig = microSample64(canvas, width, height);
+        sigs[i] = sig;
+        const d = info.delay || 0;
+        delays[i] = (d > 0 ? d : 6) * 10;
+        stepMads[i] = i > 0 ? microMad64(sig, sigs[i - 1]) : 0;
+      }
+      if (sampleSet.has(i)) {
+        samples.push({
+          width,
+          height,
+          frameIdx: i,
+          stepMad: collectAllSigs ? stepMads[i] : 0,
+          dwellRatio: 1,
+          data: new Uint8Array(canvas),
+        });
+      }
+    });
+  }
 
-    // Clear only dirty sub-rect in frameBuf instead of full-frame fill when smaller
-    if (fw === width && fh === height) {
-      frame32.fill(0);
-    } else {
-      for (let y = y0; y < yEnd; y++) {
-        frame32.fill(0, y * width + x0, y * width + xEnd);
+  // Visual dwell mass: held shocked poses & text punchlines beat fleeting blurry whip-pans
+  if (collectAllSigs && sigs.length > 1) {
+    const refStep = Math.max(1, Math.floor(count / 48));
+    const refIndices = [];
+    for (let j = 0; j < count; j += refStep) refIndices.push(j);
+    const avgDelay = durationMs / count || 60;
+    const dwellRatios = new Float64Array(count);
+    const frameScores = new Array(count);
+
+    for (let i = 0; i < count; i++) {
+      let dwellMs = 0;
+      const si = sigs[i];
+      for (let r = 0; r < refIndices.length; r++) {
+        const j = refIndices[r];
+        if (microMad64(si, sigs[j]) < 5.0) dwellMs += delays[j] * refStep;
+      }
+      const ratio = Math.max(1, dwellMs / avgDelay);
+      dwellRatios[i] = ratio;
+      const diff0 = i > 0 ? microMad64(si, sigs[0]) : 0;
+      const blurPenalty = 1 / (1 + Math.max(0, stepMads[i] - 2.2) * 0.14);
+      frameScores[i] = {
+        idx: i,
+        diff0,
+        stepMad: stepMads[i],
+        dwellRatio: ratio,
+        score: diff0 * blurPenalty * Math.min(2.6, Math.sqrt(ratio)),
+      };
+    }
+
+    for (const s of samples) {
+      if (typeof s.frameIdx === 'number' && s.frameIdx >= 0 && s.frameIdx < count) {
+        s.dwellRatio = dwellRatios[s.frameIdx];
       }
     }
 
-    reader.decodeAndBlitFrameRGBA(i, frameBuf);
-    // Composite non-transparent pixels onto running canvas using 32-bit word copy
-    for (let y = y0; y < yEnd; y++) {
-      const row = y * width;
-      for (let x = x0; x < xEnd; x++) {
-        const p = row + x;
-        if (frameBuf[(p << 2) + 3] > 0) {
-          canvas32[p] = frame32[p];
+    // Second pass ONLY if top held climax spikes fell outside the 12 uniform probes
+    if (count > 16) {
+      const minGap = Math.max(2, Math.floor(count / 10));
+      const extras = [];
+      const sorted = frameScores
+        .slice(1)
+        .filter((s) => s && s.diff0 >= 3.5)
+        .sort((a, b) => b.score - a.score);
+      for (const cand of sorted) {
+        if (extras.length >= 4) break;
+        if (sampleSet.has(cand.idx) || extras.some((e) => Math.abs(e.idx - cand.idx) < minGap)) continue;
+        extras.push(cand);
+      }
+      if (extras.length > 0) {
+        const extraMeta = new Map(extras.map((e) => [e.idx, e]));
+        const extraMax = Math.max(...extraMeta.keys());
+        canvas32.fill(0);
+        prevCanvas.fill(0);
+        for (let i = 0; i <= extraMax; i++) {
+          compositeGifFrame(reader, i, width, height, canvas, canvas32, prevCanvas, frameBuf, frame32, bgColor32, () => {
+            const meta = extraMeta.get(i);
+            if (meta) {
+              samples.push({
+                width,
+                height,
+                frameIdx: i,
+                stepMad: meta.stepMad || 0,
+                dwellRatio: meta.dwellRatio || 1,
+                data: new Uint8Array(canvas),
+              });
+            }
+          });
         }
+        samples.sort((a, b) => (a.frameIdx ?? 0) - (b.frameIdx ?? 0));
       }
-    }
-    if (sampleSet.has(i)) {
-      samples.push({ width, height, data: new Uint8Array(canvas) });
-    }
-    if (info.disposal === 2) {
-      for (let y = y0; y < yEnd; y++) {
-        canvas32.fill(0, y * width + x0, y * width + xEnd);
-      }
-    } else if (info.disposal === 3) {
-      canvas.set(prevCanvas);
     }
   }
 
   return { width, height, animated: count > 1, frameCount: count, durationMs, samples };
 }
 
-export function decodeImageRGBA(buf, { maxGifSamples = 3 } = {}) {
+export function decodeImageRGBA(buf, { maxGifSamples = 3, densePeaks = false } = {}) {
   const ext = detectImageFormat(buf);
-  if (!ext) {
-    throw new Error('不支持的图片格式');
-  }
+  if (!ext) throw new Error('Unsupported image format');
   if (ext === 'png') {
     const parsed = PNG.sync.read(buf);
-    return {
-      ext,
-      width: parsed.width,
-      height: parsed.height,
-      animated: false,
-      samples: [{ width: parsed.width, height: parsed.height, data: parsed.data }],
-    };
+    return { ext, width: parsed.width, height: parsed.height, animated: false, samples: [{ width: parsed.width, height: parsed.height, data: parsed.data }] };
   }
   if (ext === 'jpg') {
     const parsed = jpeg.decode(buf, { useTArray: true, formatAsRGBA: true });
-    return {
-      ext,
-      width: parsed.width,
-      height: parsed.height,
-      animated: false,
-      samples: [{ width: parsed.width, height: parsed.height, data: parsed.data }],
-    };
+    return { ext, width: parsed.width, height: parsed.height, animated: false, samples: [{ width: parsed.width, height: parsed.height, data: parsed.data }] };
   }
-  if (ext === 'gif') {
-    const parsed = decodeGifFrames(buf, maxGifSamples);
-    return { ext, ...parsed };
-  }
-  if (ext === 'webp') {
-    const hdr = parseWebpHeader(buf);
-    return { ext, ...hdr, samples: [] };
-  }
-  throw new Error(`未知格式: ${ext}`);
+  if (ext === 'gif') return { ext, ...decodeGifFrames(buf, maxGifSamples, { densePeaks }) };
+  if (ext === 'webp') return { ext, ...parseWebpHeader(buf), samples: [] };
+  throw new Error(`Unknown image format: ${ext}`);
 }
 
 export function computeDHash(frame) {
   const rgb = sampleAreaRGB(frame, 9, 9);
   if (!rgb) return null;
-  const cols = 9;
   const gray = new Float64Array(81);
   let sumR = 0;
   let sumG = 0;
@@ -194,8 +298,8 @@ export function computeDHash(frame) {
   for (let y = 0; y < 8; y++) {
     for (let x = 0; x < 8; x++) {
       const pos = y * 8 + x;
-      const hb = gray[y * cols + x] > gray[y * cols + x + 1] ? 1 : 0;
-      const vb = gray[y * cols + x] > gray[(y + 1) * cols + x] ? 1 : 0;
+      const hb = gray[y * 9 + x] > gray[y * 9 + x + 1] ? 1 : 0;
+      const vb = gray[y * 9 + x] > gray[(y + 1) * 9 + x] ? 1 : 0;
       if (pos < 32) {
         hHi = ((hHi << 1) | hb) >>> 0;
         vHi = ((vHi << 1) | vb) >>> 0;
@@ -223,19 +327,16 @@ export function dHashDistance(a, b) {
   const pa = parseDHashWords(a);
   const pb = parseDHashWords(b);
   if (!pa || !pb) return 128;
-  // Color guard: distinct primary hue/brightness means distinct sticker even with similar outline
   if (pa.rgb && pb.rgb) {
-    const dr = Math.abs(pa.rgb[0] - pb.rgb[0]);
-    const dg = Math.abs(pa.rgb[1] - pb.rgb[1]);
-    const db = Math.abs(pa.rgb[2] - pb.rgb[2]);
-    if (dr + dg + db > 16) return 128;
+    const diff = Math.abs(pa.rgb[0] - pb.rgb[0]) + Math.abs(pa.rgb[1] - pb.rgb[1]) + Math.abs(pa.rgb[2] - pb.rgb[2]);
+    if (diff > 16) return 128;
   }
   return fastDHashDistance(pa, pb);
 }
 
 export function inspectImage(buf, { includeFingerprint = true, fullGifKeyframes = true } = {}) {
   const ext = detectImageFormat(buf);
-  if (!ext) throw new Error('仅支持 PNG、JPEG、GIF 或 WebP 图片');
+  if (!ext) throw new Error('Only PNG, JPEG, GIF, and WebP images are supported');
   try {
     const maxGifSamples = includeFingerprint && fullGifKeyframes ? 3 : 1;
     const decoded = decodeImageRGBA(buf, { maxGifSamples });
@@ -266,24 +367,27 @@ export function inspectImage(buf, { includeFingerprint = true, fullGifKeyframes 
       fingerprint,
     };
   } catch {
-    return {
-      ext,
-      width: 0,
-      height: 0,
-      animated: ext === 'gif',
-      frameCount: 1,
-      dhash: null,
-      fingerprint: null,
-    };
+    return { ext, width: 0, height: 0, animated: ext === 'gif', frameCount: 1, dhash: null, fingerprint: null };
   }
 }
 
-function fillRect(png, x0, y0, w, h, r, g, b, a = 255) {
-  const xEnd = Math.min(png.width, x0 + w);
-  const yEnd = Math.min(png.height, y0 + h);
-  for (let y = Math.max(0, y0); y < yEnd; y++) {
-    for (let x = Math.max(0, x0); x < xEnd; x++) {
-      const idx = (y * png.width + x) * 4;
+function fillRect(png, dst32, x0, y0, w, h, r, g, b, a = 255) {
+  const xs = Math.max(0, x0);
+  const ys = Math.max(0, y0);
+  const xe = Math.min(png.width, x0 + w);
+  const ye = Math.min(png.height, y0 + h);
+  if (xs >= xe || ys >= ye) return;
+  if (IS_LE && dst32) {
+    const px = ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
+    for (let y = ys; y < ye; y++) {
+      const row = y * png.width;
+      dst32.fill(px, row + xs, row + xe);
+    }
+    return;
+  }
+  for (let y = ys; y < ye; y++) {
+    for (let x = xs; x < xe; x++) {
+      const idx = (y * png.width + x) << 2;
       png.data[idx] = r;
       png.data[idx + 1] = g;
       png.data[idx + 2] = b;
@@ -292,14 +396,14 @@ function fillRect(png, x0, y0, w, h, r, g, b, a = 255) {
   }
 }
 
-function strokeRect(png, x0, y0, w, h, thickness, r, g, b) {
-  fillRect(png, x0, y0, w, thickness, r, g, b);
-  fillRect(png, x0, y0 + h - thickness, w, thickness, r, g, b);
-  fillRect(png, x0, y0, thickness, h, r, g, b);
-  fillRect(png, x0 + w - thickness, y0, thickness, h, r, g, b);
+function strokeRect(png, dst32, x0, y0, w, h, thickness, r, g, b) {
+  fillRect(png, dst32, x0, y0, w, thickness, r, g, b);
+  fillRect(png, dst32, x0, y0 + h - thickness, w, thickness, r, g, b);
+  fillRect(png, dst32, x0, y0, thickness, h, r, g, b);
+  fillRect(png, dst32, x0 + w - thickness, y0, thickness, h, r, g, b);
 }
 
-function drawBitmapText(png, text, x0, y0, scale, r, g, b) {
+function drawBitmapText(png, dst32, text, x0, y0, scale, r, g, b) {
   let cursorX = x0;
   for (const ch of text) {
     const glyph = FONT_5X7[ch];
@@ -310,9 +414,7 @@ function drawBitmapText(png, text, x0, y0, scale, r, g, b) {
     for (let row = 0; row < glyph.length; row++) {
       const line = glyph[row];
       for (let col = 0; col < line.length; col++) {
-        if (line[col] === '1') {
-          fillRect(png, cursorX + col * scale, y0 + row * scale, scale, scale, r, g, b);
-        }
+        if (line[col] === '1') fillRect(png, dst32, cursorX + col * scale, y0 + row * scale, scale, scale, r, g, b);
       }
     }
     cursorX += 6 * scale;
@@ -321,75 +423,120 @@ function drawBitmapText(png, text, x0, y0, scale, r, g, b) {
 
 function blitFittedFrame(png, frame, boxX, boxY, boxW, boxH) {
   if (!frame || !frame.width || !frame.height) return;
-  const scale = Math.min(boxW / frame.width, boxH / frame.height);
-  const dw = Math.max(1, Math.round(frame.width * scale));
-  const dh = Math.max(1, Math.round(frame.height * scale));
+  const fw = frame.width;
+  const fh = frame.height;
+  const src = frame.data;
+  const dst = png.data;
+  const pw = png.width;
+
+  const scale = Math.min(boxW / fw, boxH / fh);
+  const dw = Math.max(1, Math.round(fw * scale));
+  const dh = Math.max(1, Math.round(fh * scale));
   const ox = boxX + Math.floor((boxW - dw) / 2);
   const oy = boxY + Math.floor((boxH - dh) / 2);
 
+  // Precompute horizontal sampling indices & weights once per frame
+  const x0LUT = new Int32Array(dw);
+  const x1LUT = new Int32Array(dw);
+  const txLUT = new Float32Array(dw);
+  const maxX = fw - 1;
+  const maxY = fh - 1;
+  for (let x = 0; x < dw; x++) {
+    const fx = ((x + 0.5) * fw) / dw - 0.5;
+    const x0 = fx < 0 ? 0 : fx > maxX ? maxX : fx | 0;
+    const x1 = x0 < maxX ? x0 + 1 : maxX;
+    x0LUT[x] = x0 << 2;
+    x1LUT[x] = x1 << 2;
+    txLUT[x] = fx < 0 ? 0 : fx > maxX ? 0 : fx - x0;
+  }
+
+  const rowStride = fw << 2;
   for (let y = 0; y < dh; y++) {
-    const fy = ((y + 0.5) * frame.height) / dh - 0.5;
-    const y0 = Math.max(0, Math.min(frame.height - 1, Math.floor(fy)));
-    const y1 = Math.max(0, Math.min(frame.height - 1, y0 + 1));
-    const ty = Math.max(0, Math.min(1, fy - y0));
+    const fy = ((y + 0.5) * fh) / dh - 0.5;
+    const y0 = fy < 0 ? 0 : fy > maxY ? maxY : fy | 0;
+    const y1 = y0 < maxY ? y0 + 1 : maxY;
+    const ty = fy < 0 ? 0 : fy > maxY ? 0 : fy - y0;
+    const oneMinusTy = 1 - ty;
+    const r0 = y0 * rowStride;
+    const r1 = y1 * rowStride;
+    let dstIdx = ((oy + y) * pw + ox) << 2;
 
-    for (let x = 0; x < dw; x++) {
-      const fx = ((x + 0.5) * frame.width) / dw - 0.5;
-      const x0 = Math.max(0, Math.min(frame.width - 1, Math.floor(fx)));
-      const x1 = Math.max(0, Math.min(frame.width - 1, x0 + 1));
-      const tx = Math.max(0, Math.min(1, fx - x0));
-
-      const i00 = (y0 * frame.width + x0) * 4;
-      const i10 = (y0 * frame.width + x1) * 4;
-      const i01 = (y1 * frame.width + x0) * 4;
-      const i11 = (y1 * frame.width + x1) * 4;
-
-      const w00 = (1 - tx) * (1 - ty);
-      const w10 = tx * (1 - ty);
-      const w01 = (1 - tx) * ty;
+    for (let x = 0; x < dw; x++, dstIdx += 4) {
+      const tx = txLUT[x];
+      const oneMinusTx = 1 - tx;
+      const w00 = oneMinusTx * oneMinusTy;
+      const w10 = tx * oneMinusTy;
+      const w01 = oneMinusTx * ty;
       const w11 = tx * ty;
 
-      const sr =
-        frame.data[i00] * w00 +
-        frame.data[i10] * w10 +
-        frame.data[i01] * w01 +
-        frame.data[i11] * w11;
-      const sg =
-        frame.data[i00 + 1] * w00 +
-        frame.data[i10 + 1] * w10 +
-        frame.data[i01 + 1] * w01 +
-        frame.data[i11 + 1] * w11;
-      const sb =
-        frame.data[i00 + 2] * w00 +
-        frame.data[i10 + 2] * w10 +
-        frame.data[i01 + 2] * w01 +
-        frame.data[i11 + 2] * w11;
-      const sa =
-        (frame.data[i00 + 3] * w00 +
-          frame.data[i10 + 3] * w10 +
-          frame.data[i01 + 3] * w01 +
-          frame.data[i11 + 3] * w11) /
-        255;
+      const c0 = x0LUT[x];
+      const c1 = x1LUT[x];
+      const i00 = r0 + c0;
+      const i10 = r0 + c1;
+      const i01 = r1 + c0;
+      const i11 = r1 + c1;
 
-      const dstIdx = ((oy + y) * png.width + (ox + x)) * 4;
-      const inv = 1 - sa;
-      png.data[dstIdx] = Math.round(sr * sa + png.data[dstIdx] * inv);
-      png.data[dstIdx + 1] = Math.round(sg * sa + png.data[dstIdx + 1] * inv);
-      png.data[dstIdx + 2] = Math.round(sb * sa + png.data[dstIdx + 2] * inv);
-      png.data[dstIdx + 3] = 255;
+      const a00 = src[i00 + 3];
+      const a10 = src[i10 + 3];
+      const a01 = src[i01 + 3];
+      const a11 = src[i11 + 3];
+
+      if (a00 === 255 && a10 === 255 && a01 === 255 && a11 === 255) {
+        const sr = src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11;
+        const sg = src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11;
+        const sb = src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11;
+        dst[dstIdx] = (sr + 0.5) | 0;
+        dst[dstIdx + 1] = (sg + 0.5) | 0;
+        dst[dstIdx + 2] = (sb + 0.5) | 0;
+        dst[dstIdx + 3] = 255;
+      } else {
+        // Premultiplied-alpha bilinear composite avoids dark/colored halo bleed from transparent RGB bytes
+        const f00 = w00 * a00;
+        const f10 = w10 * a10;
+        const f01 = w01 * a01;
+        const f11 = w11 * a11;
+        const aSum = f00 + f10 + f01 + f11;
+        if (aSum > 0) {
+          const inv = 1 - aSum / 255;
+          const pr = (src[i00] * f00 + src[i10] * f10 + src[i01] * f01 + src[i11] * f11) / 255;
+          const pg = (src[i00 + 1] * f00 + src[i10 + 1] * f10 + src[i01 + 1] * f01 + src[i11 + 1] * f11) / 255;
+          const pb = (src[i00 + 2] * f00 + src[i10 + 2] * f10 + src[i01 + 2] * f01 + src[i11 + 2] * f11) / 255;
+          dst[dstIdx] = (pr + dst[dstIdx] * inv + 0.5) | 0;
+          dst[dstIdx + 1] = (pg + dst[dstIdx + 1] * inv + 0.5) | 0;
+          dst[dstIdx + 2] = (pb + dst[dstIdx + 2] * inv + 0.5) | 0;
+        }
+        dst[dstIdx + 3] = 255;
+      }
     }
   }
 }
 
-function fillCheckerboard(png, x0, y0, w, h, tile = 10) {
-  const xEnd = Math.min(png.width, x0 + w);
-  const yEnd = Math.min(png.height, y0 + h);
-  for (let y = Math.max(0, y0); y < yEnd; y++) {
+function fillCheckerboard(png, dst32, x0, y0, w, h, tile = 10) {
+  const xs = Math.max(0, x0);
+  const ys = Math.max(0, y0);
+  const xe = Math.min(png.width, x0 + w);
+  const ye = Math.min(png.height, y0 + h);
+  if (IS_LE && dst32) {
+    // Neutral slate checkerboard (#ECEFF3 / #DCE1E8) keeps both white & dark text legible
+    const cEven = (0xff000000 | (242 << 16) | (238 << 8) | 236) >>> 0;
+    const cOdd = (0xff000000 | (226 << 16) | (222 << 8) | 220) >>> 0;
+    for (let y = ys; y < ye; y++) {
+      const ty = Math.floor((y - y0) / tile);
+      const row = y * png.width;
+      for (let x = xs; x < xe; ) {
+        const tx = Math.floor((x - x0) / tile);
+        const spanEnd = Math.min(xe, x0 + (tx + 1) * tile);
+        dst32.fill(((ty + tx) & 1) === 0 ? cEven : cOdd, row + x, row + spanEnd);
+        x = spanEnd;
+      }
+    }
+    return;
+  }
+  for (let y = ys; y < ye; y++) {
     const ty = Math.floor((y - y0) / tile);
-    for (let x = Math.max(0, x0); x < xEnd; x++) {
-      const even = ((ty + Math.floor((x - x0) / tile)) & 1) === 0;
+    for (let x = xs; x < xe; x++) {
+      const v = ((ty + Math.floor((x - x0) / tile)) & 1) === 0 ? 236 : 220;
       const idx = (y * png.width + x) << 2;
-      const v = even ? 236 : 220; // Neutral slate checkerboard (#ECEFF3 / #DCE1E8) keeps white text & dark ink both legible!
       png.data[idx] = v;
       png.data[idx + 1] = v + 2;
       png.data[idx + 2] = v + 6;
@@ -398,52 +545,75 @@ function fillCheckerboard(png, x0, y0, w, h, tile = 10) {
   }
 }
 
-function selectDiverseMotionFrames(samples, maxOut = 3) {
+function selectDiverseMotionFrames(samples, maxOut = 4) {
   if (!samples || samples.length <= 1) return { frames: samples || [], hasMotion: false };
   const grids = samples.map((fr) => computeAreaGrid16(fr));
-  // Measure pairwise frame difference relative to frame 0
-  let maxDiffFrom0 = 0;
+  const quality = samples.map((fr) => {
+    const sm = Number(fr.stepMad || 0);
+    const dwell = Math.max(1, Number(fr.dwellRatio || 1));
+    return (1 / (1 + Math.max(0, sm - 2.2) * 0.14)) * Math.min(2.6, Math.sqrt(dwell));
+  });
+
+  // Same-GIF frames need no ±1px crop shift search (9x faster comparison!)
+  let maxRawDiffFrom0 = 0;
   let bestSecond = 1;
+  let bestSecondScore = -1;
   for (let i = 1; i < samples.length; i++) {
-    const m = compareGridPair(grids[0], grids[i]);
-    const diff = m.globalRgbMad + m.peakBlockMad * 0.5;
-    if (diff > maxDiffFrom0) {
-      maxDiffFrom0 = diff;
+    const m = compareGridPair(grids[0], grids[i], { shiftRange: 0 });
+    const rawDiff = m.globalRgbMad + m.peakBlockMad * 0.5;
+    if (rawDiff > maxRawDiffFrom0) maxRawDiffFrom0 = rawDiff;
+    const weighted = rawDiff * quality[i];
+    if (weighted > bestSecondScore) {
+      bestSecondScore = weighted;
       bestSecond = i;
     }
   }
-  // Collapse visually-static pseudo-GIFs (e.g. 2-frame identical stickers) to 1 large crisp frame!
-  if (maxDiffFrom0 < 4.5) {
-    return { frames: [samples[0]], hasMotion: false };
-  }
-  if (samples.length === 2 || maxOut <= 2) {
-    return { frames: [samples[0], samples[bestSecond]], hasMotion: true };
-  }
-  // Pick 3rd frame maximizing minimum distance to BOTH frame 0 and bestSecond
-  let bestThird = -1;
-  let bestThirdScore = -1;
-  for (let i = 1; i < samples.length; i++) {
-    if (i === bestSecond) continue;
-    const d0 = compareGridPair(grids[0], grids[i]);
-    const d1 = compareGridPair(grids[bestSecond], grids[i]);
-    const s = Math.min(d0.globalRgbMad + d0.peakBlockMad * 0.4, d1.globalRgbMad + d1.peakBlockMad * 0.4);
-    if (s > bestThirdScore) {
-      bestThirdScore = s;
-      bestThird = i;
+  if (maxRawDiffFrom0 < 4.5) return { frames: [samples[0]], hasMotion: false };
+
+  const chosen = [0, bestSecond];
+  const targetCount = Math.min(maxOut, samples.length);
+  while (chosen.length < targetCount) {
+    let bestIdx = -1;
+    let bestScore = -1;
+    let bestRawMin = 0;
+    for (let i = 1; i < samples.length; i++) {
+      if (chosen.includes(i)) continue;
+      let minRaw = Infinity;
+      for (const c of chosen) {
+        const d = compareGridPair(grids[c], grids[i], { shiftRange: 0 });
+        const dist = d.globalRgbMad + d.peakBlockMad * 0.4;
+        if (dist < minRaw) minRaw = dist;
+      }
+      const score = minRaw * quality[i];
+      if (score > bestScore) {
+        bestScore = score;
+        bestRawMin = minRaw;
+        bestIdx = i;
+      }
     }
+    if (bestIdx === -1 || bestRawMin < 3.6) break;
+    chosen.push(bestIdx);
   }
-  const chosenIdx = bestThird !== -1 && bestThirdScore >= 4.0
-    ? [0, bestSecond, bestThird].sort((a, b) => a - b)
-    : [0, bestSecond].sort((a, b) => a - b);
-  return { frames: chosenIdx.map((i) => samples[i]), hasMotion: true };
+
+  chosen.sort((a, b) => a - b);
+  return { frames: chosen.map((i) => samples[i]), hasMotion: true };
+}
+
+function drawFilmSlot(png, dst32, fr, fi, sx, sy, slotW, slotH, opts) {
+  fillCheckerboard(png, dst32, sx, sy, slotW, slotH, opts.tile);
+  strokeRect(png, dst32, sx, sy, slotW, slotH, 1, 148, 163, 184);
+  blitFittedFrame(png, fr, sx + opts.padX, sy + opts.padTop, slotW - opts.padX * 2, slotH - opts.padTop - opts.padX);
+  fillRect(png, dst32, sx + 2, sy + 2, opts.pillW, opts.pillH, 15, 23, 42, 255);
+  drawBitmapText(png, dst32, `F${fi + 1}`, sx + opts.pillTextX, sy + opts.pillTextY, 1, 248, 250, 252);
+  if (opts.drawArrow) {
+    drawBitmapText(png, dst32, '>', sx + slotW + 2, sy + Math.floor((slotH - opts.arrowOff) / 2), 2, 244, 63, 94);
+  }
 }
 
 /**
  * Stitches up to 16 stickers into a high-clarity numbered contact-sheet PNG.
- * True motion GIFs render inside a cinema filmstrip with sprocket holes, explicit
- * F1 -> F2 -> F3 peak-motion frame tags and coral arrows so vision models NEVER
- * miscount one moving subject (e.g. a rotating question mark) as 3 separate objects!
- * Visually-static pseudo-GIFs automatically collapse to 1 full-size crisp frame.
+ * True motion GIFs render inside a cinema filmstrip (2x2 quad or 1x3 strip) with F1..F4 pills;
+ * visually-static pseudo-GIFs collapse to 1 full-size crisp frame.
  */
 export function buildContactSheet(entries, { cellSize = 280, cols = 4, pad = 16 } = {}) {
   const sheetItems = [];
@@ -451,23 +621,24 @@ export function buildContactSheet(entries, { cellSize = 280, cols = 4, pad = 16 
 
   for (const entry of entries) {
     try {
-      const decoded = decodeImageRGBA(entry.buffer, { maxGifSamples: 3 });
+      const decoded = decodeImageRGBA(entry.buffer, { maxGifSamples: 4, densePeaks: true });
       if (decoded.samples.length > 0) {
+        const aspect = decoded.height > 0 ? decoded.width / decoded.height : 1;
+        const maxFrames = aspect >= 0.72 ? 4 : 3;
         const motion = decoded.animated
-          ? selectDiverseMotionFrames(decoded.samples, 3)
+          ? selectDiverseMotionFrames(decoded.samples, maxFrames)
           : { frames: [decoded.samples[0]], hasMotion: false };
+        decoded.samples = motion.frames;
         sheetItems.push({ ...entry, decoded, displayFrames: motion.frames, hasMotion: motion.hasMotion });
-      } else {
+      } else if (detectImageFormat(entry.buffer) === 'webp') {
         directItems.push(entry);
       }
     } catch {
-      directItems.push(entry);
+      if (detectImageFormat(entry.buffer) === 'webp') directItems.push(entry);
     }
   }
 
-  if (sheetItems.length === 0) {
-    return { pngBuffer: null, sheetItems: [], directItems };
-  }
+  if (sheetItems.length === 0) return { pngBuffer: null, sheetItems: [], directItems };
 
   const actualCols = Math.min(cols, sheetItems.length);
   const rows = Math.ceil(sheetItems.length / actualCols);
@@ -478,28 +649,26 @@ export function buildContactSheet(entries, { cellSize = 280, cols = 4, pad = 16 
   const height = pad + rows * (cellH + pad);
 
   const png = new PNG({ width, height });
-  fillRect(png, 0, 0, width, height, 241, 245, 249, 255);
+  const dst32 =
+    IS_LE && png.data.byteOffset % 4 === 0
+      ? new Uint32Array(png.data.buffer, png.data.byteOffset, png.data.byteLength >> 2)
+      : null;
+  fillRect(png, dst32, 0, 0, width, height, 241, 245, 249, 255);
 
   sheetItems.forEach((item, idx) => {
     const num = idx + 1;
     item.cellNumber = num;
-    const col = idx % actualCols;
-    const row = Math.floor(idx / actualCols);
-    const x0 = pad + col * (cellW + pad);
-    const y0 = pad + row * (cellH + pad);
+    const x0 = pad + (idx % actualCols) * (cellW + pad);
+    const y0 = pad + Math.floor(idx / actualCols) * (cellH + pad);
 
-    fillRect(png, x0, y0, cellW, cellH, 255, 255, 255, 255);
-    strokeRect(png, x0, y0, cellW, cellH, 2, 203, 213, 225);
+    fillRect(png, dst32, x0, y0, cellW, cellH, 255, 255, 255, 255);
+    strokeRect(png, dst32, x0, y0, cellW, cellH, 2, 203, 213, 225);
+    fillRect(png, dst32, x0 + 2, y0 + 2, cellW - 4, headerH - 2, 248, 250, 252, 255);
+    fillRect(png, dst32, x0 + 2, y0 + headerH, cellW - 4, 1, 226, 232, 240, 255);
 
-    // Header strip
-    fillRect(png, x0 + 2, y0 + 2, cellW - 4, headerH - 2, 248, 250, 252, 255);
-    fillRect(png, x0 + 2, y0 + headerH, cellW - 4, 1, 226, 232, 240, 255);
-
-    // Blue badge for #N
     const label = `#${num}`;
-    const badgeW = label.length * 18 + 14;
-    fillRect(png, x0 + 8, y0 + 6, badgeW, 26, 37, 99, 235, 255);
-    drawBitmapText(png, label, x0 + 15, y0 + 9, 3, 255, 255, 255);
+    fillRect(png, dst32, x0 + 8, y0 + 6, label.length * 18 + 14, 26, 37, 99, 235, 255);
+    drawBitmapText(png, dst32, label, x0 + 15, y0 + 9, 3, 255, 255, 255);
 
     const frames = item.displayFrames || item.decoded.samples;
     const isAnim = Boolean(item.hasMotion && frames.length > 1);
@@ -509,50 +678,46 @@ export function buildContactSheet(entries, { cellSize = 280, cols = 4, pad = 16 
     const imgH = cellH - headerH - 16;
 
     if (isAnim) {
-      // Pink GIF + F1>F2>F3 sequence badge so model instantly sees ONE animated sticker!
-      const seqLabel = frames.length === 2 ? 'GIF 1>2' : 'GIF 1>2>3';
-      const gifW = seqLabel.length * 12 + 16;
-      fillRect(png, x0 + cellW - gifW - 8, y0 + 7, gifW, 24, 219, 39, 119, 255);
-      drawBitmapText(png, seqLabel, x0 + cellW - gifW, y0 + 12, 2, 255, 255, 255);
+      const seqLabel = frames.length >= 4 ? 'GIF 1>2>3>4' : frames.length === 3 ? 'GIF 1>2>3' : 'GIF 1>2';
+      const gifW = seqLabel.length * 12 + 12;
+      fillRect(png, dst32, x0 + cellW - gifW - 8, y0 + 7, gifW, 24, 219, 39, 119, 255);
+      drawBitmapText(png, dst32, seqLabel, x0 + cellW - gifW - 2, y0 + 12, 2, 255, 255, 255);
 
-      // Dark cinema filmstrip body with top/bottom white sprocket perforations
-      fillRect(png, imgX, imgY, imgW, imgH, 30, 41, 59, 255);
+      fillRect(png, dst32, imgX, imgY, imgW, imgH, 30, 41, 59, 255);
       for (let sx = imgX + 8; sx < imgX + imgW - 10; sx += 18) {
-        fillRect(png, sx, imgY + 4, 8, 6, 226, 232, 240, 255);
-        fillRect(png, sx, imgY + imgH - 10, 8, 6, 226, 232, 240, 255);
+        fillRect(png, dst32, sx, imgY + 4, 8, 6, 226, 232, 240, 255);
+        fillRect(png, dst32, sx, imgY + imgH - 10, 8, 6, 226, 232, 240, 255);
       }
 
-      const arrowGap = 14;
       const innerX = imgX + 6;
       const innerY = imgY + 14;
       const innerW = imgW - 12;
       const innerH = imgH - 28;
-      const slotW = Math.floor((innerW - arrowGap * (frames.length - 1)) / frames.length);
 
-      frames.forEach((fr, fi) => {
-        const sx = innerX + fi * (slotW + arrowGap);
-        fillCheckerboard(png, sx, innerY, slotW, innerH, 8);
-        strokeRect(png, sx, innerY, slotW, innerH, 1, 148, 163, 184);
-        blitFittedFrame(png, fr, sx + 2, innerY + 18, slotW - 4, innerH - 20);
-
-        // Explicit F1 / F2 / F3 timestamp pill in top-left of each frame
-        const fTag = `F${fi + 1}`;
-        fillRect(png, sx + 2, innerY + 2, 26, 15, 15, 23, 42, 255);
-        drawBitmapText(png, fTag, sx + 5, innerY + 6, 1, 248, 250, 252);
-
-        // Bright coral ">" progression arrow between consecutive timestamps
-        if (fi < frames.length - 1) {
-          const ax = sx + slotW + 2;
-          const ay = innerY + Math.floor((innerH - 14) / 2);
-          drawBitmapText(png, '>', ax, ay, 2, 244, 63, 94);
-        }
-      });
+      if (frames.length === 4) {
+        const slotW = Math.floor((innerW - 12) / 2);
+        const slotH = Math.floor((innerH - 6) / 2);
+        frames.forEach((fr, fi) => {
+          const fc = fi % 2;
+          drawFilmSlot(png, dst32, fr, fi, innerX + fc * (slotW + 12), innerY + Math.floor(fi / 2) * (slotH + 6), slotW, slotH, {
+            tile: 6, padX: 1, padTop: 1, pillW: 20, pillH: 12, pillTextX: 4, pillTextY: 5, arrowOff: 12, drawArrow: fc === 0,
+          });
+        });
+      } else {
+        const slotW = Math.floor((innerW - 14 * (frames.length - 1)) / frames.length);
+        frames.forEach((fr, fi) => {
+          drawFilmSlot(png, dst32, fr, fi, innerX + fi * (slotW + 14), innerY, slotW, innerH, {
+            tile: 8, padX: 2, padTop: 18, pillW: 26, pillH: 15, pillTextX: 5, pillTextY: 6, arrowOff: 14, drawArrow: fi < frames.length - 1,
+          });
+        });
+      }
     } else {
-      fillCheckerboard(png, imgX, imgY, imgW, imgH, 10);
+      fillCheckerboard(png, dst32, imgX, imgY, imgW, imgH, 10);
       blitFittedFrame(png, frames[0], imgX + 4, imgY + 4, imgW - 8, imgH - 8);
     }
   });
 
-  const pngBuffer = PNG.sync.write(png, { colorType: 6 });
+  // Fully opaque contact sheet -> 24-bit RGB lossless PNG (Paeth filter + level 6: fast & ~14% smaller than RGBA!)
+  const pngBuffer = PNG.sync.write(png, { colorType: 2, inputHasAlpha: true, filterType: 4, deflateLevel: 6 });
   return { pngBuffer, sheetItems, directItems };
 }

@@ -46,11 +46,11 @@ test('safeUnzipLimited aborts oversized ZIP bombs and path-traversal entries bef
   );
   assert.throws(
     () => safeUnzipLimited(bigZip, { maxTotalBytes: 8192, maxEntryBytes: 8192 }),
-    /超过单图大小限制|超出安全限制/,
+    /exceeds per-image size limit|exceeds safety limit/,
   );
 
   const traversalZip = Buffer.from(
     zipSync({ '../evil.png': strToU8('nope') }, { level: 0 }),
   );
-  assert.throws(() => safeUnzipLimited(traversalZip), /非法压缩包路径/);
+  assert.throws(() => safeUnzipLimited(traversalZip), /Invalid archive path/);
 });

@@ -1,3 +1,5 @@
+import { categoryLabel, normalizeCategoryKey } from './i18n.mjs';
+
 const INDEX_CACHE = new WeakMap();
 
 function extractBigrams(str) {
@@ -28,7 +30,9 @@ function getSearchIndex(stickers) {
   for (let i = 0; i < n; i++) {
     const s = stickers[i];
     const nameL = (s.name || '').toLowerCase();
-    const catL = (s.category || '').toLowerCase();
+    const catKey = s.category || '日常反应';
+    const catEn = categoryLabel(catKey, 'en').toLowerCase();
+    const catL = `${catKey.toLowerCase()}${catEn && catEn !== catKey.toLowerCase() ? ` ${catEn}` : ''}`;
     const kwL = (s.keywords || '').toLowerCase();
     const combined = `${nameL} ${catL} ${kwL}`;
     const isPending = Boolean(s.pendingTag);
@@ -93,13 +97,16 @@ export function searchStickers(
 ) {
   const cap = Math.max(1, Math.min(30, Number(limit) || 15));
   const index = getSearchIndex(stickers);
-  const catFilter = String(category || '').trim().toLowerCase();
+  const rawCat = String(category || '').trim();
+  const catFilter = rawCat ? normalizeCategoryKey(rawCat).toLowerCase() : '';
+  const rawCatL = rawCat.toLowerCase();
+  const matchesCat = (r) => !catFilter || r.catL.includes(catFilter) || r.catL.includes(rawCatL);
   const q = String(query || '').trim().toLowerCase();
 
   if (!q) {
     let pool = includePending ? index.rows : index.defaultOrder;
     if (catFilter) {
-      pool = pool.filter((r) => r.catL.includes(catFilter));
+      pool = pool.filter(matchesCat);
     }
     const top = pool.slice(0, cap).map((r) => compactSticker(r.sticker, formatReply));
     return {
@@ -134,7 +141,7 @@ export function searchStickers(
   const scored = [];
   const evaluateRow = (r) => {
     if (!includePending && r.isPending) return;
-    if (catFilter && !r.catL.includes(catFilter)) return;
+    if (catFilter && !matchesCat(r)) return;
 
     let score = 0;
     if (q === r.nameL) score += 140;

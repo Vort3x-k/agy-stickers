@@ -13,6 +13,7 @@ const INCLUDE = [
   'hooks.json',
   'LICENSE',
   'README.md',
+  'README.en.md',
   'assets',
   'rules',
   'skills',
@@ -37,7 +38,9 @@ function addPath(rel) {
   } else {
     const zipKey = path.posix.join(prefix, rel.replace(/\\/g, '/'));
     const bytes = fs.readFileSync(abs);
-    files[zipKey] = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const u8 = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const mode = zipKey.endsWith('.sh') ? 0o100755 : 0o100644;
+    files[zipKey] = [u8, { os: 3, attrs: mode << 16 }];
   }
 }
 
@@ -46,11 +49,8 @@ for (const item of INCLUDE) addPath(item);
 const mcpTemplate = path.join(ROOT, 'assets', 'mcp.template.json');
 if (fs.existsSync(mcpTemplate)) {
   const bytes = fs.readFileSync(mcpTemplate);
-  files[path.posix.join(prefix, 'mcp_config.json')] = new Uint8Array(
-    bytes.buffer,
-    bytes.byteOffset,
-    bytes.byteLength,
-  );
+  const u8 = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  files[path.posix.join(prefix, 'mcp_config.json')] = [u8, { os: 3, attrs: 0o100644 << 16 }];
 }
 
 const outDir = path.join(ROOT, 'release');

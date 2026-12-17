@@ -141,14 +141,14 @@ export function decodeGridBase64(b64) {
  *   - peakBlockMad & peakBlockChroma: worst 4x4 local patch divergence (catches caption/face edits!)
  *   - outlierRatio: fraction of pixels with strong localized contrast change (|dR|+|dG|+|dB| > 55)
  */
-export function compareGridPair(gridA, gridB) {
+export function compareGridPair(gridA, gridB, { shiftRange = 1 } = {}) {
   let best = null;
   const blockSum = new Float32Array(16);
   const blockChroma = new Float32Array(16);
   const blockCnt = new Uint16Array(16);
 
-  for (let dy = -1; dy <= 1; dy++) {
-    for (let dx = -1; dx <= 1; dx++) {
+  for (let dy = -shiftRange; dy <= shiftRange; dy++) {
+    for (let dx = -shiftRange; dx <= shiftRange; dx++) {
       blockSum.fill(0);
       blockChroma.fill(0);
       blockCnt.fill(0);
@@ -405,9 +405,9 @@ export class DedupIndex {
         if (fastDHashDistance(cand._parsedDHash, existing._parsedDHash) > maxDist) continue;
       }
       let verdict = verifyDuplicateFingerprints(cand, existing, this.thresholds);
-      // Lazy 3-keyframe upgrade: ONLY when two animated GIFs actually match on frame 0!
+      // Lazy 3-keyframe upgrade: when two animated GIFs match on frame 0 OR one side was already upgraded
       if (
-        verdict.duplicate &&
+        (verdict.duplicate || verdict.reason === 'gif_keyframe_count_mismatch') &&
         candAnim &&
         upgradeGifFp &&
         (!cand.fullKeyframes || !existing.fullKeyframes)

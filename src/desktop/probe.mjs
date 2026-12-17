@@ -60,7 +60,7 @@ export function findAntigravityAsar(explicitTarget) {
       return fs.realpathSync(cand);
     }
   }
-  throw new Error('未自动找到 Antigravity 的 app.asar，请通过 --target 参数指定安装目录或 app.asar 路径');
+  throw new Error('Could not locate Antigravity app.asar automatically; pass --target <install-dir-or-asar-path>');
 }
 
 export function probeAsarCompatibility(archiveBuf) {
@@ -68,7 +68,7 @@ export function probeAsarCompatibility(archiveBuf) {
   const pkg = JSON.parse(pkgRaw);
   const mainEntry = String(pkg.main || '').replace(/^\.\//, '');
   if (pkg.name !== 'antigravity' || !mainEntry) {
-    return { compatible: false, reason: '目标 app.asar 不是标准的 Antigravity 桌面包' };
+    return { compatible: false, reason: 'Target app.asar is not a standard Antigravity desktop bundle' };
   }
 
   const mainBuf = readAsarFile(archiveBuf, mainEntry);
@@ -77,17 +77,17 @@ export function probeAsarCompatibility(archiveBuf) {
   try {
     preloadBuf = readAsarFile(archiveBuf, preloadEntry);
   } catch {
-    return { compatible: false, reason: `找不到预加载脚本入口 ${preloadEntry}` };
+    return { compatible: false, reason: `Preload entrypoint not found: ${preloadEntry}` };
   }
 
   const mainText = mainBuf.toString('utf8');
   const preloadText = preloadBuf.toString('utf8');
 
   if (!/require\(\s*['"]electron['"]\s*\)/.test(mainText)) {
-    return { compatible: false, reason: '主进程入口未检测到 Electron 模块引用' };
+    return { compatible: false, reason: 'Electron module import not detected in main entrypoint' };
   }
   if (!preloadText.includes('ipcRenderer')) {
-    return { compatible: false, reason: '预加载脚本未检测到 ipcRenderer 接口' };
+    return { compatible: false, reason: 'ipcRenderer interface not detected in preload script' };
   }
 
   const mainPatched = mainText.includes(MAIN_BEGIN.trim()) && mainText.includes(MAIN_END.trim());

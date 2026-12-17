@@ -1,7 +1,7 @@
 {
   "name": "agy-stickers",
-  "version": "1.0.0",
-  "description": "Zero-image-token personal sticker studio and MCP App plugin for Antigravity, with zero-tool-call instant palette hooks, zero-API-key cinema-filmstrip vision tagging, 4-stage pixel cross-verification dedup, and optional desktop UI enhancement.",
+  "version": "1.1.0",
+  "description": "Local-first bilingual (EN/ZH) personal meme & sticker studio and MCP App for Antigravity, with zero-tool-call instant palette hooks, 16-in-1 filmstrip vision tagging (built-in, zero-disk BYOK, or pure manual), 4-stage pixel dedup, and optional desktop UI enhancement.",
   "author": "Vort3x",
   "type": "module",
   "license": "MIT",

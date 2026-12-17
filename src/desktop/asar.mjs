@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
  */
 export function parseAsar(archiveBuf) {
   if (!Buffer.isBuffer(archiveBuf) || archiveBuf.length < 16) {
-    throw new Error('无效的 ASAR 归档文件');
+    throw new Error('Invalid ASAR archive buffer');
   }
   const pickleSize = archiveBuf.readUInt32LE(0);
   const headerSize = archiveBuf.readUInt32LE(4);
@@ -14,11 +14,11 @@ export function parseAsar(archiveBuf) {
   const jsonLen = archiveBuf.readUInt32LE(12);
 
   if (pickleSize !== 4 || headerPadded + 4 !== headerSize) {
-    throw new Error('ASAR 文件头结构校验失败');
+    throw new Error('ASAR header structure validation failed');
   }
   const payloadOffset = 8 + headerSize;
   if (16 + jsonLen > payloadOffset || payloadOffset > archiveBuf.length) {
-    throw new Error('ASAR 文件头长度越界');
+    throw new Error('ASAR header length out of bounds');
   }
 
   const tree = JSON.parse(archiveBuf.subarray(16, 16 + jsonLen).toString('utf8'));
@@ -49,12 +49,12 @@ export function readAsarFile(archiveBuf, relPath) {
   const { tree, payload } = parseAsar(archiveBuf);
   const entry = locateAsarEntry(tree, relPath);
   if (!entry) {
-    throw new Error(`ASAR 中不存在文件: ${relPath}`);
+    throw new Error(`File not found in ASAR: ${relPath}`);
   }
   const start = Number(entry.offset);
   const end = start + Number(entry.size);
   if (start < 0 || end > payload.length) {
-    throw new Error(`ASAR 条目偏移越界: ${relPath}`);
+    throw new Error(`ASAR entry offset out of bounds: ${relPath}`);
   }
   return Buffer.from(payload.subarray(start, end));
 }
@@ -77,7 +77,7 @@ function recomputeIntegrity(entry, dataBuf) {
   if (!entry.integrity) return;
   const info = entry.integrity;
   if (info.algorithm !== 'SHA256' || !Number.isInteger(info.blockSize) || info.blockSize <= 0) {
-    throw new Error(`不支持的 ASAR 完整性格式: ${info.algorithm}`);
+    throw new Error(`Unsupported ASAR integrity algorithm: ${info.algorithm}`);
   }
   const blocks = [];
   for (let i = 0; i < dataBuf.length; i += info.blockSize) {
@@ -98,7 +98,7 @@ export function patchAsarFiles(archiveBuf, replacements) {
   for (const [relPath, newBuf] of Object.entries(replacements || {})) {
     const entry = locateAsarEntry(tree, relPath);
     if (!entry) {
-      throw new Error(`ASAR 中找不到目标入口: ${relPath}`);
+      throw new Error(`Target entry not found in ASAR: ${relPath}`);
     }
     const start = Number(entry.offset);
     const end = start + Number(entry.size);
@@ -121,7 +121,7 @@ export function patchAsarFiles(archiveBuf, replacements) {
   let cursor = 0;
   for (const ch of ordered) {
     if (ch.start < cursor || ch.end > payload.length) {
-      throw new Error('ASAR 文件替换区间重叠或越界');
+      throw new Error('ASAR file replacement ranges overlap or exceed payload');
     }
     chunks.push(payload.subarray(cursor, ch.start));
     chunks.push(ch.data);
@@ -139,7 +139,7 @@ export function patchAsarFiles(archiveBuf, replacements) {
       if (start >= ch.end) {
         delta += ch.data.length - (ch.end - ch.start);
       } else if (start < ch.end && end > ch.start && entry !== ch.entry) {
-        throw new Error('ASAR 条目共享同一数据区间，安全中止');
+        throw new Error('ASAR entries share the same data range; aborting safely');
       }
     }
     entry.offset = String(start + delta);

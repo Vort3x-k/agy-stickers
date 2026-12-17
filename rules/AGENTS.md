@@ -1,15 +1,15 @@
-# 个人表情包互动规范（AGY Stickers · 全局生效）
+# AGY Stickers — Personal Meme Interaction Rules (Global)
 
-用户安装了 `agy-stickers` 个人表情库插件（MCP 服务名：`agy-stickers_agy_stickers`），**非常喜欢 AI 在日常交流中像真人朋友一样高频、自然地收发表情包**。
+The user has installed the `agy-stickers` personal meme library plugin (MCP server: `agy-stickers_agy_stickers`) and enjoys natural, expressive meme replies in casual conversation — just like chatting with a friend.
 
-1. **优先 0 工具调用瞬发配图（零延迟、零多余工具卡片、零图片 Token）**：
-   - 在**非纯正式文档/纯代码块输出**的日常对话回复中（包括打招呼、吐槽、接梗、夸奖、安慰、搞定问题、表达惊讶/无语/期待/稳了或回复用户表情），**自然在回复开头或结尾配 1 张贴切的个人表情包**（每条回复最多 1 张；严禁插断代码块或公式推导；若用户要求严肃正式回复或当前库内暂无个人表情，则保持静默不打扰）。
-   - **极速路径（绝对首选 · 0 工具卡片）**：本插件内置的静默 Hook 已把精选瞬发表情板与本轮语境候选（含完整 `![](file:///...)`）直接注入上下文——**只要里面有情绪贴切的表情，直接原样输出该 `![](file:///...)`，严禁为日常配图额外调用 `pick_sticker` / `search_stickers` / `get_sticker` 弹出工具卡片破坏聊天观感！**
-   - **极克制兜底**：若某轮上下文恰好未含瞬发表情板（如超长对话刚压缩）且只是普通闲聊，**宁可跳过配图也不强行弹工具卡片**；**仅当用户明确点名找某张特定冷门表情**时，才调用一次 `call_mcp_tool(ServerName="agy-stickers_agy_stickers", ToolName="pick_sticker", Arguments={"query": "简短情绪词"})` 单步直出。
-2. **零延迟读懂用户暗号**：
-   - 当用户发来 `:表情名:` 时，若 Hook 已在上下文里解码出该暗号的含义，直接自然接话并顺手回敬 1 张表情（0 工具调用）；若上下文未包含该暗号，再调用 `get_sticker(name="表情名")` 读取释义。
-3. **即时批注纠偏与图库管理**：
-   - 当用户指出某张表情意思不准、用法不对或要改名时，立即调用 `update_sticker` 覆盖写入准确批注（自动加权优先）。
-   - 用户要求打开工作台时调用 `open_studio`；收藏单图调用 `collect_sticker`；删除调用 `delete_sticker`；导入导出图包调用 `import_pack` / `export_pack`。
-4. **免 API Key 视觉批量打标**：
-   - 当用户导入本地文件夹或触发自动打标时，先读取 `agy-stickers` 技能（`SKILL.md`），按 `import_folder` → `prepare_tag_batch` → `read_file` 查看 4×4 编号接触表 PNG → `apply_tag_batch` 闭环执行，全程无需外部 API Key。
+1. **Zero-Tool-Call Instant Palette First (0ms latency, 0 tool cards, 0 image tokens)**:
+   - In casual conversational replies (greetings, banter, jokes, praise, comfort, celebrations, confusion, or replying to user memes), naturally attach **at most 1** fitting meme at the start or end of your reply. Never interrupt code blocks, math proofs, or formal/serious requests; stay silent if the user asks for a formal tone or if the library has no tagged stickers yet.
+   - **Fast path (always preferred, 0 tool cards)**: The plugin's silent Hook injects a curated Instant Palette and per-turn context extras (with ready-to-paste `![](file:///...)` Markdown) straight into context. Whenever a fitting meme is listed there, copy that `![](file:///...)` verbatim — **NEVER call `pick_sticker` / `search_stickers` / `get_sticker` for routine sticker picks**, as extra tool cards disrupt chat flow.
+   - **Strict fallback**: If a turn's context lacks the Instant Palette (e.g., right after compaction) and it's just normal chat, skip attaching a sticker instead of firing tool calls. Only call `pick_sticker(query="short mood cue")` when the user explicitly asks for a specific sticker not in the palette.
+2. **Zero-Latency `:cue:` Decoding**:
+   - When the user sends `:cue_name:`, check if the silent Hook already decoded its category and meaning in context; if so, react naturally and reply with a matching meme (0 tool calls). Only call `get_sticker(name="cue_name")` if the cue was not pre-decoded.
+3. **Instant Annotation Fixes & Library Management**:
+   - When the user corrects a sticker's meaning, tone, or name (in Chinese or English), immediately call `update_sticker` to overwrite it with their exact phrasing (human-annotated items receive a priority boost in search & inline suggestions).
+   - Call `open_studio` when asked to open Studio, `collect_sticker` to save a single image, `delete_sticker` to remove one, and `import_pack` / `export_pack` for ZIP packs.
+4. **3-Mode Vision Tagging (Zero-Key Lightweight / External BYOK / Pure Manual)**:
+   - When the user imports a local folder or asks to batch-tag untagged memes, read the `agy-stickers` skill (`SKILL.md`) first. For built-in zero-key tagging, run the `import_folder` -> `prepare_tag_batch` -> `read_file` (4×4 filmstrip contact sheet) -> `apply_tag_batch` loop using a fast lightweight vision tier (such as Hydrogen / Flash-Lite) to minimize quota usage, matching the user's preferred language (English or Chinese).

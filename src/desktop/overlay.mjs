@@ -1,20 +1,20 @@
 import { PRELOAD_BEGIN, PRELOAD_END } from './probe.mjs';
 import { COLLOQUIAL_SYNONYMS, matchInlineSuggestionsCore } from '../core/suggest.mjs';
+import { CATEGORY_MAP } from '../core/i18n.mjs';
 
 /**
  * Shadow-DOM-isolated Antigravity Desktop UI Enhancer:
- * - 100% style-isolated popover & inline type-to-suggest dock (compatible with stock & custom UI themes)
- * - Live host luminance sampling for native obsidian/porcelain frosted glass look
- * - WeChat-style inline type-to-suggest popup ("按 ↓ 键选择表情" + `:colon` autocomplete, IME-safe, anti-code-spam)
- * - Alt+E global toggle, arrow-key navigation, 132px floating live GIF hover stage, pinned favorites & random dice
+ * - Style-isolated popover & inline type-to-suggest dock (compatible with stock & custom themes)
+ * - Live host luminance sampling, bilingual EN/ZH UI synced with Studio, Alt+E quick picker
  * - Scoped 136px borderless, caption-free AI sticker rendering + live animated user bubble GIFs
  */
 export function buildPreloadOverlaySnippet() {
   const serializedRules = COLLOQUIAL_SYNONYMS.map(
     (r) => `{ match: ${r.match.toString()}, expand: ${JSON.stringify(r.expand)} }`,
   ).join(',\n      ');
+  const catEnJson = JSON.stringify(Object.fromEntries(CATEGORY_MAP.map((c) => [c.key, c.en])));
 
-  const body = `(() => {
+  const body = `;(() => {
   try {
     const { ipcRenderer } = require('electron');
     if (!ipcRenderer || globalThis.__agyStickersOverlayReady) return;
@@ -23,7 +23,58 @@ export function buildPreloadOverlaySnippet() {
     const INLINE_RULES = [
       ${serializedRules}
     ];
+    const CAT_EN = Object.assign(Object.create(null), ${catEnJson});
     const matchInlineSuggestionsCore = ${matchInlineSuggestionsCore.toString()};
+
+    const OV_TEXT = {
+      en: {
+        searchPlaceholder: 'Search memes... (↑↓←→ + Enter)',
+        diceTitle: 'Pick a random meme',
+        suggestToggleTitle: 'Type-to-suggest popup while typing (press ↓ to pick)',
+        suggestOn: 'Suggest: ON',
+        suggestOff: 'Suggest: OFF',
+        closeTitle: 'Dismiss (Esc)',
+        hintColonFocus: '<b>← →</b> Switch · <b>Enter</b> Complete · Esc Cancel',
+        hintPhraseFocus: '<b>← →</b> Switch · <b>Enter</b> Append · <b>Shift+Enter</b> Replace',
+        hintColonIdle: 'Press <b>"↓"</b> or <b>Tab</b> to complete',
+        hintPhraseIdle: 'Press <b>"↓"</b> to pick a meme',
+        matchTrigger: (tr) => 'Match "' + tr + '"',
+        clickOrDown: 'Click or press ↓',
+        tileActionTitle: (name) => ':' + name + ': (Click to append / Shift+Click to replace)',
+        tabAll: 'All',
+        tabPinned: '★ Pinned',
+        footCount: (n) => n + (n === 1 ? ' meme' : ' memes'),
+        emptyGrid: 'No matching memes · Import from sidebar Studio',
+        composerTitle: 'AGY Stickers (Alt+E)',
+        composerAria: 'AGY Stickers',
+      },
+      zh: {
+        searchPlaceholder: '搜索个人表情… (↑↓←→ + Enter)',
+        diceTitle: '随机来一张',
+        suggestToggleTitle: '打字时自动弹出表情联想（按 ↓ 键选图）',
+        suggestOn: '打字联想: 开',
+        suggestOff: '打字联想: 关',
+        closeTitle: '忽略 (Esc)',
+        hintColonFocus: '<b>← →</b> 切换 · <b>Enter</b> 补全 · Esc 取消',
+        hintPhraseFocus: '<b>← →</b> 切换 · <b>Enter</b> 追加 · <b>Shift+Enter</b> 替换',
+        hintColonIdle: '按 <b>"↓"</b> 或 <b>Tab</b> 补全表情',
+        hintPhraseIdle: '按 <b>"↓"</b> 键选择表情',
+        matchTrigger: (tr) => '匹配「' + tr + '」',
+        clickOrDown: '点击或按 ↓ 选用',
+        tileActionTitle: (name) => ':' + name + ':（点击追加 / Shift+点击替换）',
+        tabAll: '全部',
+        tabPinned: '★ 常用',
+        footCount: (n) => '共 ' + n + ' 张',
+        emptyGrid: '暂无匹配表情 · 可在侧边栏导入',
+        composerTitle: 'AGY Stickers 个人表情库 (Alt+E)',
+        composerAria: 'AGY Stickers 个人表情库',
+      },
+    };
+
+    let prefLang = 'auto';
+    const activeLang = () => (prefLang === 'zh' || prefLang === 'en' ? prefLang : String(navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+    const ot = () => OV_TEXT[activeLang()] || OV_TEXT.en;
+    const catLabel = (cat) => (activeLang() === 'zh' ? cat : (CAT_EN[cat] || cat));
 
     let stickers = [];
     let byName = new Map();
@@ -44,11 +95,8 @@ export function buildPreloadOverlaySnippet() {
     let focusIndex = 0;
     let currentFiltered = [];
 
-    // Inline type-to-suggest state
     let suggestEnabled = true;
-    try {
-      if (localStorage.getItem('agy-stickers-inline-suggest') === '0') suggestEnabled = false;
-    } catch {}
+    try { if (localStorage.getItem('agy-stickers-inline-suggest') === '0') suggestEnabled = false; } catch {}
     let isComposing = false;
     let suggestTimer = null;
     let suggestResult = null;
@@ -62,14 +110,26 @@ export function buildPreloadOverlaySnippet() {
       '<path d="M15 20.5V16a1.5 1.5 0 0 1 1.5-1.5h4"/>' +
       '<circle cx="9.2" cy="10.2" r="1" fill="currentColor" stroke="none"/>' +
       '<circle cx="14.8" cy="10.2" r="1" fill="currentColor" stroke="none"/>' +
-      '<path d="M9.2 13.6c1 1.4 3.6 1.4 4.6 0"/>' +
-      '</svg>';
-
+      '<path d="M9.2 13.6c1 1.4 3.6 1.4 4.6 0"/></svg>';
     const ICON_DICE =
       '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.1" fill="currentColor" stroke="none"/></svg>';
-
     const ICON_STAR =
       '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+
+    const EDITOR_SEL = '[data-lexical-editor="true"][contenteditable="true"], [role="textbox"][contenteditable="true"]';
+    const findComposerEditor = (override = null) =>
+      override || document.querySelector(EDITOR_SEL) || document.querySelector('[contenteditable="true"]');
+    const readEditorText = (ed) => (ed ? (ed.innerText || ed.textContent || '').replace(/\\u200B/g, '') : '');
+    const applyThemeClass = (el, dark) => {
+      el.classList.toggle('dark', dark);
+      el.classList.toggle('light', !dark);
+    };
+
+    function putMediaCache(key, url, cap = 460) {
+      if (!url) return;
+      if (mediaCache.size > cap) mediaCache.delete(mediaCache.keys().next().value);
+      mediaCache.set(key, url);
+    }
 
     async function fetchMedia(s) {
       const key = s.hash + '.' + s.ext;
@@ -79,13 +139,7 @@ export function buildPreloadOverlaySnippet() {
         .invoke('agy-stickers:media', { hash: s.hash, ext: s.ext })
         .then((url) => {
           inflight.delete(key);
-          if (url) {
-            if (mediaCache.size > 420) {
-              const first = mediaCache.keys().next().value;
-              mediaCache.delete(first);
-            }
-            mediaCache.set(key, url);
-          }
+          putMediaCache(key, url, 420);
           return url;
         })
         .catch(() => {
@@ -99,27 +153,17 @@ export function buildPreloadOverlaySnippet() {
     async function prefetchMediaBatch(items) {
       const missing = [];
       const seen = new Set();
-      for (let i = 0; i < items.length; i++) {
-        const s = items[i];
+      for (const s of items) {
         const key = s.hash + '.' + s.ext;
         if (mediaCache.has(key) || seen.has(key)) continue;
         seen.add(key);
         missing.push({ hash: s.hash, ext: s.ext });
       }
-      if (missing.length === 0) return;
       for (let i = 0; i < missing.length; i += 32) {
-        const chunk = missing.slice(i, i + 32);
         try {
-          const map = await ipcRenderer.invoke('agy-stickers:media-batch', { items: chunk });
+          const map = await ipcRenderer.invoke('agy-stickers:media-batch', { items: missing.slice(i, i + 32) });
           if (map && typeof map === 'object') {
-            for (const [k, url] of Object.entries(map)) {
-              if (!url) continue;
-              if (mediaCache.size > 480) {
-                const first = mediaCache.keys().next().value;
-                mediaCache.delete(first);
-              }
-              mediaCache.set(k, url);
-            }
+            for (const [k, url] of Object.entries(map)) putMediaCache(k, url, 480);
           }
         } catch {
           break;
@@ -129,51 +173,60 @@ export function buildPreloadOverlaySnippet() {
 
     function detectHostDarkMode() {
       try {
-        const probeNodes = [
-          document.querySelector('.agy-sheet'),
-          document.body,
-          document.documentElement,
-        ].filter(Boolean);
-        for (const el of probeNodes) {
-          const bg = getComputedStyle(el).backgroundColor || '';
-          const m = bg.match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/);
-          if (m) {
-            const alpha = m[4] !== undefined ? parseFloat(m[4]) : 1;
-            if (alpha > 0.15) {
-              const lum = 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
-              return lum < 140;
-            }
+        for (const el of [document.querySelector('.agy-sheet'), document.body, document.documentElement].filter(Boolean)) {
+          const m = (getComputedStyle(el).backgroundColor || '').match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/);
+          if (m && (m[4] === undefined || parseFloat(m[4]) > 0.15)) {
+            return 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]) < 140;
           }
         }
         const bCls = document.body?.classList;
         const hCls = document.documentElement?.classList;
         if (bCls?.contains('theme-light') && !bCls?.contains('dark')) return false;
-        if (bCls?.contains('dark') || bCls?.contains('theme-dark') || bCls?.contains('dark-theme') || hCls?.contains('dark')) {
-          return true;
-        }
-        const fg = getComputedStyle(document.body).color || '';
-        const fm = fg.match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/);
-        if (fm) {
-          const flum = 0.299 * Number(fm[1]) + 0.587 * Number(fm[2]) + 0.114 * Number(fm[3]);
-          return flum > 145;
-        }
+        if (bCls?.contains('dark') || bCls?.contains('theme-dark') || bCls?.contains('dark-theme') || hCls?.contains('dark')) return true;
+        const fm = (getComputedStyle(document.body).color || '').match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/);
+        if (fm) return 0.299 * Number(fm[1]) + 0.587 * Number(fm[2]) + 0.114 * Number(fm[3]) > 145;
       } catch {}
       return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ?? true;
     }
 
-    function computeSuggestions(rawText) {
-      return matchInlineSuggestionsCore(rawText, stickers, INLINE_RULES, 5);
+    function syncOverlayLocale() {
+      const L = ot();
+      if (popEl) {
+        const searchEl = popEl.querySelector('.search');
+        if (searchEl) searchEl.placeholder = L.searchPlaceholder;
+        const diceEl = popEl.querySelector('.dice');
+        if (diceEl) diceEl.title = L.diceTitle;
+        const toggleBtn = popEl.querySelector('.foot-toggle');
+        if (toggleBtn) {
+          toggleBtn.title = L.suggestToggleTitle;
+          toggleBtn.textContent = suggestEnabled ? L.suggestOn : L.suggestOff;
+          toggleBtn.classList.toggle('on', suggestEnabled);
+        }
+      }
+      const closeEl = suggestEl?.querySelector('.sg-close');
+      if (closeEl) closeEl.title = L.closeTitle;
+      for (const btn of document.querySelectorAll('.agy-stk-composer-btn')) {
+        btn.title = L.composerTitle;
+        btn.setAttribute('aria-label', L.composerAria);
+      }
     }
 
     async function refreshList() {
       try {
-        const list = await ipcRenderer.invoke('agy-stickers:list');
+        const [list, prefs] = await Promise.all([
+          ipcRenderer.invoke('agy-stickers:list'),
+          ipcRenderer.invoke('agy-stickers:prefs').catch(() => null),
+        ]);
+        if (prefs && typeof prefs.lang === 'string') {
+          prefLang = prefs.lang === 'zh' || prefs.lang === 'en' ? prefs.lang : 'auto';
+        }
+        syncOverlayLocale();
         if (!Array.isArray(list)) return;
-        for (let i = 0; i < list.length; i++) {
-          const s = list[i];
+        for (const s of list) {
+          const enCat = (CAT_EN[s.category] || '').toLowerCase();
           s._nameL = (s.name || '').toLowerCase();
           s._kwL = (s.keywords || '').toLowerCase();
-          s._catL = (s.category || '').toLowerCase();
+          s._catL = (s.category || '').toLowerCase() + (enCat ? ' ' + enCat : '');
           s._hay = s._nameL + ' ' + s._catL + ' ' + s._kwL;
           s._boost = (s.annotated ? 18 : 0) + (s.pinned ? 14 : 0) + Math.min(8, s.useCount || 0);
         }
@@ -183,6 +236,7 @@ export function buildPreloadOverlaySnippet() {
         tagStickerMediaCards(document);
         scanUserBubbles(document);
         if (isOpen) renderGrid();
+        if (suggestResult) renderSuggestionDock();
       } catch {}
     }
 
@@ -190,86 +244,39 @@ export function buildPreloadOverlaySnippet() {
       if (document.getElementById('agy-stickers-scoped-css')) return;
       const style = document.createElement('style');
       style.id = 'agy-stickers-scoped-css';
-      const imgMatch = [
-        '[data-carousel-media-src*="agy-stickers/media/"] img',
-        '[data-carousel-media-src*="agy-stickers%2Fmedia%2F"] img',
-        '[data-carousel-media-src*="agy-stickers\\\\\\\\media\\\\\\\\"] img',
-        '[data-agy-sticker="1"] img',
-        'img[src*="/agy-stickers/media/"]',
-        'img[src*="agy-stickers%2Fmedia%2F"]',
-        'img[alt^="agy-stickers:"]',
-      ].join(', ');
-      const cardHas = [
+      const carouselSels = [
         '[data-carousel-media-src*="agy-stickers/media/"]',
         '[data-carousel-media-src*="agy-stickers%2Fmedia%2F"]',
         '[data-carousel-media-src*="agy-stickers\\\\\\\\media\\\\\\\\"]',
+      ];
+      const cardHas = [
+        ...carouselSels,
         'img[src*="/agy-stickers/media/"]',
         'img[src*="agy-stickers%2Fmedia%2F"]',
         'img[alt^="agy-stickers:"]',
       ];
+      const imgMatch = [...carouselSels.map((s) => s + ' img'), '[data-agy-sticker="1"] img', ...cardHas.slice(3)].join(', ');
       const frameSel = [
         '[data-agy-sticker="1"]',
         '[data-agy-sticker="1"] [data-testid="media-card-frame"]',
         '[data-agy-sticker="1"] [data-carousel-media-src]',
         ...cardHas.map((s) => '[data-testid="media-card-frame"]:has(' + s + ')'),
         ...cardHas.map((s) => '.group\\\\/media:has(' + s + ')'),
-        '[data-carousel-media-src*="agy-stickers/media/"]',
-        '[data-carousel-media-src*="agy-stickers%2Fmedia%2F"]',
-        '[data-carousel-media-src*="agy-stickers\\\\\\\\media\\\\\\\\"]',
+        ...carouselSels,
       ].join(', ');
-      const captionHideSel = [
+      const hideSel = [
         '[data-agy-sticker="1"] > [data-testid="media-card-frame"] ~ div',
         ...cardHas.map((s) => '.group\\\\/media:has(' + s + ') > [data-testid="media-card-frame"] ~ div'),
-      ].join(', ');
-      const menuHideSel = [
         '[data-agy-sticker="1"] [data-testid="media-overflow-menu"]',
         ...cardHas.map((s) => '.group\\\\/media:has(' + s + ') [data-testid="media-overflow-menu"]'),
       ].join(', ');
+
       style.textContent = [
-        imgMatch + ' {',
-        '  max-width: 136px !important;',
-        '  max-height: 136px !important;',
-        '  width: auto !important;',
-        '  height: auto !important;',
-        '  object-fit: contain !important;',
-        '  border-radius: 10px !important;',
-        '  border: none !important;',
-        '  box-shadow: none !important;',
-        '  background: transparent !important;',
-        '  display: inline-block !important;',
-        '  margin: 2px 0 !important;',
-        '  filter: drop-shadow(0 3px 8px rgba(0,0,0,0.16));',
-        '}',
-        frameSel + ' {',
-        '  width: fit-content !important;',
-        '  max-width: fit-content !important;',
-        '  border: none !important;',
-        '  background: transparent !important;',
-        '  box-shadow: none !important;',
-        '  padding: 0 !important;',
-        '  overflow: visible !important;',
-        '}',
-        captionHideSel + ', ' + menuHideSel + ' {',
-        '  display: none !important;',
-        '}',
-        '.agy-stk-bubble-img {',
-        '  display: inline-block;',
-        '  vertical-align: middle;',
-        '  max-width: 72px;',
-        '  max-height: 72px;',
-        '  border-radius: 8px;',
-        '  margin: 0 3px;',
-        '  object-fit: contain;',
-        '  filter: drop-shadow(0 2px 6px rgba(0,0,0,0.15));',
-        '}',
-        '.agy-stk-composer-btn {',
-        '  display: inline-flex; align-items: center; justify-content: center;',
-        '  flex: 0 0 auto; pointer-events: auto;',
-        '  width: 28px; height: 28px; margin: 0 2px; padding: 0;',
-        '  border-radius: 9999px; border: none;',
-        '  background: transparent; color: var(--muted-foreground, inherit); cursor: pointer;',
-        '  opacity: 0.82; transition: opacity .14s, background .14s, transform .14s, color .14s;',
-        '}',
+        imgMatch + ' { max-width: 136px !important; max-height: 136px !important; width: auto !important; height: auto !important; object-fit: contain !important; border-radius: 10px !important; border: none !important; box-shadow: none !important; background: transparent !important; display: inline-block !important; margin: 2px 0 !important; filter: drop-shadow(0 3px 8px rgba(0,0,0,0.16)); }',
+        frameSel + ' { width: fit-content !important; max-width: fit-content !important; border: none !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; overflow: visible !important; }',
+        hideSel + ' { display: none !important; }',
+        '.agy-stk-bubble-img { display: inline-block; vertical-align: middle; max-width: 72px; max-height: 72px; border-radius: 8px; margin: 0 3px; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.15)); }',
+        '.agy-stk-composer-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; pointer-events: auto; width: 28px; height: 28px; margin: 0 2px; padding: 0; border-radius: 9999px; border: none; background: transparent; color: var(--muted-foreground, inherit); cursor: pointer; opacity: 0.82; transition: opacity .14s, background .14s, transform .14s, color .14s; }',
         '.agy-stk-composer-btn:hover { opacity: 1; color: var(--foreground, inherit); background: rgba(128,128,128,0.16); transform: scale(1.06); }',
         '.agy-stk-composer-btn:active { transform: scale(0.92); }',
       ].join('\\n');
@@ -285,64 +292,34 @@ export function buildPreloadOverlaySnippet() {
       try {
         const dt = new DataTransfer();
         dt.setData('text/plain', text);
-        const evt = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
-        if (!editor.dispatchEvent(evt)) return;
+        if (!editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))) return;
       } catch {}
-      try {
-        document.execCommand('insertText', false, text);
-      } catch {}
-    }
-
-    function insertTokenIntoComposer(token, editorOverride = null) {
-      const editor =
-        editorOverride ||
-        document.querySelector('[data-lexical-editor="true"][contenteditable="true"]') ||
-        document.querySelector('[role="textbox"][contenteditable="true"]') ||
-        document.querySelector('[contenteditable="true"]');
-      pasteTextIntoEditor(editor, token);
+      try { document.execCommand('insertText', false, text); } catch {}
     }
 
     function applySuggestedSticker(sticker, { replacePhrase = false } = {}) {
-      const editor =
-        suggestEditor ||
-        document.querySelector('[data-lexical-editor="true"][contenteditable="true"]') ||
-        document.querySelector('[role="textbox"][contenteditable="true"]');
+      const editor = findComposerEditor(suggestEditor);
       const token = ':' + sticker.name + ':';
       const curResult = suggestResult;
       hideSuggestions();
-      if (!editor) {
-        insertTokenIntoComposer(token);
-        return;
-      }
+      if (!editor) return pasteTextIntoEditor(null, token);
       editor.focus();
 
+      let payload = token;
       if (curResult && curResult.mode === 'colon' && curResult.replaceLen > 0) {
         try {
           const sel = window.getSelection();
           if (sel && sel.rangeCount > 0 && typeof sel.modify === 'function') {
-            for (let i = 0; i < curResult.replaceLen; i++) {
-              sel.modify('extend', 'backward', 'character');
-            }
+            for (let i = 0; i < curResult.replaceLen; i++) sel.modify('extend', 'backward', 'character');
           }
         } catch {}
-        pasteTextIntoEditor(editor, token);
-        setTimeout(() => updateDraftPreview(editor), 45);
-        return;
+      } else if (replacePhrase && curResult && curResult.replaceLen > 0) {
+        try { document.execCommand('selectAll', false, null); } catch {}
+      } else {
+        const raw = readEditorText(editor);
+        payload = (raw.length > 0 && !/\\s$/.test(raw) ? ' ' : '') + token;
       }
-
-      if (replacePhrase && curResult && curResult.replaceLen > 0) {
-        try {
-          document.execCommand('selectAll', false, null);
-        } catch {}
-        pasteTextIntoEditor(editor, token);
-        setTimeout(() => updateDraftPreview(editor), 45);
-        return;
-      }
-
-      // Default for natural phrase: keep user's text and neatly append " :表情名:"
-      const raw = (editor.innerText || editor.textContent || '').replace(/\\u200B/g, '');
-      const prefix = raw.length > 0 && !/\\s$/.test(raw) ? ' ' : '';
-      pasteTextIntoEditor(editor, prefix + token);
+      pasteTextIntoEditor(editor, payload);
       setTimeout(() => updateDraftPreview(editor), 45);
     }
 
@@ -362,32 +339,20 @@ export function buildPreloadOverlaySnippet() {
         '.draft-chip img { width: 34px; height: 34px; object-fit: contain; border-radius: 6px; }',
         '.wrap.open { display: flex; align-items: flex-end; gap: 10px; animation: agyPop .18s cubic-bezier(0.34,1.56,0.64,1); }',
         '.suggest-dock.open { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px 11px; border-radius: 15px; border: 1px solid var(--bd); background: var(--bg); color: var(--fg); backdrop-filter: blur(26px) saturate(165%); -webkit-backdrop-filter: blur(26px) saturate(165%); box-shadow: var(--sh); max-width: 410px; animation: agyPop .16s cubic-bezier(0.34,1.56,0.64,1); }',
-        '.panel {',
-        '  width: 368px; max-height: 432px; display: flex; flex-direction: column; overflow: hidden;',
-        '  border-radius: 16px; border: 1px solid var(--bd);',
-        '  background: var(--bg); color: var(--fg);',
-        '  backdrop-filter: blur(26px) saturate(165%); -webkit-backdrop-filter: blur(26px) saturate(165%);',
-        '  box-shadow: var(--sh);',
-        '}',
-        '.dark {',
-        '  --bg: rgba(18, 21, 30, 0.86); --elev: rgba(255,255,255,0.07); --fg: #f4f4f5; --sub: #a1a1aa;',
-        '  --bd: rgba(255,255,255,0.13); --accent: #f25c3b; --sh: 0 22px 54px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.09);',
-        '}',
-        '.light {',
-        '  --bg: rgba(252, 250, 247, 0.90); --elev: rgba(24,24,27,0.055); --fg: #18181b; --sub: #71717a;',
-        '  --bd: rgba(24,24,27,0.12); --accent: #ea580c; --sh: 0 18px 46px rgba(15,23,42,0.16), inset 0 1px 0 rgba(255,255,255,0.75);',
-        '}',
-        '.head { padding: 10px 10px 8px; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--bd); }',
-        '.search { flex: 1; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--bd); background: var(--elev); color: var(--fg); font-size: 12.5px; outline: none; font-family: inherit; }',
+        '.panel { width: 368px; max-height: 432px; display: flex; flex-direction: column; overflow: hidden; border-radius: 16px; border: 1px solid var(--bd); background: var(--bg); color: var(--fg); backdrop-filter: blur(26px) saturate(165%); -webkit-backdrop-filter: blur(26px) saturate(165%); box-shadow: var(--sh); }',
+        '.dark { --bg: rgba(18, 21, 30, 0.86); --elev: rgba(255,255,255,0.07); --fg: #f4f4f5; --sub: #a1a1aa; --bd: rgba(255,255,255,0.13); --accent: #f25c3b; --sh: 0 22px 54px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.09); }',
+        '.light { --bg: rgba(252, 250, 247, 0.90); --elev: rgba(24,24,27,0.055); --fg: #18181b; --sub: #71717a; --bd: rgba(24,24,27,0.12); --accent: #ea580c; --sh: 0 18px 46px rgba(15,23,42,0.16), inset 0 1px 0 rgba(255,255,255,0.75); }',
+        '.head { flex: none; padding: 10px 10px 8px; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--bd); }',
+        '.search { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--bd); background: var(--elev); color: var(--fg); font-size: 12.5px; outline: none; font-family: inherit; }',
         '.search:focus { border-color: var(--accent); }',
-        '.dice { width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--bd); background: var(--elev); color: var(--fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }',
+        '.dice { flex: none; width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--bd); background: var(--elev); color: var(--fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }',
         '.dice:hover { border-color: var(--accent); color: var(--accent); }',
-        '.cats { display: flex; gap: 5px; padding: 7px 10px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--bd); }',
+        '.cats { flex: none; display: flex; align-items: center; gap: 5px; padding: 7px 10px; min-height: 36px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--bd); }',
         '.cats::-webkit-scrollbar { display: none; }',
-        '.cat { flex: none; padding: 3px 9px; border-radius: 999px; border: 1px solid transparent; background: var(--elev); color: var(--sub); font-size: 11px; font-weight: 600; cursor: pointer; font-family: inherit; }',
+        '.cat { flex: none; padding: 4px 9px; line-height: 1.2; white-space: nowrap; border-radius: 999px; border: 1px solid transparent; background: var(--elev); color: var(--sub); font-size: 11px; font-weight: 600; cursor: pointer; font-family: inherit; }',
         '.cat:hover { color: var(--fg); }',
         '.cat.active { background: var(--accent); color: #fffdf9; }',
-        '.grid { flex: 1; overflow-y: auto; padding: 8px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }',
+        '.grid { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px; display: grid; grid-template-columns: repeat(4, 1fr); align-content: start; gap: 6px; }',
         '.grid::-webkit-scrollbar { width: 5px; }',
         '.grid::-webkit-scrollbar-thumb { background: var(--bd); border-radius: 99px; }',
         '.tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; border-radius: 11px; border: 1px solid transparent; background: transparent; color: var(--fg); cursor: pointer; font-family: inherit; transition: transform .15s cubic-bezier(0.34,1.56,0.64,1), background .12s, border-color .12s; }',
@@ -396,7 +361,7 @@ export function buildPreloadOverlaySnippet() {
         '.tile span { font-size: 10.5px; font-weight: 600; max-width: 74px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.88; }',
         '.gif-tag { position: absolute; top: 4px; left: 4px; font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 4px; background: #f43f5e; color: #fff; }',
         '.star-tag { position: absolute; top: 4px; right: 4px; color: #f59e0b; opacity: 0.92; }',
-        '.foot { padding: 6px 12px; border-top: 1px solid var(--bd); display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: var(--sub); gap: 8px; }',
+        '.foot { flex: none; padding: 6px 12px; border-top: 1px solid var(--bd); display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: var(--sub); gap: 8px; }',
         '.foot-toggle { border: 1px solid var(--bd); background: var(--elev); color: var(--fg); border-radius: 999px; padding: 2px 8px; font-size: 10.5px; font-weight: 600; cursor: pointer; font-family: inherit; }',
         '.foot-toggle.on { border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); }',
         '.stage { width: 162px; padding: 12px; border-radius: 15px; border: 1px solid var(--bd); background: var(--bg); color: var(--fg); backdrop-filter: blur(26px) saturate(165%); box-shadow: var(--sh); display: none; flex-direction: column; align-items: center; gap: 8px; }',
@@ -404,7 +369,6 @@ export function buildPreloadOverlaySnippet() {
         '.stage img { width: 132px; height: 132px; object-fit: contain; border-radius: 10px; filter: drop-shadow(0 6px 14px rgba(0,0,0,0.22)); }',
         '.stage-name { font-size: 12px; font-weight: 700; text-align: center; word-break: break-all; }',
         '.stage-cat { font-size: 10.5px; color: var(--sub); padding: 2px 8px; border-radius: 999px; background: var(--elev); }',
-        /* Inline Type-to-Suggest Floating Dock */
         '.sg-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--sub); }',
         '.sg-hint { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
         '.sg-hint b { color: var(--fg); font-weight: 700; }',
@@ -423,31 +387,20 @@ export function buildPreloadOverlaySnippet() {
       popEl.className = 'wrap dark';
       popEl.innerHTML =
         '<div class="panel">' +
-        '  <div class="head">' +
-        '    <input class="search" placeholder="搜索个人表情… (↑↓←→ + Enter)" />' +
-        '    <button class="dice" title="随机来一张">' + ICON_DICE + '</button>' +
-        '  </div>' +
-        '  <div class="cats"></div>' +
-        '  <div class="grid"></div>' +
-        '  <div class="foot">' +
-        '    <span class="foot-count"></span>' +
-        '    <button class="foot-toggle" title="打字时自动弹出表情联想（按 ↓ 键选图）"></button>' +
-        '    <span>Alt+E</span>' +
-        '  </div>' +
+        '  <div class="head"><input class="search" placeholder="" /><button class="dice">' + ICON_DICE + '</button></div>' +
+        '  <div class="cats"></div><div class="grid"></div>' +
+        '  <div class="foot"><span class="foot-count"></span><button class="foot-toggle"></button><span>Alt+E</span></div>' +
         '</div>' +
         '<div class="stage"><img alt="" /><div class="stage-name"></div><div class="stage-cat"></div></div>';
 
       suggestEl = document.createElement('div');
       suggestEl.className = 'suggest-dock dark';
       suggestEl.innerHTML =
-        '<div class="sg-head"><span class="sg-hint"></span><button class="sg-close" title="忽略 (Esc)">✕</button></div>' +
-        '<div class="sg-row"></div>' +
-        '<div class="sg-name"></div>';
+        '<div class="sg-head"><span class="sg-hint"></span><button class="sg-close">✕</button></div>' +
+        '<div class="sg-row"></div><div class="sg-name"></div>';
       suggestEl.querySelector('.sg-close').addEventListener('click', (e) => {
         e.stopPropagation();
-        if (suggestEditor) {
-          dismissedText = (suggestEditor.innerText || suggestEditor.textContent || '').replace(/\\u200B/g, '').trim();
-        }
+        if (suggestEditor) dismissedText = readEditorText(suggestEditor).trim();
         hideSuggestions();
       });
 
@@ -459,35 +412,31 @@ export function buildPreloadOverlaySnippet() {
         renderGrid();
       });
       searchEl.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') { closePopover(); return; }
-        if (currentFiltered.length === 0) return;
-        if (e.key === 'ArrowRight') { e.preventDefault(); focusIndex = Math.min(currentFiltered.length - 1, focusIndex + 1); updateFocusTile(); }
-        else if (e.key === 'ArrowLeft') { e.preventDefault(); focusIndex = Math.max(0, focusIndex - 1); updateFocusTile(); }
-        else if (e.key === 'ArrowDown') { e.preventDefault(); focusIndex = Math.min(currentFiltered.length - 1, focusIndex + 4); updateFocusTile(); }
-        else if (e.key === 'ArrowUp') { e.preventDefault(); focusIndex = Math.max(0, focusIndex - 4); updateFocusTile(); }
-        else if (e.key === 'Enter') {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Escape') return closePopover();
+        const visibleCount = Math.min(currentFiltered.length, 120);
+        if (visibleCount === 0) return;
+        const deltas = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 4, ArrowUp: -4 };
+        if (e.key in deltas) {
           e.preventDefault();
-          const chosen = currentFiltered[focusIndex];
-          if (chosen) pickSticker(chosen);
+          focusIndex = Math.max(0, Math.min(visibleCount - 1, focusIndex + deltas[e.key]));
+          updateFocusTile();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (currentFiltered[focusIndex]) pickSticker(currentFiltered[focusIndex]);
         }
       });
 
       popEl.querySelector('.dice').addEventListener('click', () => {
-        if (currentFiltered.length === 0) return;
-        const chosen = currentFiltered[Math.floor(Math.random() * currentFiltered.length)];
-        pickSticker(chosen);
+        if (currentFiltered.length > 0) pickSticker(currentFiltered[Math.floor(Math.random() * currentFiltered.length)]);
       });
 
       const toggleBtn = popEl.querySelector('.foot-toggle');
-      const syncToggleBtn = () => {
-        toggleBtn.textContent = suggestEnabled ? '打字联想: 开' : '打字联想: 关';
-        toggleBtn.classList.toggle('on', suggestEnabled);
-      };
-      syncToggleBtn();
+      syncOverlayLocale();
       toggleBtn.addEventListener('click', () => {
         suggestEnabled = !suggestEnabled;
         try { localStorage.setItem('agy-stickers-inline-suggest', suggestEnabled ? '1' : '0'); } catch {}
-        syncToggleBtn();
+        syncOverlayLocale();
         if (!suggestEnabled) hideSuggestions();
       });
 
@@ -499,24 +448,15 @@ export function buildPreloadOverlaySnippet() {
 
       document.addEventListener('mousedown', (e) => {
         const path = e.composedPath ? e.composedPath() : [];
-        if (isOpen && !path.includes(popEl) && !e.target.closest?.('.agy-stk-composer-btn')) {
-          closePopover();
-        }
-        if (suggestResult && !path.includes(suggestEl) && !e.target.closest?.('[data-lexical-editor="true"]')) {
-          hideSuggestions();
-        }
+        if (isOpen && !path.includes(popEl) && !e.target.closest?.('.agy-stk-composer-btn')) closePopover();
+        if (suggestResult && !path.includes(suggestEl) && !e.target.closest?.('[data-lexical-editor="true"]')) hideSuggestions();
       });
     }
 
     function renderSuggestionDock() {
-      if (!suggestResult || !suggestEditor) {
-        hideSuggestions();
-        return;
-      }
+      if (!suggestResult || !suggestEditor) return hideSuggestions();
       ensureShadowUI();
-      const dark = detectHostDarkMode();
-      suggestEl.classList.toggle('dark', dark);
-      suggestEl.classList.toggle('light', !dark);
+      applyThemeClass(suggestEl, detectHostDarkMode());
 
       const hintEl = suggestEl.querySelector('.sg-hint');
       const rowEl = suggestEl.querySelector('.sg-row');
@@ -530,19 +470,14 @@ export function buildPreloadOverlaySnippet() {
         nameEl.append(left, right);
       };
 
+      const L = ot();
       if (suggestFocusIdx >= 0) {
         const active = suggestResult.items[suggestFocusIdx];
-        hintEl.innerHTML =
-          suggestResult.mode === 'colon'
-            ? '<b>← →</b> 切换 · <b>Enter</b> 补全 · Esc 取消'
-            : '<b>← →</b> 切换 · <b>Enter</b> 追加 · <b>Shift+Enter</b> 替换';
-        setMetaLine(':' + active.name + ':', (active.animated ? 'GIF · ' : '') + active.category, true);
+        hintEl.innerHTML = suggestResult.mode === 'colon' ? L.hintColonFocus : L.hintPhraseFocus;
+        setMetaLine(':' + active.name + ':', (active.animated ? 'GIF · ' : '') + catLabel(active.category), true);
       } else {
-        hintEl.innerHTML =
-          suggestResult.mode === 'colon'
-            ? '按 <b>"↓"</b> 或 <b>Tab</b> 补全表情'
-            : '按 <b>"↓"</b> 键选择表情';
-        setMetaLine('匹配「' + suggestResult.trigger + '」', '点击或按 ↓ 选用', false);
+        hintEl.innerHTML = suggestResult.mode === 'colon' ? L.hintColonIdle : L.hintPhraseIdle;
+        setMetaLine(L.matchTrigger(suggestResult.trigger), L.clickOrDown, false);
       }
 
       rowEl.innerHTML = '';
@@ -550,7 +485,7 @@ export function buildPreloadOverlaySnippet() {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'sg-item' + (idx === suggestFocusIdx ? ' active' : '');
-        btn.title = ':' + s.name + ':（点击追加 / Shift+点击替换）';
+        btn.title = L.tileActionTitle(s.name);
         const img = document.createElement('img');
         img.alt = s.name;
         btn.appendChild(img);
@@ -560,24 +495,18 @@ export function buildPreloadOverlaySnippet() {
           g.textContent = 'GIF';
           btn.appendChild(g);
         }
-        btn.onmouseenter = () => {
-          setMetaLine(':' + s.name + ':', (s.animated ? 'GIF · ' : '') + s.category, true);
-        };
+        btn.onmouseenter = () => setMetaLine(':' + s.name + ':', (s.animated ? 'GIF · ' : '') + catLabel(s.category), true);
         btn.onmousedown = (e) => {
-          e.preventDefault(); // Keep Lexical focus & selection intact
+          e.preventDefault();
           applySuggestedSticker(s, { replacePhrase: e.shiftKey });
         };
         rowEl.appendChild(btn);
-        fetchMedia(s).then((url) => {
-          if (url && img.isConnected) img.src = url;
-        });
+        fetchMedia(s).then((url) => { if (url && img.isConnected) img.src = url; });
       });
 
       const rect = suggestEditor.getBoundingClientRect();
-      const left = Math.max(12, Math.min(window.innerWidth - 420, rect.left));
-      const bottom = Math.max(20, window.innerHeight - rect.top + 10);
-      suggestEl.style.left = left + 'px';
-      suggestEl.style.bottom = bottom + 'px';
+      suggestEl.style.left = Math.max(12, Math.min(window.innerWidth - 420, rect.left)) + 'px';
+      suggestEl.style.bottom = Math.max(20, window.innerHeight - rect.top + 10) + 'px';
       suggestEl.classList.add('open');
     }
 
@@ -592,14 +521,18 @@ export function buildPreloadOverlaySnippet() {
         draftBarEl?.classList.remove('open');
         return;
       }
-      const raw = (editor.innerText || editor.textContent || '').replace(/\\u200B/g, '');
+      const raw = readEditorText(editor);
       const matched = [];
       const seen = new Set();
       TOKEN_RE.lastIndex = 0;
       let m;
       while ((m = TOKEN_RE.exec(raw)) !== null) {
         const stk = byName.get(m[1]);
-        if (stk && !seen.has(stk.name)) {
+        if (!stk) {
+          TOKEN_RE.lastIndex = m.index + 1;
+          continue;
+        }
+        if (!seen.has(stk.name)) {
           seen.add(stk.name);
           matched.push(stk);
         }
@@ -609,9 +542,7 @@ export function buildPreloadOverlaySnippet() {
         return;
       }
       ensureShadowUI();
-      const dark = detectHostDarkMode();
-      draftBarEl.classList.toggle('dark', dark);
-      draftBarEl.classList.toggle('light', !dark);
+      applyThemeClass(draftBarEl, detectHostDarkMode());
       draftBarEl.innerHTML = '';
       for (const s of matched.slice(0, 4)) {
         const chip = document.createElement('div');
@@ -622,9 +553,7 @@ export function buildPreloadOverlaySnippet() {
         txt.textContent = s.name;
         chip.append(img, txt);
         draftBarEl.appendChild(chip);
-        fetchMedia(s).then((url) => {
-          if (url && img.isConnected) img.src = url;
-        });
+        fetchMedia(s).then((url) => { if (url && img.isConnected) img.src = url; });
       }
       const rect = editor.getBoundingClientRect();
       draftBarEl.style.left = Math.max(12, Math.min(window.innerWidth - 280, rect.left)) + 'px';
@@ -633,24 +562,16 @@ export function buildPreloadOverlaySnippet() {
     }
 
     function evaluateEditorSuggestions(editor) {
-      if (!suggestEnabled || isOpen || isComposing || !editor) {
+      const clearAndPreview = () => {
         hideSuggestions();
         updateDraftPreview(editor);
-        return;
-      }
-      const raw = (editor.innerText || editor.textContent || '').replace(/\\u200B/g, '');
+      };
+      if (!suggestEnabled || isOpen || isComposing || !editor) return clearAndPreview();
+      const raw = readEditorText(editor);
       const trimmed = raw.trim();
-      if (!trimmed || trimmed === dismissedText) {
-        hideSuggestions();
-        updateDraftPreview(editor);
-        return;
-      }
-      const res = computeSuggestions(raw);
-      if (!res) {
-        hideSuggestions();
-        updateDraftPreview(editor);
-        return;
-      }
+      if (!trimmed || trimmed === dismissedText) return clearAndPreview();
+      const res = matchInlineSuggestionsCore(raw, stickers, INLINE_RULES, 5);
+      if (!res) return clearAndPreview();
       draftBarEl?.classList.remove('open');
       suggestEditor = editor;
       suggestResult = res;
@@ -662,32 +583,23 @@ export function buildPreloadOverlaySnippet() {
       if (!stageEl || !s) return;
       const img = stageEl.querySelector('img');
       stageEl.querySelector('.stage-name').textContent = s.name;
-      stageEl.querySelector('.stage-cat').textContent = (s.animated ? 'GIF · ' : '') + s.category;
+      stageEl.querySelector('.stage-cat').textContent = (s.animated ? 'GIF · ' : '') + catLabel(s.category);
       stageEl.classList.add('show');
-      fetchMedia(s).then((url) => {
-        if (url && stageEl.classList.contains('show')) img.src = url;
-      });
-    }
-
-    function hideHoverStage() {
-      stageEl?.classList.remove('show');
+      fetchMedia(s).then((url) => { if (url && stageEl.classList.contains('show')) img.src = url; });
     }
 
     function pickSticker(s) {
       closePopover();
-      const editor =
-        document.querySelector('[data-lexical-editor="true"][contenteditable="true"]') ||
-        document.querySelector('[role="textbox"][contenteditable="true"]') ||
-        document.querySelector('[contenteditable="true"]');
-      insertTokenIntoComposer(':' + s.name + ':', editor);
+      const editor = findComposerEditor();
+      pasteTextIntoEditor(editor, ':' + s.name + ':');
       setTimeout(() => updateDraftPreview(editor), 45);
     }
 
     function updateFocusTile() {
       const tiles = popEl.querySelectorAll('.tile');
       tiles.forEach((t, idx) => t.classList.toggle('focused', idx === focusIndex));
-      const focused = currentFiltered[focusIndex];
-      if (focused) showHoverStage(focused);
+      tiles[focusIndex]?.scrollIntoView?.({ block: 'nearest' });
+      if (currentFiltered[focusIndex]) showHoverStage(currentFiltered[focusIndex]);
     }
 
     function renderGrid() {
@@ -695,13 +607,13 @@ export function buildPreloadOverlaySnippet() {
       const gridEl = popEl.querySelector('.grid');
       const cats = Array.from(new Set(stickers.map((s) => s.category)));
       const hasPinned = stickers.some((s) => s.pinned);
+      const L = ot();
 
       catsEl.innerHTML = '';
-      const tabs = ['', ...(hasPinned ? ['__PINNED__'] : []), ...cats];
-      for (const cat of tabs) {
+      for (const cat of ['', ...(hasPinned ? ['__PINNED__'] : []), ...cats]) {
         const b = document.createElement('button');
         b.className = 'cat' + (activeCategory === cat ? ' active' : '');
-        b.textContent = cat === '' ? '全部' : cat === '__PINNED__' ? '★ 常用' : cat;
+        b.textContent = cat === '' ? L.tabAll : cat === '__PINNED__' ? L.tabPinned : catLabel(cat);
         b.onclick = () => {
           activeCategory = cat;
           focusIndex = 0;
@@ -714,24 +626,25 @@ export function buildPreloadOverlaySnippet() {
         .filter((s) => {
           if (activeCategory === '__PINNED__' && !s.pinned) return false;
           if (activeCategory && activeCategory !== '__PINNED__' && s.category !== activeCategory) return false;
-          if (searchText && !s._hay.includes(searchText)) return false;
-          return true;
+          return !searchText || s._hay.includes(searchText);
         })
         .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.useCount || 0) - (a.useCount || 0));
 
-      popEl.querySelector('.foot-count').textContent = '共 ' + currentFiltered.length + ' 张';
+      popEl.querySelector('.foot-count').textContent = L.footCount(currentFiltered.length);
       gridEl.innerHTML = '';
-      hideHoverStage();
+      stageEl?.classList.remove('show');
 
       if (currentFiltered.length === 0) {
-        gridEl.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:30px 10px;opacity:0.6;font-size:12px;">暂无匹配表情 · 可在侧边栏导入</div>';
+        const emptyDiv = document.createElement('div');
+        emptyDiv.style.cssText = 'grid-column:1/-1;text-align:center;padding:30px 10px;opacity:0.6;font-size:12px;';
+        emptyDiv.textContent = L.emptyGrid;
+        gridEl.appendChild(emptyDiv);
         return;
       }
 
-      const visible = currentFiltered.slice(0, 120);
       const imgPairs = [];
       const frag = document.createDocumentFragment();
-      visible.forEach((s, idx) => {
+      currentFiltered.slice(0, 120).forEach((s, idx) => {
         const tile = document.createElement('button');
         tile.className = 'tile' + (idx === focusIndex ? ' focused' : '');
         tile.title = ':' + s.name + ':';
@@ -766,8 +679,7 @@ export function buildPreloadOverlaySnippet() {
       gridEl.appendChild(frag);
       if (imgPairs.length > 0) {
         prefetchMediaBatch(imgPairs.map((p) => p[0])).then(() => {
-          for (let i = 0; i < imgPairs.length; i++) {
-            const [s, img] = imgPairs[i];
+          for (const [s, img] of imgPairs) {
             if (!img.isConnected || img.src) continue;
             const cached = mediaCache.get(s.hash + '.' + s.ext);
             if (cached) img.src = cached;
@@ -781,27 +693,20 @@ export function buildPreloadOverlaySnippet() {
       hideSuggestions();
       draftBarEl?.classList.remove('open');
       ensureShadowUI();
-      const dark = detectHostDarkMode();
-      popEl.classList.toggle('dark', dark);
-      popEl.classList.toggle('light', !dark);
-      const left = anchorRect
-        ? Math.max(12, Math.min(window.innerWidth - 384, anchorRect.left))
-        : Math.max(12, Math.round((window.innerWidth - 368) / 2));
-      const bottom = anchorRect
-        ? Math.max(14, window.innerHeight - anchorRect.top + 10)
-        : 92;
-      popEl.style.left = left + 'px';
-      popEl.style.bottom = bottom + 'px';
+      applyThemeClass(popEl, detectHostDarkMode());
+      popEl.style.left = (anchorRect ? Math.max(12, Math.min(window.innerWidth - 384, anchorRect.left)) : Math.max(12, Math.round((window.innerWidth - 368) / 2))) + 'px';
+      popEl.style.bottom = (anchorRect ? Math.max(14, window.innerHeight - anchorRect.top + 10) : 92) + 'px';
       popEl.classList.add('open');
       isOpen = true;
       focusIndex = 0;
       renderGrid();
+      refreshList();
       setTimeout(() => popEl.querySelector('.search')?.focus(), 10);
     }
 
     function closePopover() {
       isOpen = false;
-      hideHoverStage();
+      stageEl?.classList.remove('show');
       popEl?.classList.remove('open');
     }
 
@@ -809,34 +714,27 @@ export function buildPreloadOverlaySnippet() {
 
     function findComposerFooters(root = document) {
       const explicit = [];
-      if (root !== document && root.matches?.('.agy-composer-footer, [data-testid="composer-footer"]')) {
-        explicit.push(root);
-      }
-      if (root.querySelectorAll) {
-        const list = root.querySelectorAll('.agy-composer-footer, [data-testid="composer-footer"]');
-        for (let i = 0; i < list.length; i++) explicit.push(list[i]);
-      }
-      if (explicit.length > 0) return explicit;
-      if (root !== document) return [];
-      const editors = document.querySelectorAll('[data-lexical-editor="true"][contenteditable="true"]');
+      const sel = '.agy-composer-footer, [data-testid="composer-footer"]';
+      if (root !== document && root.matches?.(sel)) explicit.push(root);
+      if (root.querySelectorAll) explicit.push(...root.querySelectorAll(sel));
+      if (explicit.length > 0 || root !== document) return explicit;
       const found = [];
-      for (const ed of editors) {
-        const box = ed.closest('form, [class*="composer"], [class*="input"]');
-        if (!box) continue;
-        const bar = box.querySelector('[class*="footer"], [class*="toolbar"], [class*="actions"]');
+      for (const ed of document.querySelectorAll('[data-lexical-editor="true"][contenteditable="true"]')) {
+        const bar = ed.closest('form, [class*="composer"], [class*="input"]')?.querySelector('[class*="footer"], [class*="toolbar"], [class*="actions"]');
         if (bar) found.push(bar);
       }
       return found;
     }
 
     function mountComposerTrigger(root = document) {
+      const L = ot();
       for (const footer of findComposerFooters(root)) {
         if (footer.querySelector('.agy-stk-composer-btn')) continue;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'agy-stk-composer-btn';
-        btn.title = 'AGY Stickers 个人表情库 (Alt+E)';
-        btn.setAttribute('aria-label', 'AGY Stickers 个人表情库');
+        btn.title = L.composerTitle;
+        btn.setAttribute('aria-label', L.composerAria);
         btn.innerHTML = ICON_TRIGGER;
         btn.onclick = (e) => {
           e.stopPropagation();
@@ -846,19 +744,10 @@ export function buildPreloadOverlaySnippet() {
         const first = footer.firstElementChild;
         const leftGroup = first && first.tagName === 'DIV' ? first : null;
         if (leftGroup) {
-          let anchor = null;
-          for (const ch of leftGroup.children) {
-            if (ch.tagName === 'INPUT') continue;
-            anchor = ch;
-            break;
-          }
-          if (anchor && anchor.nextSibling) {
-            leftGroup.insertBefore(btn, anchor.nextSibling);
-          } else if (anchor) {
-            leftGroup.appendChild(btn);
-          } else {
-            leftGroup.insertBefore(btn, leftGroup.firstChild);
-          }
+          const anchor = Array.from(leftGroup.children).find((ch) => ch.tagName !== 'INPUT') || null;
+          if (anchor && anchor.nextSibling) leftGroup.insertBefore(btn, anchor.nextSibling);
+          else if (anchor) leftGroup.appendChild(btn);
+          else leftGroup.insertBefore(btn, leftGroup.firstChild);
         } else {
           footer.insertBefore(btn, footer.firstChild);
         }
@@ -869,12 +758,8 @@ export function buildPreloadOverlaySnippet() {
       if (byHashExt.size === 0) return;
       const cards = [];
       if (root !== document && root.hasAttribute?.('data-carousel-media-src')) cards.push(root);
-      if (root.querySelectorAll) {
-        const list = root.querySelectorAll('[data-carousel-media-src]');
-        for (let i = 0; i < list.length; i++) cards.push(list[i]);
-      }
-      for (let i = 0; i < cards.length; i++) {
-        const el = cards[i];
+      if (root.querySelectorAll) cards.push(...root.querySelectorAll('[data-carousel-media-src]'));
+      for (const el of cards) {
         const outer = el.closest('.group\\\\/media') || el.closest('[data-testid="media-card-frame"]') || el;
         if (outer.getAttribute('data-agy-sticker') === '1') continue;
         const src = (el.getAttribute('data-carousel-media-src') || '').toLowerCase();
@@ -897,18 +782,11 @@ export function buildPreloadOverlaySnippet() {
       if (byName.size === 0) return;
       const bubbles = [];
       if (root !== document) {
-        if (root.matches?.(BUBBLE_SEL)) bubbles.push(root);
-        else {
-          const ancestor = root.closest?.(BUBBLE_SEL);
-          if (ancestor) bubbles.push(ancestor);
-        }
+        const hit = root.matches?.(BUBBLE_SEL) ? root : root.closest?.(BUBBLE_SEL);
+        if (hit) bubbles.push(hit);
       }
-      if (root.querySelectorAll) {
-        const list = root.querySelectorAll(BUBBLE_SEL);
-        for (let i = 0; i < list.length; i++) bubbles.push(list[i]);
-      }
-      for (let bi = 0; bi < bubbles.length; bi++) {
-        const bubble = bubbles[bi];
+      if (root.querySelectorAll) bubbles.push(...root.querySelectorAll(BUBBLE_SEL));
+      for (const bubble of bubbles) {
         if (bubble.closest('[contenteditable="true"]')) continue;
         const sig = bubble.textContent || '';
         if (!sig.includes(':')) {
@@ -920,40 +798,34 @@ export function buildPreloadOverlaySnippet() {
         const nodes = [];
         let n;
         while ((n = walker.nextNode())) {
-          if (!n.nodeValue || !n.nodeValue.includes(':')) continue;
-          if (n.parentElement?.closest('code, pre, script, style, textarea, input, [contenteditable="true"]')) continue;
-          nodes.push(n);
+          if (n.nodeValue?.includes(':') && !n.parentElement?.closest('code, pre, script, style, textarea, input, [contenteditable="true"]')) {
+            nodes.push(n);
+          }
         }
-        for (let ni = 0; ni < nodes.length; ni++) {
-          const textNode = nodes[ni];
+        for (const textNode of nodes) {
           const text = textNode.nodeValue;
           TOKEN_RE.lastIndex = 0;
           let match;
           let lastIdx = 0;
           let replaced = false;
           const frag = document.createDocumentFragment();
-
           while ((match = TOKEN_RE.exec(text)) !== null) {
             const stk = byName.get(match[1]);
-            if (!stk) continue;
-            replaced = true;
-            if (match.index > lastIdx) {
-              frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+            if (!stk) {
+              TOKEN_RE.lastIndex = match.index + 1;
+              continue;
             }
+            replaced = true;
+            if (match.index > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
             const img = document.createElement('img');
             img.className = 'agy-stk-bubble-img';
-            img.alt = ':' + stk.name + ':';
-            img.title = ':' + stk.name + ':';
+            img.alt = img.title = ':' + stk.name + ':';
             frag.appendChild(img);
-            fetchMedia(stk).then((url) => {
-              if (url && img.isConnected) img.src = url;
-            });
+            fetchMedia(stk).then((url) => { if (url && img.isConnected) img.src = url; });
             lastIdx = match.index + match[0].length;
           }
           if (replaced) {
-            if (lastIdx < text.length) {
-              frag.appendChild(document.createTextNode(text.slice(lastIdx)));
-            }
+            if (lastIdx < text.length) frag.appendChild(document.createTextNode(text.slice(lastIdx)));
             textNode.parentNode?.replaceChild(frag, textNode);
           }
         }
@@ -961,16 +833,10 @@ export function buildPreloadOverlaySnippet() {
       }
     }
 
-    function activeComposerFromEvent(e) {
-      const t = e.target;
-      if (!t || !t.closest) return null;
-      return t.closest('[data-lexical-editor="true"][contenteditable="true"], [role="textbox"][contenteditable="true"]');
-    }
+    const activeComposerFromEvent = (e) => e.target?.closest?.(EDITOR_SEL) || null;
 
     function bindInlineSuggestionListeners() {
-      document.addEventListener('compositionstart', (e) => {
-        if (activeComposerFromEvent(e)) isComposing = true;
-      }, true);
+      document.addEventListener('compositionstart', (e) => { if (activeComposerFromEvent(e)) isComposing = true; }, true);
       document.addEventListener('compositionend', (e) => {
         const ed = activeComposerFromEvent(e);
         if (!ed) return;
@@ -986,67 +852,47 @@ export function buildPreloadOverlaySnippet() {
         suggestTimer = setTimeout(() => evaluateEditorSuggestions(ed), 130);
       }, true);
 
-      // Capture-phase key handler so ArrowDown / ArrowLeft / ArrowRight / Enter cleanly drive suggestion dock ONLY when engaged
       document.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'e') {
           e.preventDefault();
           if (isOpen) closePopover();
-          else {
-            const btn = document.querySelector('.agy-stk-composer-btn');
-            openPopoverNear(btn?.getBoundingClientRect() || null);
-          }
-          return;
-        }
-
-        if (!suggestResult) {
-          const ed0 = activeComposerFromEvent(e);
-          if (ed0 && e.key === 'Enter' && !e.shiftKey) {
-            draftBarEl?.classList.remove('open');
-          }
+          else openPopoverNear(document.querySelector('.agy-stk-composer-btn')?.getBoundingClientRect() || null);
           return;
         }
         const ed = activeComposerFromEvent(e);
+        if (!suggestResult) {
+          if (ed && e.key === 'Enter' && !e.shiftKey) draftBarEl?.classList.remove('open');
+          return;
+        }
         if (!ed) return;
 
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation();
-          dismissedText = (ed.innerText || ed.textContent || '').replace(/\\u200B/g, '').trim();
-          hideSuggestions();
-          return;
+          dismissedText = readEditorText(ed).trim();
+          return hideSuggestions();
         }
-
         if (suggestFocusIdx === -1) {
           if (e.key === 'ArrowDown' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
             e.preventDefault();
             e.stopPropagation();
             suggestFocusIdx = 0;
             renderSuggestionDock();
-            return;
-          }
-          if (e.key === 'Tab' && suggestResult.mode === 'colon') {
+          } else if (e.key === 'Tab' && suggestResult.mode === 'colon') {
             e.preventDefault();
             e.stopPropagation();
             applySuggestedSticker(suggestResult.items[0]);
-            return;
-          }
-          // Let Enter / normal typing pass through untouched; hide dock after sending
-          if (e.key === 'Enter' && !e.shiftKey) {
+          } else if (e.key === 'Enter' && !e.shiftKey) {
             hideSuggestions();
           }
           return;
         }
-
-        // Focused inside the suggestion strip
-        if (e.key === 'ArrowRight') {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
           e.preventDefault();
           e.stopPropagation();
-          suggestFocusIdx = (suggestFocusIdx + 1) % suggestResult.items.length;
-          renderSuggestionDock();
-        } else if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          e.stopPropagation();
-          suggestFocusIdx = (suggestFocusIdx - 1 + suggestResult.items.length) % suggestResult.items.length;
+          const len = suggestResult.items.length;
+          suggestFocusIdx = (suggestFocusIdx + (e.key === 'ArrowRight' ? 1 : len - 1)) % len;
           renderSuggestionDock();
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
@@ -1070,14 +916,9 @@ export function buildPreloadOverlaySnippet() {
       let rafScheduled = false;
       const pendingRoots = new Set();
       const mo = new MutationObserver((mutations) => {
-        for (let i = 0; i < mutations.length; i++) {
-          const added = mutations[i].addedNodes;
-          for (let j = 0; j < added.length; j++) {
-            const node = added[j];
-            if (node.nodeType === 1) {
-              if (node.id === 'agy-stickers-shadow-host') continue;
-              pendingRoots.add(node);
-            }
+        for (const mut of mutations) {
+          for (const node of mut.addedNodes) {
+            if (node.nodeType === 1 && node.id !== 'agy-stickers-shadow-host') pendingRoots.add(node);
           }
         }
         if (pendingRoots.size === 0 && !draftBarEl?.classList.contains('open')) return;
@@ -1085,19 +926,12 @@ export function buildPreloadOverlaySnippet() {
         rafScheduled = true;
         requestAnimationFrame(() => {
           rafScheduled = false;
-          if (pendingRoots.size > 40) {
-            pendingRoots.clear();
-            mountComposerTrigger(document);
-            tagStickerMediaCards(document);
-            scanUserBubbles(document);
-          } else {
-            for (const root of pendingRoots) {
-              if (!root.isConnected) continue;
-              mountComposerTrigger(root);
-              tagStickerMediaCards(root);
-              scanUserBubbles(root);
-            }
-            pendingRoots.clear();
+          const targets = pendingRoots.size > 40 ? [document] : Array.from(pendingRoots).filter((r) => r.isConnected);
+          pendingRoots.clear();
+          for (const root of targets) {
+            mountComposerTrigger(root);
+            tagStickerMediaCards(root);
+            scanUserBubbles(root);
           }
           if (draftBarEl?.classList.contains('open')) {
             const ed = document.querySelector('[data-lexical-editor="true"][contenteditable="true"]');
@@ -1108,13 +942,18 @@ export function buildPreloadOverlaySnippet() {
       });
       mo.observe(document.body, { childList: true, subtree: true });
       ipcRenderer.on('agy-stickers:changed', () => refreshList());
+      let lastFocusSync = 0;
+      const syncIfStale = () => {
+        if (document.hidden || Date.now() - lastFocusSync < 1500) return;
+        lastFocusSync = Date.now();
+        refreshList();
+      };
+      window.addEventListener('focus', syncIfStale);
+      document.addEventListener('visibilitychange', syncIfStale);
     }
 
-    if (document.readyState === 'loading') {
-      window.addEventListener('DOMContentLoaded', boot, { once: true });
-    } else {
-      boot();
-    }
+    if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot, { once: true });
+    else boot();
   } catch {}
 })();`;
 

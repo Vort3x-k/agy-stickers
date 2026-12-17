@@ -1,12 +1,12 @@
 {
   "name": "agy-stickers",
-  "displayName": "AGY Stickers 个人表情库",
-  "version": "1.0.0",
-  "description": "Zero-image-token personal sticker studio & MCP App for Antigravity: zero-API-key contact-sheet vision tagging, live GIF support, inline annotation, and optional desktop UI enhancement.",
+  "displayName": "AGY Stickers",
+  "version": "1.1.0",
+  "description": "Local-first bilingual (EN/ZH) personal meme & sticker studio and MCP App for Antigravity: zero-image-token instant replies, 16-in-1 filmstrip vision tagging (built-in, standard env BYOK, or pure manual), live GIF support, and optional desktop UI enhancement.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "打开个人表情库工作台",
-    "帮我把本地文件夹的表情包导入并用视觉能力自动打标",
-    "帮我找一张表达震惊或无语的表情包"
+    "Open the AGY Stickers studio",
+    "Import my local meme folder into agy-stickers and batch-tag it",
+    "Find a confused or shocked reaction meme"
   ]
 }

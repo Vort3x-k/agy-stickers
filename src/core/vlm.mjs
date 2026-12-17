@@ -1,203 +1,582 @@
-import { DEFAULT_CATEGORIES } from './store.mjs';
+import { allowedCategoriesForPrompt, detectSystemLang, findByokEnvEntry, isLoopbackHostname } from './i18n.mjs';
 import { buildContactSheet } from './media.mjs';
+import { mimeForExt } from './store.mjs';
 
-function buildPrompt(cells) {
-  const catList = DEFAULT_CATEGORIES.join('、');
-  const mapLines = cells
-    .map((c) => {
-      const animHint = c.decoded?.animated
-        ? ` [单张GIF动图 · 共${c.decoded.frameCount}帧 · 格内F1>F2>F3是同一主角的3个时间点，严禁数成3个物体！]`
-        : ' [单张静态图]';
-      return `#${c.cellNumber} -> id="${c.id}"${animHint}`;
+export const DEFAULT_GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+export const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1';
+
+const GEMINI_THINKING_RE = /gemini-(?:[3-9]|\d{2,})|thinking/i;
+const THINKING_ERR_RE = /thinking(?:Config|Level|Budget)?|unknown name\s*["']?thinking/i;
+const thinkingUnsupported = new Set();
+
+export function validateEndpointBaseUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch {
+    throw new Error('Invalid API Base URL. Must be a valid https:// (or local loopback http://) URL.');
+  }
+  if (parsed.username || parsed.password) throw new Error('Base URL must not embed credentials (username/password).');
+  if (parsed.search || parsed.hash) throw new Error('Base URL must not contain query parameters or URL fragments.');
+  if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname))) {
+    return parsed.href.replace(/\/+$/, '');
+  }
+  throw new Error(
+    `Unsupported Base URL "${parsed.protocol}//${parsed.host}". Remote endpoints must use https://; http:// is only allowed for localhost/127.0.0.1.`,
+  );
+}
+
+function keyVariants(apiKey, minLen) {
+  const k = String(apiKey || '').trim();
+  if (!k || k.length < minLen) return [];
+  const out = [k];
+  try {
+    const enc = encodeURIComponent(k);
+    if (enc && enc !== k) out.push(enc);
+  } catch {}
+  return out;
+}
+
+/** Redact credential material FIRST (raw + URL-encoded, len >= 3), THEN truncate. */
+export function sanitizeErrorSnippet(text, apiKey) {
+  let out = String(text || '');
+  for (const v of keyVariants(apiKey, 3)) out = out.split(v).join('[REDACTED]');
+  return out.slice(0, 320);
+}
+
+function safeOrigin(rawUrl) {
+  try {
+    return new URL(String(rawUrl || '').trim()).origin.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function containsCredentialMaterial(value, apiKey) {
+  const s = String(value || '');
+  if (!s) return false;
+  return keyVariants(apiKey, 4).some((v) => s.includes(v));
+}
+
+function makeAbortError() {
+  const err = new Error('Tagging request cancelled');
+  err.name = 'AbortError';
+  return err;
+}
+
+function isOriginAuthorized(targetOrigin, defaultBase, envBaseRaw) {
+  const origins = new Set([safeOrigin(defaultBase)]);
+  if (envBaseRaw.trim()) {
+    const eo = safeOrigin(envBaseRaw);
+    if (eo) origins.add(eo);
+  }
+  return origins.has(targetOrigin);
+}
+
+/**
+ * Resolve BYOK config strictly from session arguments or explicitly authorized standard env vars.
+ * Modes: `manual` (session key only), `none` (loopback only), `env` (allowlisted + origin check), `auto` (CLI).
+ */
+export function resolveByokConfig({
+  provider = 'openai',
+  keySource = 'auto',
+  envKeyName = '',
+  apiKey,
+  baseUrl,
+  model,
+  lang,
+  batchSize = 16,
+  allowEmptyModel = false,
+} = {}) {
+  const mode = String(keySource || (envKeyName ? 'env' : 'auto')).trim().toLowerCase();
+  if (!['auto', 'manual', 'env', 'none'].includes(mode)) {
+    throw new Error(`Unsupported keySource "${keySource}". Use "manual", "env", "none", or "auto".`);
+  }
+
+  let envEntry = null;
+  if (mode === 'env' || (mode === 'auto' && envKeyName)) {
+    envEntry = findByokEnvEntry(envKeyName);
+    if (!envEntry) {
+      throw new Error(
+        `Unsupported environment variable "${envKeyName}". Choose one of the recognized standard API key variables or paste a session key.`,
+      );
+    }
+  }
+
+  const chosenProvider = String(provider || envEntry?.provider || 'openai').trim().toLowerCase();
+  if (chosenProvider !== 'gemini' && chosenProvider !== 'openai') {
+    throw new Error(`Unsupported protocol "${provider}". Use "openai" (OpenAI-compatible) or "gemini" (Gemini native).`);
+  }
+
+  const isGemini = chosenProvider === 'gemini';
+  const defaultBase = envEntry?.defaultBaseUrl || (isGemini ? DEFAULT_GEMINI_BASE : DEFAULT_OPENAI_BASE);
+  const envBaseRaw = envEntry
+    ? process.env[envEntry.baseUrlEnv] || ''
+    : (isGemini ? process.env.GEMINI_BASE_URL : process.env.OPENAI_BASE_URL) || '';
+  const envModelRaw = envEntry
+    ? process.env[envEntry.modelEnv] || ''
+    : (isGemini ? process.env.GEMINI_MODEL : process.env.OPENAI_MODEL) || '';
+
+  const resolvedBase = validateEndpointBaseUrl(baseUrl || envBaseRaw || defaultBase);
+  const parsedUrl = new URL(resolvedBase);
+  const targetOrigin = parsedUrl.origin.toLowerCase();
+  const isLocal = isLoopbackHostname(parsedUrl.hostname);
+
+  let resolvedKey = '';
+  if (mode === 'none') {
+    if (!isLocal) {
+      throw new Error(
+        `Keyless mode is only allowed for local loopback endpoints (localhost / 127.0.0.1). Choose an API key source for ${parsedUrl.host}.`,
+      );
+    }
+  } else if (mode === 'manual') {
+    resolvedKey = String(apiKey || '').trim();
+    if (!resolvedKey && !isLocal) {
+      throw new Error(`Please paste a session API key for ${parsedUrl.host}, or choose a detected environment variable.`);
+    }
+  } else if (mode === 'env' || envEntry) {
+    if (isLocal) {
+      throw new Error(`Refusing to send environment variable ${envEntry.envName} to a local loopback endpoint. Switch Key Source to "No Key (Local)".`);
+    }
+    if (!isOriginAuthorized(targetOrigin, envEntry.defaultBaseUrl, envBaseRaw)) {
+      throw new Error(
+        `Refusing to send ${envEntry.envName} to unrecognized host "${parsedUrl.host}". Match the endpoint to ${new URL(envEntry.defaultBaseUrl).host}, set ${envEntry.baseUrlEnv}, or paste a manual session key.`,
+      );
+    }
+    resolvedKey = String(process.env[envEntry.envName] || '').trim();
+    if (!resolvedKey) throw new Error(`Environment variable ${envEntry.envName} is empty or not set.`);
+  } else {
+    const envKeyRaw = (isGemini ? process.env.GEMINI_API_KEY : process.env.OPENAI_API_KEY) || '';
+    const canInheritEnv = !isLocal && isOriginAuthorized(targetOrigin, defaultBase, envBaseRaw);
+    resolvedKey = String(apiKey || '').trim() || (canInheritEnv ? String(envKeyRaw).trim() : '');
+    if (!resolvedKey && !isLocal) {
+      throw new Error(
+        `Missing API key for ${parsedUrl.host}. Provide a session-only key in Studio, pass --env-key <VAR>, or set ${isGemini ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY'}.`,
+      );
+    }
+  }
+
+  const resolvedModel = String(model || (mode === 'env' || (!baseUrl && mode === 'auto') ? envModelRaw : '') || '').trim();
+  if (!resolvedModel && !allowEmptyModel) {
+    throw new Error('Model ID is required. Pass --model <model-id> or pick a multimodal vision model in Studio.');
+  }
+
+  return {
+    provider: chosenProvider,
+    keySource: mode,
+    envKeyName: envEntry?.envName || '',
+    apiKey: resolvedKey,
+    baseUrl: resolvedBase,
+    model: resolvedModel,
+    lang: detectSystemLang(lang),
+    batchSize: Math.max(1, Math.min(16, Number(batchSize) || 16)),
+  };
+}
+
+/** Token-efficient bilingual prompt for 4x4 filmstrip contact sheets & direct WebP batches. */
+export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet' } = {}) {
+  const isZh = lang === 'zh';
+  const cats = allowedCategoriesForPrompt(lang).join(isZh ? '、' : ', ');
+  const mapLines = items
+    .map((c, idx) => {
+      const label = mode === 'sheet' ? `#${c.cellNumber}` : `Image ${idx + 1}`;
+      const isAnim = Boolean(c.decoded?.animated ?? c.animated);
+      const frames = c.decoded?.frameCount || 0;
+      const hint = isAnim
+        ? isZh
+          ? ` [GIF${frames ? `·${frames}f` : ''}·F1→F4同一主角连帧]`
+          : ` [GIF${frames ? ` ${frames}f` : ''}; F1->F4 one subject]`
+        : '';
+      return `${label} -> id="${c.id}"${hint}`;
     })
     .join('\n');
+
+  if (isZh) {
+    return [
+      mode === 'sheet' ? '表情包标注员：标完下图所有蓝色编号(#1,#2...)。' : '表情包标注员：按序标注每张图。',
+      '1. 粉色「GIF 1>2>3」/「GIF 1>2>3>4」胶片格内 F1→F4 是同一动图连续帧，绝不数成多物体，读出动作与情绪转折。',
+      '2. 优先读图内字；无字图细判微表情(怀疑vs委屈，憋笑vs冷笑)。',
+      `3. name: 3~8字中文暗号(无标点、禁写“三帧/拼图/胶片”、批内不重名)；category 单选: ${cats}。`,
+      '4. keywords: 6~10个空格词=主体+动作/字+聊天触发词(如 为什么 绷不住 稳了 笑死)。',
+      mapLines,
+      '仅输出JSON数组：[{"id":"...","name":"...","category":"...","keywords":"..."}]',
+    ].join('\n');
+  }
+
   return [
-    '你是一个精准懂中文互联网梗的资深表情包标注专家。下图是一张带蓝色编号（#1, #2, ...）的表情包接触表。',
-    '',
-    '【核心识图铁律（严禁犯错）】',
-    '1. GIF胶片铁律：带粉色「GIF 1>2>3」角标和深色胶片齿孔边框的格子，里面的 F1 → F2 → F3 是「同一张动图、同一个主角」在 0% / 33% / 67% 三个时间点的连续截图！绝不能把 3 帧里的同一个主角数成“三个问号/三只猫”，必须通过 F1→F2→F3 的姿态变化判断真实动作（如旋转、晃动、点头、眨眼、颤抖、砸锤、闪光）。',
-    '2. 文字与微表情铁律：优先逐字读准图内中英文文字；无字图仔细看眼神方向（斜眼审视/翻白眼/瞪眼）、嘴角与手势（扶额捂眼/捂嘴/点赞），准确区分「怀疑质疑 vs 委屈低头」「绷不住/无奈笑嘻了 vs 阴险冷笑」「震惊呆住 vs 开心大笑」。',
-    '3. 命名规范（name）：3~8 字顺口中文暗号（主体+动作/情绪/图内文字，如「旋转红问号」「小狗怀疑质疑」「黄脸扶额绷不住」），严禁含冒号标点、严禁写“三帧/拼图/胶片”，同批不重名。',
-    `4. 分类（category）：仅从以下 10 类中单选：${catList}。`,
-    '5. 关键词（keywords）：8~12 个空格分隔中文词 = 画面主体与颜色（2~3词）+ 动作/图内字（2词）+ 真实聊天口语触发词（5~7词，如 为什么 啥意思 绷不住 笑死 真的假的 稳了）。',
-    '',
-    '编号与条目 ID 对应关系：',
+    mode === 'sheet' ? 'Tag every numbered meme cell (#1, #2...) in this contact sheet.' : 'Tag each meme image in order.',
+    '1. Pink "GIF 1>2>3" / "GIF 1>2>3>4" filmstrips show F1->F4 of ONE animated subject—never count multiples; read motion & punchline.',
+    '2. Read caption text first; else read subtle eyes/mouth/gesture accurately.',
+    `3. name: 2-4 word cue (no colons/punctuation, never "filmstrip/grid/frames", unique); category (one of): ${cats}.`,
+    '4. keywords: 6-10 space-separated lowercase words (subject + emotion/text + chat slang like why wtf lmao ok bruh).',
     mapLines,
-    '',
-    '请仅输出合法 JSON 数组（不要任何额外解释文字），格式：',
-    '[{"id":"stk_xxx","name":"...","category":"...","keywords":"..."}]',
+    'Return ONLY JSON array: [{"id":"...","name":"...","category":"...","keywords":"..."}]',
   ].join('\n');
 }
 
-function extractJsonArray(text) {
+export function extractJsonArray(text) {
   const trimmed = String(text || '').trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
   const start = candidate.indexOf('[');
   const end = candidate.lastIndexOf(']');
   if (start === -1 || end === -1 || end <= start) {
-    throw new Error('模型未返回有效 JSON 数组');
+    throw new Error('Model response did not contain a valid JSON array');
   }
-  return JSON.parse(candidate.slice(start, end + 1));
+  let parsed;
+  try {
+    parsed = JSON.parse(candidate.slice(start, end + 1));
+  } catch {
+    throw new Error('Model response contained malformed JSON');
+  }
+  if (!Array.isArray(parsed)) throw new Error('Model response JSON root was not an array');
+  return parsed;
 }
 
-async function callGeminiVision({ apiKey, model, prompt, pngBase64, baseUrl }) {
-  const root = (baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
-  const url = `${root}/models/${encodeURIComponent(model)}:generateContent`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: 'image/png', data: pngBase64 } },
-          ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(`Gemini API HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  }
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-  return extractJsonArray(text);
+function emptyUsage() {
+  return { inputTokens: 0, outputTokens: 0, totalTokens: 0, apiCalls: 0 };
 }
 
-async function callOpenAiCompatibleVision({ apiKey, model, prompt, pngBase64, baseUrl }) {
-  const root = (baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const url = `${root}/chat/completions`;
-  const headers = { 'Content-Type': 'application/json' };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model,
-      temperature: 0.2,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            {
-              type: 'image_url',
-              image_url: { url: `data:image/png;base64,${pngBase64}` },
-            },
-          ],
-        },
-      ],
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(`OpenAI-Compatible API HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  }
-  const data = await res.json();
-  const text = data?.choices?.[0]?.message?.content || '';
-  return extractJsonArray(text);
+function addUsage(acc, inc) {
+  if (!inc) return;
+  acc.inputTokens += Number(inc.inputTokens || 0);
+  acc.outputTokens += Number(inc.outputTokens || 0);
+  acc.totalTokens += Number(inc.totalTokens || 0);
+  acc.apiCalls += Number(inc.apiCalls || 0);
 }
 
-/**
- * Optional BYOK batch vision tagger using native Node fetch (zero external SDKs).
- * Supports Gemini API and any OpenAI-compatible VLM endpoint (SiliconFlow, OpenRouter, Ollama, etc.).
- */
-export async function runByokAutoTag(
-  store,
-  {
-    provider = 'gemini',
-    apiKey,
-    baseUrl,
-    model,
-    batchSize = 16,
-    onProgress = () => {},
-  } = {},
-) {
-  const pending = store.listAll().filter((s) => s.pendingTag);
-  if (pending.length === 0) {
-    return { totalPending: 0, updated: 0, skipped: 0, errors: [] };
-  }
-
-  const chosenProvider = String(provider || 'gemini').toLowerCase();
-  const resolvedKey =
-    apiKey ||
-    (chosenProvider === 'gemini'
-      ? process.env.GEMINI_API_KEY
-      : process.env.OPENAI_API_KEY || '');
-  const resolvedBase =
-    baseUrl ||
-    (chosenProvider === 'gemini'
-      ? process.env.GEMINI_BASE_URL
-      : process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1');
-  const resolvedModel =
-    model ||
-    (chosenProvider === 'gemini'
-      ? process.env.GEMINI_MODEL || 'gemini-2.5-flash'
-      : process.env.OPENAI_MODEL || 'gpt-4o-mini');
-
-  if (chosenProvider === 'gemini' && !resolvedKey) {
-    throw new Error('缺少 GEMINI_API_KEY（或可直接改用免 Key 的 Antigravity 聊天打标模式）');
-  }
-
-  let updated = 0;
-  let skipped = 0;
-  const errors = [];
-  const size = Math.max(1, Math.min(16, Number(batchSize) || 16));
-
-  for (let offset = 0; offset < pending.length; offset += size) {
-    const slice = pending.slice(offset, offset + size);
-    const entries = slice.map((s) => ({
-      id: s.id,
-      name: s.name,
-      buffer: store.readMediaBytes(s),
-    }));
-    const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, {
-      cellSize: 280,
-      cols: 4,
-    });
-    skipped += directItems.length;
-    if (!pngBuffer || sheetItems.length === 0) continue;
-
-    const prompt = buildPrompt(sheetItems);
-    const pngBase64 = pngBuffer.toString('base64');
-    onProgress({
-      batch: Math.floor(offset / size) + 1,
-      totalBatches: Math.ceil(pending.length / size),
-      count: sheetItems.length,
-    });
-
+async function parseJsonSafe(res, label, apiKey) {
+  const raw = typeof res.text === 'function' ? await res.text() : '';
+  if (raw) {
     try {
-      const parsed =
-        chosenProvider === 'gemini'
-          ? await callGeminiVision({
-              apiKey: resolvedKey,
-              model: resolvedModel,
-              prompt,
-              pngBase64,
-              baseUrl: resolvedBase,
-            })
-          : await callOpenAiCompatibleVision({
-              apiKey: resolvedKey,
-              model: resolvedModel,
-              prompt,
-              pngBase64,
-              baseUrl: resolvedBase,
-            });
-      const res = store.applyBatchTags(parsed, { markAnnotated: false });
-      updated += res.updated;
-      errors.push(...res.errors);
+      return JSON.parse(raw);
+    } catch {
+      throw new Error(`${label} returned invalid JSON: ${sanitizeErrorSnippet(raw, apiKey)}`);
+    }
+  }
+  if (typeof res.json === 'function') {
+    try {
+      return await res.json();
     } catch (err) {
-      errors.push(`批次 ${Math.floor(offset / size) + 1}: ${err.message}`);
+      throw new Error(`${label} JSON parse failed: ${sanitizeErrorSnippet(err?.message || err, apiKey)}`);
+    }
+  }
+  throw new Error(`${label} returned an empty response body`);
+}
+
+async function requestJson({ url, method = 'POST', headers, body, label, apiKey, fetchImpl = fetch, signal }) {
+  let res;
+  try {
+    res = await fetchImpl(url, {
+      method,
+      headers,
+      redirect: 'error',
+      signal,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') throw makeAbortError();
+    throw new Error(`${label} request failed: ${sanitizeErrorSnippet(err?.message || err, apiKey)}`);
+  }
+  if (!res.ok) {
+    const rawBody = typeof res.text === 'function' ? await res.text() : '';
+    const err = new Error(`${label} HTTP ${res.status}: ${sanitizeErrorSnippet(rawBody, apiKey)}`);
+    err.status = res.status;
+    err.rawBody = rawBody;
+    throw err;
+  }
+  return parseJsonSafe(res, label, apiKey);
+}
+
+async function callGeminiVision({ apiKey, model, prompt, images, baseUrl, fetchImpl = fetch, signal }) {
+  const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
+  const parts = [{ text: prompt }, ...images.map((img) => ({ inline_data: { mime_type: img.mimeType, data: img.base64 } }))];
+  const headers = { 'Content-Type': 'application/json', ...(apiKey ? { 'x-goog-api-key': apiKey } : {}) };
+
+  const cacheKey = `${safeOrigin(baseUrl)}|${model.toLowerCase()}`;
+  const sentThinkingConfig = GEMINI_THINKING_RE.test(model) && !thinkingUnsupported.has(cacheKey);
+  const generationConfig = {
+    temperature: 0.2,
+    responseMimeType: 'application/json',
+    ...(sentThinkingConfig ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
+  };
+
+  let data;
+  let apiCalls = 1;
+  try {
+    data = await requestJson({ url, headers, body: { contents: [{ parts }], generationConfig }, label: 'Gemini API', apiKey, fetchImpl, signal });
+  } catch (err) {
+    if (sentThinkingConfig && err?.status === 400 && THINKING_ERR_RE.test(err.rawBody || err.message || '') && !signal?.aborted) {
+      delete generationConfig.thinkingConfig;
+      apiCalls = 2;
+      data = await requestJson({ url, headers, body: { contents: [{ parts }], generationConfig }, label: 'Gemini API', apiKey, fetchImpl, signal });
+      thinkingUnsupported.add(cacheKey);
+    } else {
+      throw err;
     }
   }
 
-  return { totalPending: pending.length, updated, skipped, errors };
+  const outParts = data?.candidates?.[0]?.content?.parts || [];
+  const text = outParts.filter((p) => !p?.thought).map((p) => p?.text || '').join('');
+  const u = data?.usageMetadata || {};
+  const inputTokens = Number(u.promptTokenCount || 0);
+  const outputTokens = Number(u.candidatesTokenCount || 0) + Number(u.thoughtsTokenCount || 0);
+  let items;
+  try {
+    items = extractJsonArray(text);
+  } catch (err) {
+    throw new Error(`Gemini API output parse failed: ${sanitizeErrorSnippet(err?.message || err, apiKey)}`);
+  }
+  return {
+    items,
+    usage: { inputTokens, outputTokens, totalTokens: Number(u.totalTokenCount || inputTokens + outputTokens), apiCalls },
+  };
+}
+
+async function callOpenAiCompatibleVision({ apiKey, model, prompt, images, baseUrl, fetchImpl = fetch, signal }) {
+  const url = `${baseUrl}/chat/completions`;
+  const headers = { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) };
+  const content = [
+    { type: 'text', text: prompt },
+    ...images.map((img) => ({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.base64}` } })),
+  ];
+  const data = await requestJson({
+    url,
+    headers,
+    body: { model, temperature: 0.2, messages: [{ role: 'user', content }] },
+    label: 'OpenAI-compatible API',
+    apiKey,
+    fetchImpl,
+    signal,
+  });
+
+  const rawContent = data?.choices?.[0]?.message?.content;
+  const text = Array.isArray(rawContent)
+    ? rawContent.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('')
+    : String(rawContent || '');
+  const u = data?.usage || {};
+  const inputTokens = Number(u.prompt_tokens || 0);
+  const outputTokens = Number(u.completion_tokens || 0);
+  let items;
+  try {
+    items = extractJsonArray(text);
+  } catch (err) {
+    throw new Error(`OpenAI-compatible API output parse failed: ${sanitizeErrorSnippet(err?.message || err, apiKey)}`);
+  }
+  return {
+    items,
+    usage: { inputTokens, outputTokens, totalTokens: Number(u.total_tokens || inputTokens + outputTokens), apiCalls: 1 },
+  };
+}
+
+function validateModelTagItems(rawItems, allowedIds, apiKey) {
+  const accepted = [];
+  const rejectedErrors = [];
+  const seenIds = new Set();
+
+  for (const item of Array.isArray(rawItems) ? rawItems : []) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '').trim();
+    if (!id || !allowedIds.has(id) || seenIds.has(id)) continue;
+    if ([id, item.name, item.category, item.keywords].some((v) => containsCredentialMaterial(v, apiKey))) {
+      rejectedErrors.push(`Sticker ${id}: rejected model output containing credential material`);
+      continue;
+    }
+    const name = String(item.name || '').trim();
+    const keywords = String(item.keywords || '').trim();
+    if (!name || !keywords) {
+      rejectedErrors.push(`Sticker ${id}: model omitted required name or keywords`);
+      continue;
+    }
+    seenIds.add(id);
+    accepted.push({ id, name, category: String(item.category || '').trim(), keywords });
+  }
+  return { accepted, rejectedErrors };
+}
+
+const NON_VISION_MODEL_RE =
+  /(embed|embedding|whisper|tts|audio|speech|realtime|transcribe|dall-e|imagen|veo|lyria|sora|flux|stable-diffusion|sdxl|nano-banana|-image(?:-|$)|gemini-omni|robotics|computer-use|antigravity-|deep-research|moderation|rerank|bge-|aqa|bison|gecko|davinci|babbage|deepseek-chat|deepseek-reasoner|deepseek-coder|deepseek-r1|text-)/i;
+
+const VISION_POSITIVE_RE =
+  /(vision|\bvl\b|-vl\b|vl-|4o|gpt-4\.1|gpt-4\.5|gpt-5|\bo4\b|gemini|claude-3|claude-4|pixtral|llava|minicpm-v|internvl|glm-4\.?\d*v|qvq|qwen[\d.]*-vl|kimi-vl|gemma-[34]|mistral-small-3\.1|step-1v|yi-vision|grok-2-vision|llama-3\.2-(11|90)b)/i;
+
+function scoreVisionModel(id, visionConfirmed) {
+  const low = id.toLowerCase();
+  let score = visionConfirmed ? 100 : 10;
+  if (/flash-lite|\bmini\b|-mini\b|\bnano\b|-nano\b|\b[3478]b\b/i.test(low)) score += 35;
+  else if (/\bflash\b|-flash\b|hydrogen|haiku|small|\blite\b|-lite\b/i.test(low)) score += 25;
+  if (/latest/.test(low)) score += 8;
+  const ver = low.match(/(?:^|[-/])(\d+(?:\.\d+)?)(?:-|$)/);
+  if (ver) score += Math.min(12, parseFloat(ver[1]) * 2);
+  if (/exp|001|002/.test(low)) score -= 4;
+  return score;
+}
+
+/** Live zero-token model discovery via GET /models, ranking lightweight vision models first. */
+export async function listByokVisionModels(options = {}) {
+  const cfg = resolveByokConfig({ ...options, allowEmptyModel: true });
+  const isGemini = cfg.provider === 'gemini';
+  const headers = {};
+  if (cfg.apiKey) headers[isGemini ? 'x-goog-api-key' : 'Authorization'] = isGemini ? cfg.apiKey : `Bearer ${cfg.apiKey}`;
+  const data = await requestJson({
+    url: isGemini ? `${cfg.baseUrl}/models?pageSize=100` : `${cfg.baseUrl}/models`,
+    method: 'GET',
+    headers,
+    label: 'Model list',
+    apiKey: cfg.apiKey,
+    fetchImpl: options.fetchImpl || fetch,
+    signal: options.signal,
+  });
+
+  const rawList = isGemini
+    ? Array.isArray(data?.models) ? data.models : []
+    : Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
+  const visionModels = [];
+  const otherChatModels = [];
+  const seen = new Set();
+
+  for (const m of rawList) {
+    const id = (isGemini ? String(m?.name || '').replace(/^models\//, '') : String(m?.id || m?.name || '')).trim();
+    if (!id || seen.has(id) || NON_VISION_MODEL_RE.test(id) || containsCredentialMaterial(id, cfg.apiKey)) continue;
+    seen.add(id);
+
+    if (isGemini) {
+      const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+      if ((methods.length > 0 && !methods.includes('generateContent')) || !/gemini/i.test(id)) continue;
+      visionModels.push({ id, vision: true, score: scoreVisionModel(id, true) });
+      continue;
+    }
+
+    const mods = m?.architecture?.input_modalities || m?.modalities || m?.input_modalities;
+    const explicitImage = Array.isArray(mods) && mods.some((x) => String(x).toLowerCase().includes('image'));
+    if (Array.isArray(mods) && mods.length > 0 && !explicitImage) continue;
+    const visionConfirmed = explicitImage || VISION_POSITIVE_RE.test(id);
+    (visionConfirmed ? visionModels : otherChatModels).push({
+      id,
+      vision: visionConfirmed,
+      score: scoreVisionModel(id, visionConfirmed),
+    });
+  }
+
+  const byScore = (a, b) => b.score - a.score || a.id.localeCompare(b.id);
+  visionModels.sort(byScore);
+  otherChatModels.sort(byScore);
+  const picked = visionModels.length > 0 ? visionModels.slice(0, 40) : otherChatModels.slice(0, 20);
+  return { models: picked.map(({ id, vision }) => ({ id, vision })), visionCount: visionModels.length, totalRaw: rawList.length };
+}
+
+/** Tag ONE batch (up to 16 untagged stickers) via 4x4 filmstrip contact sheet + WebP multi-image fallback. */
+export async function runByokTagBatch(store, options = {}) {
+  const cfg = resolveByokConfig(options);
+  const fetchImpl = options.fetchImpl || fetch;
+  const signal = options.signal;
+  const pending = store.listAll().filter((s) => s.pendingTag);
+  if (pending.length === 0) {
+    return { done: true, pendingBefore: 0, processed: 0, updated: 0, remainingPending: 0, errors: [], usage: emptyUsage() };
+  }
+
+  const slice = pending.slice(0, cfg.batchSize);
+  const expectedUpdatedAt = {};
+  const entries = slice.map((s) => {
+    expectedUpdatedAt[s.id] = s.updatedAt || '';
+    return { id: s.id, name: s.name, ext: s.ext, animated: Boolean(s.animated), buffer: store.readMediaBytes(s) };
+  });
+
+  const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize: 280, cols: 4 });
+  const usage = emptyUsage();
+  const errors = [];
+  let updated = 0;
+  const callApi = cfg.provider === 'gemini' ? callGeminiVision : callOpenAiCompatibleVision;
+
+  const tagSubset = async (subset, images, mode) => {
+    const prompt = buildCompactVisionPrompt(subset, { lang: cfg.lang, mode });
+    const result = await callApi({ apiKey: cfg.apiKey, model: cfg.model, prompt, images, baseUrl: cfg.baseUrl, fetchImpl, signal });
+    addUsage(usage, result.usage);
+    if (signal?.aborted) {
+      if (mode === 'direct') {
+        errors.push('Tagging cancelled before writing WebP batch');
+        return false;
+      }
+      throw makeAbortError();
+    }
+    const { accepted, rejectedErrors } = validateModelTagItems(result.items, new Set(subset.map((x) => x.id)), cfg.apiKey);
+    errors.push(...rejectedErrors);
+    if (accepted.length > 0) {
+      const applied = store.applyBatchTags(accepted, { markAnnotated: false, onlyPending: true, expectedUpdatedAt });
+      updated += applied.updated;
+      errors.push(...applied.errors);
+    }
+    return true;
+  };
+
+  if (pngBuffer && sheetItems.length > 0) {
+    if (signal?.aborted) throw makeAbortError();
+    await tagSubset(sheetItems, [{ mimeType: 'image/png', base64: pngBuffer.toString('base64') }], 'sheet');
+  }
+
+  for (let i = 0; i < directItems.length; i += 8) {
+    if (signal?.aborted) {
+      if (updated > 0) {
+        errors.push('Tagging cancelled before remaining WebP items completed');
+        break;
+      }
+      throw makeAbortError();
+    }
+    const chunk = directItems.slice(i, i + 8);
+    const images = chunk.map((item) => ({ mimeType: mimeForExt(item.ext || 'webp'), base64: item.buffer.toString('base64') }));
+    try {
+      if (!(await tagSubset(chunk, images, 'direct'))) break;
+    } catch (err) {
+      if (updated > 0 || usage.apiCalls > 0) {
+        errors.push(sanitizeErrorSnippet(err?.message || err, cfg.apiKey));
+        break;
+      }
+      throw err;
+    }
+  }
+
+  const remainingPending = store.stats().pendingTag;
+  return { done: remainingPending === 0, pendingBefore: pending.length, processed: slice.length, updated, remainingPending, errors, usage };
+}
+
+/** Run BYOK batch vision tagging across all pending stickers in the library (used by CLI). */
+export async function runByokAutoTag(store, options = {}) {
+  const cfg = resolveByokConfig(options);
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+  const totalPending = store.listAll().filter((s) => s.pendingTag).length;
+  if (totalPending === 0) {
+    return { totalPending: 0, updated: 0, remainingPending: 0, errors: [], usage: emptyUsage() };
+  }
+
+  const totalBatches = Math.ceil(totalPending / cfg.batchSize);
+  let batchNum = 0;
+  let updated = 0;
+  const errors = [];
+  const usage = emptyUsage();
+
+  for (let iter = 0; iter < totalBatches + 2; iter++) {
+    const remainingNow = store.listAll().filter((s) => s.pendingTag).length;
+    if (remainingNow === 0) break;
+    batchNum++;
+    const count = Math.min(cfg.batchSize, remainingNow);
+    onProgress({ batch: batchNum, totalBatches, count });
+    try {
+      const res = await runByokTagBatch(store, options);
+      updated += res.updated;
+      addUsage(usage, res.usage);
+      errors.push(...res.errors);
+      if (res.updated === 0) {
+        if (res.errors.length === 0) {
+          errors.push(`Batch ${batchNum}: model returned 0 matching sticker IDs; stopping to prevent an infinite retry loop.`);
+        }
+        break;
+      }
+      if (res.errors.length > 0 && res.remainingPending > 0 && res.updated < count) break;
+    } catch (err) {
+      errors.push(`Batch ${batchNum}: ${sanitizeErrorSnippet(err?.message || err, cfg.apiKey)}`);
+      break;
+    }
+  }
+
+  return { totalPending, updated, remainingPending: store.stats().pendingTag, errors, usage };
 }

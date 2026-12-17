@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./docs/brand-logo.svg" width="92" height="92" alt="AGY Stickers Logo" />
   <h1>AGY Stickers</h1>
-  <p>把个人梗图文化带进 Antigravity：0 图片 Token 瞬发、免外部视觉 API Key 批量打标、纯本地运行的 MCP App 表情库插件。</p>
+  <p>把个人梗图文化带进 Antigravity：0 图片 Token 瞬发、中英双语自适应、三档省 Token 识图（内置轻量 / 外部便宜 API / 纯手工），纯本地运行的 MCP App 表情库插件。</p>
   <p>
     <strong>简体中文</strong> · <a href="./README.en.md">English</a>
   </p>
@@ -17,7 +17,7 @@
     <a href="#为什么做这个插件">初衷与亮点</a> ·
     <a href="#实机界面一览">界面展示</a> ·
     <a href="#快速安装">快速安装</a> ·
-    <a href="#导入个人梗图与打标">导入与打标</a> ·
+    <a href="#导入个人梗图与三档省-token-打标">导入与打标</a> ·
     <a href="#mcp-工具列表">MCP 工具</a> ·
     <a href="#现状与已知限制">现状与限制</a>
   </p>
@@ -37,7 +37,7 @@ https://github.com/user-attachments/assets/a00f961a-c809-4985-b6a9-c03c4f0c9bba
 
 ### 双主题个人梗图工作台
 
-侧边栏基于官方 `@modelcontextprotocol/ext-apps` 构建，内置 4 套皮肤（含深空黑曜与暖白手账）、3 档网格密度、常用置顶区、批注抽屉与拖拽导入：
+侧边栏基于官方 `@modelcontextprotocol/ext-apps` 构建，自动识别系统语言（中文 / 英文）并在顶栏提供 `🌐 EN / 中文` 一键切换，内置 4 套皮肤（含深空黑曜与暖白手账）、3 档网格密度、常用置顶区、批注抽屉与外部视觉 API 面板：
 
 <p align="center">
   <img src="./docs/screenshots/studio-showcase.png" alt="AGY Stickers Studio 深空黑曜与暖白手账双主题展示" width="100%" />
@@ -64,10 +64,10 @@ https://github.com/user-attachments/assets/a00f961a-c809-4985-b6a9-c03c4f0c9bba
 | 模块 | 做了什么 | 实测细节 |
 | :--- | :--- | :--- |
 | 静默瞬发 Hook (`hooks.json`) | 会话启动时预注 18 张多情绪文本映射表，并在输入含 `:暗号:` 时提前解码 | 日常配图 0 工具调用、0 工具卡片、0 图片 Token；冷门图由 `pick_sticker` 单步补查 |
-| 免 Key 视觉打标 (`prepare_tag_batch`) | 用纯 JS 把最多 16 张未打标梗图拼成 4×4 编号接触表 PNG，交由内置视觉 1 次读完 | 静态图满格渲染；真动图自动挑 3 个峰动帧排成 `GIF 1>2>3` 胶片条，准确识别动作 |
+| 免 Key 视觉打标 (`prepare_tag_batch`) | 用纯 JS 把最多 16 张未打标梗图拼成 4×4 编号接触表 PNG，交由内置视觉 1 次读完 | 静态图满格渲染；真动图全帧扫描驻留时长防运动模糊，自动排成 2×2 四格 `GIF 1>2>3>4` 电影胶片（0 额外 Token、单帧面积大 ~2.5×） |
 | 四级像素交叉去重 (`dedup.mjs`) | `SHA-256` 秒跳 → 128 位 `dHash` 初筛 → `16×16` RGB 色度与 `4×4` 局部块峰值差 → 动图三关键帧懒校验 | 拦住重压缩或缩放后的重复图，同时保留同系列换色、同模板改字和不同动作的 GIF |
-| 侧边栏工作台 (`dist/studio.html`) | 基于 `@modelcontextprotocol/ext-apps` 构建，支持 4 套皮肤、3 档密度、批注抽屉与拖拽导入 | `mtime` 热缓存 + 双字倒排索引查询 `< 0.05ms`，缩略图走 `ui_media_batch` 批量加载与 LRU 缓存 |
-| 可选桌面 UI 增强 (`src/desktop/`) | 独立 Shadow DOM 浮窗与客户端桥接，安装时由交互向导明确询问是否启用 | 解锁微信同款打字联想、底栏左侧 `Alt+E` 入口、用户气泡原速 GIF、AI 回复无字幕 136px 贴图 |
+| 侧边栏工作台 (`dist/studio.html`) | 基于 `@modelcontextprotocol/ext-apps` 构建，中英双语自适应 + 顶栏 `🌐` 瞬切、4 套皮肤、3 档密度与外部 BYOK 抽屉 | `mtime` 热缓存 + 双字倒排索引查询 `< 0.05ms`，缩略图走 `ui_media_batch` 批量加载与 LRU 缓存 |
+| 可选桌面 UI 增强 (`src/desktop/`) | 独立 Shadow DOM 浮窗与客户端桥接，随工作台语言偏好实时同步中英文界面 | 解锁中英文打字联想、底栏左侧 `Alt+E` 入口、用户气泡原速 GIF、AI 回复无字幕 136px 贴图 |
 
 ## 快速安装
 
@@ -80,7 +80,7 @@ https://github.com/user-attachments/assets/a00f961a-c809-4985-b6a9-c03c4f0c9bba
    - **Windows**：双击 `install.bat`
    - **macOS / Linux**：终端执行 `./install.sh`（或 `sh install.sh`）
 3. 向导会先装好官方核心插件（不修改客户端任何文件），再询问是否一并启用可选的「桌面 UI 增强」。输入 `Y` 回车即可全套配齐，输入 `N` 则保持 100% 零修改纯官方版。
-4. 在 Antigravity 插件管理确认启用 **AGY Stickers 个人表情库**，从侧边栏 `+` 菜单打开 **个人表情库** 即可使用。
+4. 在 Antigravity 插件管理确认启用 **AGY Stickers**，从侧边栏 `+` 菜单打开 **AGY Stickers** 即可使用（顶栏 `🌐` 按钮随时切换中英文）。
 
 > 卸载同理：双击 `uninstall.bat`（Windows）或执行 `./uninstall.sh`（macOS / Linux）。向导会按字节无损还原可选桌面增强（若已启用），并询问是否连同删除 `~/.gemini/antigravity/plugin_data/agy-stickers/` 里的本地图库与索引（**默认一路回车彻底清空零残留**；如需保留个人图库，在最后一步输入 `N` 即可）。
 
@@ -96,34 +96,46 @@ node dist/cli.mjs install --interactive
 
 如果只需要在脚本或 CI 中静默安装核心插件（不进入交互询问），直接运行 `node dist/cli.mjs install`；如需单独管理可选桌面增强，可使用 `node dist/cli.mjs desktop install|uninstall|status`。
 
-## 导入个人梗图与打标
+## 导入个人梗图与三档省 Token 打标
 
-首次安装会在空图库里放置 1 张原创引导贴纸（`快传你的图!`，`by Vort3x`，删除后不会再次自动生成），工作台右上角菜单也内置了 4 张原创 CC0 示例图供直接试用。
+首次安装会在空图库里按系统语言放置 1 张原创引导贴纸（中文 `快传你的图!` / 英文 `DROP MEMES!`，均为 `by Vort3x`），**在你首次导入自己的表情包后会自动索引清理并删掉对应原图文件（无需手动删除，且永不再重新生成）**；工作台右上角菜单也内置了 4 张原创 CC0 双语示例图供直接试用。
 
-导入自己的梗图库有三种方式：
+拖入图片或导入整目录后，可根据自身额度自由选择三种打标方式：
 
-1. **拖拽导入**：把本地 `PNG / JPG / GIF / WebP` 图片或导出的 `.zip` 图包直接拖进侧边栏工作台，点顶部提示条的「一键免 Key 打标」，Antigravity 会用自身视觉额度分批起名与分类。
+| 打标模式 | 适用人群 | 额度 / 费用实测估算 | 安全与机制说明 |
+| :--- | :--- | :--- | :--- |
+| **1. 内置免 Key（首选推荐 · 切 `Hydrogen Low` / 轻量档）** | 绝大多数用户首选：直接用 Antigravity 自身额度、不花一分额外 API 钱、同时兼顾复杂 GIF 准度 | **实测估算**：每 16 张梗图合成 1 张 4×4 胶片接触表，视觉输入精确仅 **`1,064` 图片 Token**（比逐张传图省 **`12×–16×`**）。**强烈建议新开空白对话 + 切到 `Hydrogen (Low)` 或轻量视觉档位**（思考 Token 比默认直省 **~77%**、速度 **3×**），整理 **100 张梗图（7 批）净增仅约 `20k–25k` Token**，大致相当于 7 次日常问答 | 零外部配置、零额外账单；注意**不要在写满代码的超长旧对话里连跑十几批**，避免历史记录滚雪球重复消耗额度 |
+| **2. 外部便宜视觉 API（BYOK）** | Pro 额度紧张、图库很大（几百上千张）、想用 DeepSeek / Qwen / OpenRouter / 硅基或本地 Ollama 的用户 | 统一支持 **OpenAI 兼容（通用）** 与 **Gemini 原生** 两大协议（无需穷举厂商），同样走 **16 合 1 胶片接触表 + WebP 8 张合批**；实测 **200 张梗图**在 Flash-Lite 档仅约 **`$0.04`**、在 `Hydrogen (Low)` 档约 **`$0.24`**，本地 Ollama 为 **`$0`** | **绝不写盘、绝不私自替选 Key**：仅在内存中检测白名单标准环境变量名（如 `GEMINI_API_KEY`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`、`OPENROUTER_API_KEY`、`DASHSCOPE_API_KEY` 等），由你在面板「密钥来源」下拉框**亲自点名选用哪一个**，或选择「手动粘贴一次性会话 Key（关闭即清，绝不读环境变量）」「本地免 Key」 |
+| **3. 纯手工标注队列** | 不想花任何额度、完全零 AI 介入、喜欢自己起暗号的用户 | **0 额度 / `$0` / 0 AI 调用** | 点击横幅「纯手工标注」，抽屉自动锁定未打标队列，填完名称与触发词按 `Ctrl+Enter` 立刻保存并跳转下一张 |
+
+导入并打标自己的梗图库：
+
+1. **拖拽导入 + 工作台三档一键打标**：把本地 `PNG / JPG / GIF / WebP` 图片或 `.zip` 图包直接拖进侧边栏工作台，顶部横幅仅针对**新导入的未打标图**提供三选一：「免 Key 轻量打标（首次清晰指引、后续一键静默复制）」「外部 API 识图（双通用协议 + 多 Key 自选 + `GET /models` 自动筛出多模态视觉模型 + 一键让 Agent 帮跑）」或「纯手工标注」。
 2. **聊天导入整目录**：直接在对话框告诉 Antigravity：
-   > 帮我把 `D:\MyStickers` 导入 agy-stickers 并用内置视觉能力批量打标
-3. **可选 BYOK 命令行批处理**：如果手头有几百张图且已有 Gemini 或任意 OpenAI 兼容视觉模型 Key（如 SiliconFlow、OpenRouter、本地 Ollama），也可以跑 CLI：
+   > 帮我把 `D:\MyStickers` 导入 agy-stickers，并用轻量视觉档位批量打标
+3. **可选 BYOK 命令行批处理**（同样采用 16 合 1 胶片条 + WebP 合批省 Token 引擎）：
 
 ```bash
 # 扫描并四级去重入库
 node dist/cli.mjs import-folder "D:\MyStickers"
 
-# 方式 A：Gemini API（替换为当前可用的轻量多模态模型，或通过 GEMINI_MODEL 指定）
-GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model <your-gemini-model>
+# 方式 A：Gemini API（自动读取标准环境变量 GEMINI_API_KEY，指定当前可用的轻量多模态模型）
+GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model <your-vision-model> --lang zh
 
-# 方式 B：任意 OpenAI 兼容接口（含本地 Ollama）
+# 方式 B：任意 OpenAI 兼容接口（也可直接通过 --env-key 点名使用已有环境变量，如 DEEPSEEK_API_KEY / OPENROUTER_API_KEY）
 OPENAI_API_KEY=your_key OPENAI_BASE_URL=https://api.example.com/v1 \
-  node dist/cli.mjs auto-tag --provider openai --model your-vlm-model
+  node dist/cli.mjs auto-tag --provider openai --model <your-vision-model> --lang zh
+
+# 方式 C：显式点名本机已有环境变量或免 Key 本地 Ollama
+node dist/cli.mjs auto-tag --env-key DEEPSEEK_API_KEY --model <your-vision-model> --lang zh
+node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang zh
 ```
 
-如果某张梗图自动识别的意思不够准，可以在工作台点卡片右上角「批注」抽屉直接改名改词（`Ctrl+Enter` 保存并切下一张），或者在聊天里直接告诉 Antigravity「`:某梗图:` 是绷不住了的意思」，AI 会调用 `update_sticker` 写回并在后续搜索中优先加权。
+> **温馨提示（务必了解）**：无论是内置模型还是高价外部 API，自动识图结果都**不一定 100% 精准**——尤其是**动作复杂/非平滑突变的 GIF 动图**，以及**带个人群聊语境的微妙表情**，AI 很容易产生理解偏差。建议批量打标完成后，在工作台花 10 秒快速过一眼；发现意思不对的图，点卡片右上角「批注 (`✎`)」改名改词（`Ctrl+Enter` 保存并切下一张），或在聊天里直接告诉 Antigravity「`:某梗图:` 是某某意思」，AI 会调用 `update_sticker` 写回并在后续搜索中永久优先加权。
 
 ## MCP 工具列表
 
-服务端向模型暴露 12 个零图片 Token 工具；另有 11 个 `ui_*` 工作台内部 RPC 工具通过 `visibility: ["app"]` 隐藏，不占用模型上下文。
+服务端向模型暴露 12 个零图片 Token 工具；另有 15 个 `ui_*` 工作台内部 RPC 工具通过 `visibility: ["app"]` 隐藏，不占用模型上下文。
 
 <details>
 <summary>展开查看全部 12 个模型可见 MCP 工具与参数说明</summary>
@@ -138,7 +150,7 @@ OPENAI_API_KEY=your_key OPENAI_BASE_URL=https://api.example.com/v1 \
 | `collect_sticker` | 收藏单张本地图片入库 | `path`*, `name?`, `category?`, `keywords?` |
 | `delete_sticker` | 按名称或 ID 删除单张梗图并清理孤立媒体文件 | `name`* |
 | `import_folder` | 递归扫描目录、四级去重入库并排入待打标队列 | `path`*, `recursive?`, `dedupe_perceptual?`, `limit?` |
-| `prepare_tag_batch` | 生成 4×4 编号胶片条接触表 PNG（最多 16 张） | `batch_size?` (1–16) |
+| `prepare_tag_batch` | 生成 4×4 编号胶片条接触表 PNG（最多 16 张） | `batch_size?` (1–16), `lang?` (`en`/`zh`) |
 | `apply_tag_batch` | 批量写回打标结果并删除临时接触表 | `items`*, `cleanup_sheet_path?` |
 | `export_pack` | 导出 `agy-stickers/1` 便携 ZIP 图包 | `out_path?` |
 | `import_pack` | 导入 `agy-stickers/1` 图包或纯图片 ZIP（流式防炸弹校验） | `path`*, `dedupe_perceptual?` |
@@ -161,17 +173,17 @@ agy-stickers/
 │   ├── desktop/                               # 可选纯 Node.js ASAR 编解码器、IPC 桥接与 Shadow DOM 浮窗
 │   └── cli.mjs                                # 一体化安装/卸载向导与命令行工具
 ├── scripts/                                   # esbuild 打包脚本与 Release ZIP 生成器
-└── test/                                      # Node 内置测试套件（14 项单元测试）
+└── test/                                      # Node 内置测试套件（34 项单元与跨平台端到端测试）
 ```
 
-- **纯本地存储**：全部原图、索引 `library.json` 与视觉指纹 `fingerprints.json` 只保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测、无云端上传。
-- **双层安全隔离**：核心插件（`dist/server.mjs` 约 130 KB）不触碰客户端任何文件，也不会后台拉起常驻子进程。只有当你在安装向导里明确同意启用「桌面 UI 增强」时，才会向本地 `resources/app.asar` 写入隔离块并重算 SHA-256 块校验；卸载时按字节完整移除。
+- **纯本地存储与零密钥落盘**：全部原图、索引 `library.json` 与视觉指纹 `fingerprints.json` 只保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测、无云端上传。外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描用户磁盘配置文件，也绝不将任何 Key 写入硬盘或导出包。
+- **双层安全隔离**：核心插件（`dist/server.mjs` 约 139 KB）不触碰客户端任何文件，也不会后台拉起常驻子进程。只有当你在安装向导里明确同意启用「桌面 UI 增强」时，才会向本地 `resources/app.asar` 写入隔离块并重算 SHA-256 块校验；卸载时按字节完整移除。
 
 ## 现状与已知限制
 
-- **实测环境**：已在 Windows 11 + Antigravity `2.41.1` + Node.js `v22` 上完成全功能实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 14 项单元测试。
+- **实测环境**：已在 Windows 11 + Antigravity `2.41.1` + Node.js `v22` 上完成全功能实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 34 项单元与跨平台端到端测试并校验 `dist/` 零漂移。
 - **macOS 签名校验限制**：若 macOS 版 Antigravity 在 `Info.plist` 中启用了 `ElectronAsarIntegrity`，安装向导会自动检测并跳过桌面 UI 修改以防客户端闪退，此时可正常使用零侵入的官方核心插件全部功能。
-- **WebP 接触表回退**：纯 JS 图像解码器目前原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；库里的 `WebP` 梗图可正常入库与展示，但在免 Key 打标阶段会通过 `direct_items` 回退为单图读取。
+- **WebP 接触表回退**：纯 JS 图像解码器目前原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；库里的 `WebP` 梗图可正常入库与展示，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK API 模式则自动按每 8 张合批发送，不会漏标。
 - **客户端大版本升级**：官方核心插件不受影响；如启用了可选桌面 UI 增强且 Antigravity 升级覆盖了 `app.asar`，重新运行一次 `install.bat` 或 `./install.sh` 即可恢复。
 
 ## 开发与测试
@@ -179,7 +191,7 @@ agy-stickers/
 ```bash
 npm install
 npm run build        # 构建 dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/studio.html
-npm test             # 运行全部 14 项单元测试
+npm test             # 运行全部 34 项单元与跨平台端到端测试
 npm run release      # 打包免依赖 Release ZIP 至 release/
 ```
 
