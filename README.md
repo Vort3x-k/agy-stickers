@@ -1,7 +1,9 @@
 <div align="center">
-  <img src="./docs/brand-logo.svg" width="92" height="92" alt="AGY Stickers Logo" />
-  <h1>AGY Stickers</h1>
-  <p>把个人梗图文化带进 Antigravity：0 图片 Token 瞬发、中英双语自适应、三档省 Token 识图（内置轻量 / 外部便宜 API / 纯手工），纯本地运行的 MCP App 表情库插件。</p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/banners/hero-dark-zh.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/banners/hero-light-zh.png" />
+    <img alt="AGY Stickers — 把你的个人表情包，直接塞进 Antigravity 斗图" src="./docs/banners/hero-light-zh.png" width="100%" />
+  </picture>
   <p>
     <strong>简体中文</strong> · <a href="./README.en.md">English</a>
   </p>
@@ -15,7 +17,7 @@
   </p>
   <p>
     <a href="#为什么做这个插件">初衷与亮点</a> ·
-    <a href="#实机界面一览">界面展示</a> ·
+    <a href="#实机动态演示">实机演示</a> ·
     <a href="#快速安装">快速安装</a> ·
     <a href="#导入个人梗图与三档省-token-打标">导入与打标</a> ·
     <a href="#mcp-工具列表">MCP 工具</a> ·
@@ -33,30 +35,38 @@ https://github.com/user-attachments/assets/82551db6-1f91-4540-999f-c3793e23be89
 
 直接把梗图当普通附件传进对话框会迅速吃掉大量多模态 Token，而自己写脚本、配外部视觉 API Key 给几百张私藏梗图打标又费钱又折腾。AGY Stickers 用纯 Node.js 把整条链路放在本机跑通：回复走本地文件链接零图片 Token，导入整目录梗图直接借用 Antigravity 内置视觉能力免 Key 打标，架构上清晰拆成「零侵入官方核心插件」和「可选桌面 UI 增强」两层，全部图片与索引都只保存在你自己的硬盘里。
 
-## 实机界面一览
+## 实机动态演示
 
-### 双主题个人梗图工作台
+### 16 合 1 与 2×2 电影胶片免 Key 识图
 
-侧边栏基于官方 `@modelcontextprotocol/ext-apps` 构建，自动识别系统语言（中文 / 英文）并在顶栏提供 `🌐 EN / 中文` 一键切换，内置 4 套皮肤（含深空黑曜与暖白手账）、3 档网格密度、常用置顶区、批注抽屉与外部视觉 API 面板：
+导入本地文件夹后，纯 JS 拼图器会将最多 16 张未打标梗图合成一张高清晰度编号接触表 PNG（仅消耗 `1,064` 图片 Token，比逐张传图省 `12×–16×`），由 Antigravity 内置多模态能力一次读完并入库。静态图完整保留细节，动态 GIF 自动扫描全帧驻留时长并提取 4 个清晰关键帧排成带 `GIF 1>2>3>4` 标识的 `2×2` 电影胶片，避免把旋转或突发动作的单张动图误判；同时支持零落盘外部便宜 API 与纯手工队列：
 
 <p align="center">
-  <img src="./docs/screenshots/studio-showcase.png" alt="AGY Stickers Studio 深空黑曜与暖白手账双主题展示" width="100%" />
+  <img src="https://github.com/user-attachments/assets/8dac5637-07ed-4bb6-99f9-c518250490bb" alt="16 合 1 与 2x2 电影胶片免 Key 视觉打标演示" width="92%" />
 </p>
 
-### 微信同款打字联想与聊天气泡动图
+### 整文件夹与多格式拖入，重复图自动拦截
 
-启用可选「桌面 UI 增强」后，输入关键词即可像微信一样原地弹出梗图联想条（`↓` 选图、`Enter` 追加、`Shift+Enter` 直接替换文字发送），聊天气泡原速播放 GIF，同时解锁底栏左侧 `Alt+E` 快捷入口：
+将本地文件夹或 `PNG / JPG / GIF / WebP / ZIP` 直接拖进侧边栏工作台即可入库。四级像素交叉去重引擎会当场弹开缩图重压后的重复副本，同时保留同系列换色、改字变体与不同动作的 GIF；首次导入自己的表情包后还会自动清理新手引导占位图：
 
 <p align="center">
-  <img src="./docs/screenshots/inline-suggest.png" alt="微信同款打字联想浮窗与聊天气泡原速梗图展示" width="86%" />
+  <img src="https://github.com/user-attachments/assets/4d0dfa2a-a212-4b93-a077-0e195c927598" alt="整文件夹与多格式拖入及实时去重演示" width="92%" />
 </p>
 
-### 免外部 API Key 的 4×4 胶片条视觉打标
+### 微信同款打字联想与 0 图片 Token 瞬发
 
-导入本地文件夹后，纯 JS 拼图器会将最多 16 张未打标梗图合成一张高清晰度编号接触表 PNG，由 Antigravity 内置多模态能力一次读完并入库。静态图完整保留细节，动态 GIF 自动扫描全帧驻留时长并提取 4 个清晰关键帧排成带 `GIF 1>2>3>4` 标识的 `2×2` 电影胶片，避免把旋转或突发动作的单张动图误判：
+启用可选「桌面 UI 增强」后，输入关键词即可像微信一样原地弹出梗图联想条（`↓` 选图、`Enter` 追加、`Shift+Enter` 直接替换文字发送，写代码与输入网址自动静默），聊天气泡原速播放 GIF，同时解锁底栏左侧 `Alt+E` 快捷入口；AI 日常配图通过静默 Hook 本地直出，全程 0 工具卡片、0 图片 Token：
 
 <p align="center">
-  <img src="./docs/screenshots/filmstrip-vision.png" alt="4x4 免外部 API Key 视觉打标胶片接触表展示" width="96%" />
+  <img src="https://github.com/user-attachments/assets/3ff01194-cd86-4f6e-81fb-6d057aea874c" alt="微信同款打字联想与 0 图片 Token 瞬发演示" width="92%" />
+</p>
+
+### 双主题工作台、批量管理与双语瞬切
+
+侧边栏基于官方 `@modelcontextprotocol/ext-apps` 构建，内置 4 套皮肤（含深空黑曜与暖白手账）、3 档网格密度、常用置顶区、批量多选清理、批注抽屉与外部视觉 API 面板；自动识别系统语言并在顶栏提供 `🌐 EN / 中文` 一键切换：
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/4bba1920-1d54-4e4b-90df-c236e50bb9f7" alt="双主题工作台、批量多选与中英双语瞬切演示" width="92%" />
 </p>
 
 ## 核心机制

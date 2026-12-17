@@ -1,7 +1,9 @@
 <div align="center">
-  <img src="./docs/brand-logo.svg" width="92" height="92" alt="AGY Stickers Logo" />
-  <h1>AGY Stickers</h1>
-  <p>Bring your personal meme culture into Antigravity: zero-image-token instant replies, full English &amp; Chinese auto-detected UI, and 3-mode token-saving vision tagging (built-in lightweight, zero-disk BYOK API, or pure manual).</p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/banners/hero-dark-en.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/banners/hero-light-en.png" />
+    <img alt="AGY Stickers — Drop your own memes straight into Antigravity" src="./docs/banners/hero-light-en.png" width="100%" />
+  </picture>
   <p>
     <a href="./README.md">简体中文</a> · <strong>English</strong>
   </p>
@@ -15,7 +17,7 @@
   </p>
   <p>
     <a href="#why-i-built-this">Why This Exists</a> ·
-    <a href="#visual-showcase">Showcase</a> ·
+    <a href="#live-showcase">Showcase</a> ·
     <a href="#quick-start">Quick Start</a> ·
     <a href="#importing--3-mode-token-saving-tagging">Import &amp; Tag</a> ·
     <a href="#mcp-tools-reference">MCP Tools</a> ·
@@ -33,30 +35,38 @@ That raised a simple question: why not bring personal meme culture naturally int
 
 Uploading reaction memes as raw chat attachments burns multimodal tokens quickly, while wiring up scripts and paying for an external vision API key just to label hundreds of saved memes is tedious. AGY Stickers runs the entire workflow locally in pure Node.js: replies render via local file links at zero image tokens, folder imports tag batches through Antigravity's built-in vision with no extra API key, and the codebase splits cleanly into a zero-modification official core plugin plus an optional desktop UI enhancement, keeping every image and index on your own disk.
 
-## Visual Showcase
+## Live Showcase
 
-### Dual-Theme Personal Meme Studio
+### Zero-API-Key 16-in-1 & 2×2 Filmstrip Vision Tagging
 
-Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps` with automatic system-locale detection (English / Chinese) plus a topbar `🌐 EN / 中文` toggle, 4 themes (including Obsidian Dark and Warm Paper), 3 grid densities, pinned favorites, inline annotation drawer, and a zero-disk External Vision API drawer:
+When importing a local folder, the pure-JS sheet builder packs up to 16 untagged memes into one numbered 4×4 contact sheet PNG (`1,064` image tokens total, `12×–16×` cheaper than sending files individually) so Antigravity's built-in vision reads them in a single pass. Static images keep full cells, while animated GIFs scan all frames with dwell-weighted anti-blur sampling into `2×2` `GIF 1>2>3>4` cinema quads so rotating or fast-cut animations are read accurately — alongside optional zero-disk BYOK API and pure manual modes:
 
 <p align="center">
-  <img src="./docs/screenshots/studio-showcase-en.png" alt="AGY Stickers Studio in Obsidian Dark and Warm Paper themes" width="100%" />
+  <img src="https://github.com/user-attachments/assets/471c24e2-a133-4bc4-bfc1-8cd54ee9f9e0" alt="Zero-API-key 16-in-1 and 2x2 filmstrip vision tagging demo" width="92%" />
 </p>
 
-### WeChat-Style Inline Suggest & Live GIF Bubbles
+### Multi-Format Drag & Drop with Real-Time Deduplication
 
-With the optional Desktop UI enhancement enabled, typing keywords opens an inline reaction picker right above the composer (`↓` to pick, `Enter` to append, `Shift+Enter` to replace text and send), user chat bubbles animate full-speed GIFs, and an `Alt+E` quick picker sits next to the composer `+` button:
+Drop an entire folder or mixed `PNG / JPG / GIF / WebP / ZIP` files straight into Studio. The 4-stage pixel dedup engine bounces resized or recompressed duplicates on contact while keeping color swaps, edited captions, and distinct GIF motions, and clears the starter placeholder automatically as soon as your own memes arrive:
 
 <p align="center">
-  <img src="./docs/screenshots/inline-suggest-en.png" alt="WeChat-style inline sticker suggestions and live GIF chat bubbles" width="86%" />
+  <img src="https://github.com/user-attachments/assets/87f8cf1e-1e35-4580-8ddd-5641ca8ad93a" alt="Multi-format drag-and-drop import with real-time pixel deduplication demo" width="92%" />
 </p>
 
-### Zero-API-Key 4×4 Filmstrip Vision Tagging
+### WeChat-Style Inline Suggest & 0-Image-Token Replies
 
-When importing a local folder, the pure-JS sheet builder packs up to 16 untagged memes into one high-resolution numbered contact sheet PNG so Antigravity's built-in vision reads them in a single pass. Static images keep full cells, while animated GIFs scan all frames with dwell-weighted anti-blur sampling into `2×2` `GIF 1>2>3>4` cinema quads so rotating or fast-cut animations are read accurately:
+With the optional Desktop UI enhancement enabled, typing keywords opens an inline reaction picker above the composer (`↓` to pick, `Enter` to append, `Shift+Enter` to replace text and send; stays quiet inside code blocks and URLs), user bubbles animate full-speed GIFs, and an `Alt+E` picker sits next to `+`. AI replies render directly from local links via the silent hook with 0 tool cards and 0 image tokens:
 
 <p align="center">
-  <img src="./docs/screenshots/filmstrip-vision.png" alt="4x4 zero-API-key filmstrip vision contact sheet output" width="96%" />
+  <img src="https://github.com/user-attachments/assets/437460fb-f3b3-442e-86d8-9ce6c217d88d" alt="WeChat-style inline sticker suggestions and zero-image-token instant replies demo" width="92%" />
+</p>
+
+### Dual-Theme Studio, Bulk Actions & Live Bilingual Switch
+
+Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps` with 4 themes (including Obsidian Dark and Warm Paper), 3 grid densities, pinned favorites, multi-select bulk cleanup, inline annotation drawer, and a zero-disk External Vision API drawer; auto-detects system locale and switches English / Chinese live from the topbar `🌐` button:
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/d461560c-a0d9-4688-b94d-7b6e7be66675" alt="Dual-theme Studio, bulk multi-select, and live English/Chinese toggle demo" width="92%" />
 </p>
 
 ## How It Works
