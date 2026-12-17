@@ -10,6 +10,7 @@ import { StickerStore, resolveDataDir } from './core/store.mjs';
 import { exportStickerPack, importLocalFolder, importStickerPack } from './core/pack.mjs';
 import { runByokAutoTag } from './core/vlm.mjs';
 import { applyDesktopAction, hasMacAsarIntegrityFuse, statusDesktop, watchUntilUnlocked } from './desktop/manager.mjs';
+import { defaultPortFile, listDevToolsTargets, readDevToolsPort } from './sidecar/cdp-client.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -23,7 +24,11 @@ const CLI_TEXT = {
     nextStep: 'Next step: open or reload Antigravity, enable "AGY Stickers" in Plugins Manager, and open AGY Stickers from the sidebar "+" menu.',
     step1Core: '\n[1/2] Installing official core plugin (zero edits to Antigravity files: sidebar Studio + zero-image-token replies + 16-in-1 vision tagging)...',
     noDesktopCompat: '\n[2/2] No compatible local desktop app.asar detected. Keeping the pure official core plugin (all core features are ready).',
-    macFuseSkip: '\n[2/2] Detected macOS ElectronAsarIntegrity fuse on Antigravity. Skipped desktop patching automatically for safety; the pure official core plugin is ready.',
+    macFuseSkip: '\n[2/2] Detected macOS ElectronAsarIntegrity fuse on Antigravity. Skipped app.asar patching automatically for safety; the pure official core plugin is ready.',
+    qMacSidecarEnable: 'Enable optional zero-patch Sidecar + CDP mode instead? (Requires launching Antigravity with --remote-debugging-port=9222) [y/N]: ',
+    sidecarEnabled: (p) => `[AGY Stickers] Zero-patch Sidecar + CDP mode enabled: ${p}\n  Tip: launch Antigravity with --remote-debugging-port=9222 (or set AGY_CDP_PORT) so the sidecar can attach without modifying app.asar.`,
+    sidecarDisabled: (p) => `[AGY Stickers] Zero-patch Sidecar + CDP mode disabled: ${p}`,
+    sidecarNotEnabled: (p) => `[AGY Stickers] Sidecar mode is not currently enabled in: ${p}`,
     step2Intro:
       '\n[2/2] Optional: Desktop UI Enhancement (pure Node.js local extension; cleanly reversible byte-for-byte via uninstall)\n' +
       '  Unlocks:\n' +
@@ -57,6 +62,7 @@ Usage:
   node dist/cli.mjs install [--interactive] [--core-only] [--lang en|zh] [--dir <path>]
   node dist/cli.mjs uninstall [--interactive] [--purge | --keep-data] [--lang en|zh] [--dir <path>]
   node dist/cli.mjs desktop install|uninstall|status [--restart] [--target <app.asar>]
+  node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status [--dir <path>]
   node dist/cli.mjs import-folder <folder> [--data-dir <dir>]
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
@@ -74,7 +80,11 @@ Usage:
     nextStep: '下一步：打开或刷新 Antigravity，在插件管理启用「AGY Stickers」，从侧边栏 + 菜单打开即可使用。',
     step1Core: '\n[1/2] 正在安装官方核心插件（零客户端修改：侧边栏工作台 + AI 零延迟发图 + 16 合 1 视觉打标）…',
     noDesktopCompat: '\n[2/2] 未检测到可兼容的本地桌面端 app.asar，已保留纯官方核心插件（可正常使用全部核心功能）。',
-    macFuseSkip: '\n[2/2] 检测到当前 macOS 客户端启用了 ElectronAsarIntegrity 签名强校验，已自动跳过桌面修改以保安全，纯官方核心插件已就绪。',
+    macFuseSkip: '\n[2/2] 检测到当前 macOS 客户端启用了 ElectronAsarIntegrity 签名强校验，已自动跳过 app.asar 修改以保安全，纯官方核心插件已就绪。',
+    qMacSidecarEnable: '是否改用「免改包 Sidecar + CDP」可选桌面增强通道？（需为 Antigravity 启用 --remote-debugging-port=9222）[y/N]: ',
+    sidecarEnabled: (p) => `[AGY Stickers] 已启用免改包 Sidecar + CDP 通道: ${p}\n  提示：启动 Antigravity 时附带 --remote-debugging-port=9222（或设置环境变量 AGY_CDP_PORT），即可零修改 app.asar 自动挂载桌面增强。`,
+    sidecarDisabled: (p) => `[AGY Stickers] 已停用免改包 Sidecar + CDP 通道: ${p}`,
+    sidecarNotEnabled: (p) => `[AGY Stickers] 当前插件目录尚未启用 Sidecar 通道: ${p}`,
     step2Intro:
       '\n[2/2] 可选：桌面 UI 增强（纯 Node.js 本地扩展，随时可由 uninstall 一键按字节无损还原）\n' +
       '  可额外解锁：\n' +
@@ -108,6 +118,7 @@ Usage:
   node dist/cli.mjs install [--interactive] [--core-only] [--lang en|zh] [--dir <path>]
   node dist/cli.mjs uninstall [--interactive] [--purge | --keep-data] [--lang en|zh] [--dir <path>]
   node dist/cli.mjs desktop install|uninstall|status [--restart] [--target <app.asar>]
+  node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status [--dir <path>]
   node dist/cli.mjs import-folder <folder> [--data-dir <dir>]
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
@@ -240,7 +251,14 @@ async function runInteractiveInstall({ targetDir, target, dataDir, coreOnly = fa
 
   const st = statusDesktop({ target, dataDir });
   if (!st.found || !st.compatible) return console.log(T.noDesktopCompat);
-  if (process.platform === 'darwin' && hasMacAsarIntegrityFuse(st.target)) return console.log(T.macFuseSkip);
+  if (process.platform === 'darwin' && hasMacAsarIntegrityFuse(st.target)) {
+    console.log(T.macFuseSkip);
+    if (await promptYesNo(T.qMacSidecarEnable, false)) {
+      const cfgPath = enableSidecarMode(targetDir);
+      console.log(T.sidecarEnabled(cfgPath));
+    }
+    return;
+  }
 
   if (st.installed) {
     console.log(T.qDesktopRefresh);
@@ -350,6 +368,61 @@ async function runInteractiveUninstall({ targetDir, target, dataDir, purgeFlag, 
   uninstallPlugin(targetDir, { silentDesktopHint: desktopHandled, purgeData: shouldPurge, dataDir, lang });
 }
 
+function resolveSidecarConfigPath(targetDir) {
+  const dest = path.resolve(targetDir || defaultPluginInstallDir());
+  return { dest, dir: path.join(dest, 'sidecars', 'agy_stickers'), file: path.join(dest, 'sidecars', 'agy_stickers', 'sidecar.json') };
+}
+
+function enableSidecarMode(targetDir) {
+  const srcRoot = resolveSourceRoot();
+  const { dest, dir, file } = resolveSidecarConfigPath(targetDir);
+  const manifestPath = path.join(dest, 'plugin.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`Plugin is not installed at "${dest}". Run "node dist/cli.mjs install" first.`);
+  }
+  const tplSrc = [path.join(dest, 'assets', 'sidecar.template.json'), path.join(srcRoot, 'assets', 'sidecar.template.json')].find((p) =>
+    fs.existsSync(p),
+  );
+  if (!tplSrc) throw new Error('Missing assets/sidecar.template.json; rebuild or re-download release ZIP.');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(tplSrc, file);
+  return file;
+}
+
+function disableSidecarMode(targetDir) {
+  const { dest, dir, file } = resolveSidecarConfigPath(targetDir);
+  if (!fs.existsSync(file) && !fs.existsSync(dir)) return { removed: false, dest };
+  fs.rmSync(dir, { recursive: true, force: true });
+  const parent = path.join(dest, 'sidecars');
+  try {
+    if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
+  } catch {}
+  return { removed: true, dest: file };
+}
+
+async function getSidecarStatus({ targetDir, target, dataDir } = {}) {
+  const { file } = resolveSidecarConfigPath(targetDir);
+  const enabled = fs.existsSync(file);
+  const portInfo = readDevToolsPort({ portFile: defaultPortFile() });
+  let cdpReachable = false;
+  if (portInfo.port) {
+    try {
+      await listDevToolsTargets(portInfo.port, { timeoutMs: 800 });
+      cdpReachable = true;
+    } catch {}
+  }
+  const desktop = statusDesktop({ target, dataDir });
+  return {
+    enabled,
+    sidecarConfigPath: file,
+    devToolsPortFile: portInfo.portFile,
+    devToolsPort: portInfo.port,
+    portSource: portInfo.source,
+    cdpReachable,
+    asarInstalled: Boolean(desktop.installed),
+  };
+}
+
 const printJson = (obj) => console.log(JSON.stringify(obj, null, 2));
 
 async function main() {
@@ -386,6 +459,17 @@ async function main() {
     }
     if (sub === 'status') return printJson(statusDesktop({ target, dataDir }));
     if (sub === 'watch') return void watchUntilUnlocked({ target, dataDir });
+    if (sub === 'sidecar-enable') {
+      const cfgPath = enableSidecarMode(flags.dir);
+      return console.log(T.sidecarEnabled(cfgPath));
+    }
+    if (sub === 'sidecar-disable') {
+      const r = disableSidecarMode(flags.dir);
+      return console.log(r.removed ? T.sidecarDisabled(r.dest) : T.sidecarNotEnabled(r.dest));
+    }
+    if (sub === 'sidecar-status') {
+      return printJson(await getSidecarStatus({ targetDir: flags.dir, target, dataDir }));
+    }
     throw new Error(`Unknown desktop subcommand: ${sub}`);
   }
 

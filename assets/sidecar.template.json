@@ -1,0 +1,6 @@
+{
+  "name": "agy_stickers",
+  "command": "node",
+  "args": ["../../dist/sidecar.mjs"],
+  "restart_policy": "always"
+}

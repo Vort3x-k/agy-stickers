@@ -55,6 +55,20 @@ await esbuild.build({
   minify: true,
 });
 
+// 2.7 Bundle optional zero-patch Sidecar + CDP desktop bridge -> dist/sidecar.mjs
+await esbuild.build({
+  entryPoints: [path.join(ROOT, 'src', 'sidecar', 'server.mjs')],
+  outfile: path.join(DIST, 'sidecar.mjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node18',
+  minify: true,
+  treeShaking: true,
+  define: VERSION_DEFINE,
+  banner: { js: ESM_CJS_BANNER },
+});
+
 // 3. Bundle official @modelcontextprotocol/ext-apps Studio UI into single self-contained HTML -> dist/studio.html
 const uiJsResult = await esbuild.build({
   entryPoints: [path.join(ROOT, 'src', 'ui', 'main.js')],
@@ -77,7 +91,7 @@ const finalHtml = htmlTemplate
 
 fs.writeFileSync(path.join(DIST, 'studio.html'), finalHtml, 'utf8');
 
-const sizes = ['server.mjs', 'cli.mjs', 'hook.mjs', 'studio.html'].map((name) => {
+const sizes = ['server.mjs', 'cli.mjs', 'hook.mjs', 'sidecar.mjs', 'studio.html'].map((name) => {
   const kb = (fs.statSync(path.join(DIST, name)).size / 1024).toFixed(1);
   return `${name} (${kb} KB)`;
 });
