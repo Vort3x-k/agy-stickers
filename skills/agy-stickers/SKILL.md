@@ -41,7 +41,7 @@ Workflow:
 ### Mode B · External Cheap Vision API (BYOK · Zero Disk Persistence)
 For users who want to preserve Antigravity quota or use low-cost external VLMs (Gemini Flash-Lite, OpenAI, OpenRouter, SiliconFlow, Qwen-VL, or local `$0` Ollama):
 - **In Studio (Direct GUI)**: Click **External API** on the tagging banner. Pick a universal protocol (`OpenAI-Compatible` or `Gemini Native`) and explicitly choose an **API Key Source** (manual session key, keyless local Ollama, or a detected local env var). Studio auto-fetches live multimodal vision models via `GET /models` (filtering out text-only/embedding/audio models) and runs 16-in-1 filmstrip contact sheets + batched WebP support (~16× fewer tokens).
-- **Agent-Guided Setup ("Ask Agent")**: If the user asks you to configure and run external API tagging on their behalf, present a concise interactive checklist first (`ask_question`) confirming: (1) which local env key / endpoint they want to use (`--env-key` or `--no-key`), (2) a confirmed **multimodal vision model** (NEVER a text-only model like `deepseek-chat`), and (3) tag language (`en`/`zh`), then run `node dist/cli.mjs auto-tag ...` strictly on newly imported pending stickers.
+- **Agent-Guided Setup ("Ask Agent")**: If the user asks you to configure and run external API tagging on their behalf, present a concise interactive checklist first (`ask_question`) confirming: (1) which local env key / endpoint they want to use (`--env-key` or `--no-key`), (2) a confirmed **multimodal vision model** (NEVER a text-only chat model), and (3) tag language (`en`/`zh`), then run `node dist/cli.mjs auto-tag ...` strictly on newly imported pending stickers.
 - **Via CLI**:
   - Gemini: `GEMINI_API_KEY=... node dist/cli.mjs auto-tag --provider gemini --model <your-vision-model> --lang en`
   - Explicit env key or OpenAI-compatible: `node dist/cli.mjs auto-tag --env-key OPENROUTER_API_KEY --model <your-vision-model> --lang en`
@@ -50,7 +50,9 @@ For users who want to preserve Antigravity quota or use low-cost external VLMs (
 ### Mode C · Pure Manual Queue (0 Quota · 0 API · 0 AI)
 Users who want zero AI involvement can click **Manual Queue** in Studio's tagging banner to step strictly through untagged memes inside the inline annotation drawer (`Ctrl+Enter` saves and advances to the next untagged sticker).
 
-## 3. Studio, Annotations & Packs
+## 3. Studio, Annotations, Packs & Maintenance
 - Open Studio: `open_studio()`
 - Fix meaning / rename: `update_sticker(name="...", new_name="...", category="...", keywords="...")`
 - Export / Import ZIP pack: `export_pack()` / `import_pack(path="...")`
+- Health audit & backup-first repair (CLI): `node dist/cli.mjs doctor` (read-only) or `node dist/cli.mjs doctor --repair` (backs up `library.json` before fixing metadata, pruning orphan media/fingerprints, and compacting legacy fingerprint caches; never deletes media if `library.json` is missing or corrupted)
+- Optional zero-patch desktop channel (CLI): `node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status`

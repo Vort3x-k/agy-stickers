@@ -11,7 +11,7 @@
     <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=Release" alt="Latest Release" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Node.js-18.18%2B-10B981?style=flat-square" alt="Node.js 18.18+" />
+    <img src="https://img.shields.io/badge/Node.js-20%2B-10B981?style=flat-square" alt="Node.js 20+" />
     <img src="https://img.shields.io/badge/Runtime-Pure%20JS-38BDF8?style=flat-square" alt="Pure JS" />
     <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="Local Only" />
   </p>
@@ -81,7 +81,7 @@ Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps` with 4 themes (in
 
 ## Quick Start
 
-Prerequisites: Antigravity Desktop (with MCP Apps support) and Node.js `18.18+` (Node 20 or 22 recommended).
+Prerequisites: Antigravity Desktop (with MCP Apps support) and Node.js `20+` (CI-tested on Node 20 and 22).
 
 ### Option A: Pre-bundled Release ZIP (recommended, no `npm install`)
 
@@ -198,7 +198,7 @@ agy-stickers/
 
 ## Status & Limitations
 
-- **Tested environment**: Live-tested end-to-end on Windows 11 + Antigravity `2.41.1` + Node.js `v22`. GitHub Actions CI runs all 51 unit & cross-platform E2E tests plus `dist/` reproducibility checks across Ubuntu, macOS, and Windows (Node 20 and 22).
+- **Tested environment & scope**: Core plugin and `v1.1` desktop enhancement were live-tested end-to-end on Windows 11 + Antigravity `2.41.1` + Node.js `v22`. GitHub Actions CI runs all 51 unit & cross-platform E2E tests plus `dist/` reproducibility checks across Ubuntu, macOS, and Windows (Node 20 and 22). New `v1.2.0` manual-slot Shadow DOM bubbles and isolated-world `Sidecar + CDP` mounting are verified via automated harness tests and bundled cold-start runs; live multi-OS host verification (including signed macOS builds) is pending upgrade confirmation.
 - **macOS ASAR integrity fuse & zero-patch option**: If Antigravity on macOS enables `ElectronAsarIntegrity` in `Info.plist`, the installer detects it automatically, skips `app.asar` patching so the app stays launchable, and offers the zero-patch `Sidecar + CDP` option (when Antigravity is launched with `--remote-debugging-port=9222`). The zero-modification official core plugin also works in full without desktop enhancement.
 - **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK API mode batches up to 8 WebP images per call so none are skipped.
 - **Major desktop upgrades**: The official core plugin survives client upgrades untouched. If an Antigravity update overwrites `app.asar` while the ASAR desktop mode is enabled, re-run `install.bat` or `./install.sh` to re-attach it (or switch to the zero-patch `Sidecar + CDP` channel).

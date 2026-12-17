@@ -11,7 +11,7 @@
     <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=Release" alt="Latest Release" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Node.js-18.18%2B-10B981?style=flat-square" alt="Node.js 18.18+" />
+    <img src="https://img.shields.io/badge/Node.js-20%2B-10B981?style=flat-square" alt="Node.js 20+" />
     <img src="https://img.shields.io/badge/Runtime-Pure%20JS-38BDF8?style=flat-square" alt="Pure JS" />
     <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="Local Only" />
   </p>
@@ -81,7 +81,7 @@ https://github.com/user-attachments/assets/82551db6-1f91-4540-999f-c3793e23be89
 
 ## 快速安装
 
-前置环境：已安装支持 MCP Apps 的 Antigravity 桌面端，以及 Node.js `18.18+`（推荐 Node 20 或 22）。
+前置环境：已安装支持 MCP Apps 的 Antigravity 桌面端，以及 Node.js `20+`（CI 实测覆盖 Node 20 与 22）。
 
 ### 方式一：下载 Release 预打包压缩包（推荐，免 `npm install`）
 
@@ -198,7 +198,7 @@ agy-stickers/
 
 ## 现状与已知限制
 
-- **实测环境**：已在 Windows 11 + Antigravity `2.41.1` + Node.js `v22` 上完成全功能实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 51 项单元与跨平台端到端测试并校验 `dist/` 零漂移。
+- **实测环境与覆盖边界**：核心插件与 `v1.1` 桌面增强已在 Windows 11 + Antigravity `2.41.1` + Node.js `v22` 上完成实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 51 项单元与跨平台端到端测试并校验 `dist/` 零漂移。`v1.2.0` 新增的无损 Shadow DOM 三档气泡与隔离世界 `Sidecar + CDP` 通道目前已完成自动化模拟测试与打包产物冷启动验证，实机多端（含 macOS 签名环境）将在热更新后补充验证。
 - **macOS 签名校验与零改包通道**：若 macOS 版 Antigravity 在 `Info.plist` 中启用了 `ElectronAsarIntegrity`，安装向导会自动检测并跳过 `app.asar` 修改以防客户端闪退，并可引导启用零改包 `Sidecar + CDP` 通道（需附带 `--remote-debugging-port=9222` 启动客户端）；不启用桌面增强时，官方核心插件的全部功能同样完整可用。
 - **WebP 接触表回退**：纯 JS 图像解码器目前原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；库里的 `WebP` 梗图可正常入库与展示，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK API 模式则自动按每 8 张合批发送，不会漏标。
 - **客户端大版本升级**：官方核心插件不受影响；如启用了 ASAR 轨道且 Antigravity 升级覆盖了 `app.asar`，重新运行一次 `install.bat` 或 `./install.sh` 即可恢复（或改用免改包 `Sidecar + CDP` 轨道）。
