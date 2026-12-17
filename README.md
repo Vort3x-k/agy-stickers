@@ -1,6 +1,6 @@
 
 
-https://github.com/user-attachments/assets/efae575d-650f-4a4f-8c04-2d2cd7e15ba5
+
 
 <div align="center">
   <img src="./docs/brand-logo.svg" width="84" height="84" alt="AGY Stickers Logo" />
@@ -9,6 +9,7 @@ https://github.com/user-attachments/assets/efae575d-650f-4a4f-8c04-2d2cd7e15ba5
   <p>
     <strong>简体中文</strong> · <a href="./README.en.md">English</a>
   </p>
+  https://github.com/user-attachments/assets/efae575d-650f-4a4f-8c04-2d2cd7e15ba5
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B.svg" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Node.js-18.18%2B-10B981.svg" alt="Node.js 18.18+" />
