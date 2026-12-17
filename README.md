@@ -198,7 +198,7 @@ agy-stickers/
 
 ## 现状与已知限制
 
-- **实测环境与覆盖边界**：核心插件与 `v1.1` 桌面增强已在 Windows 11 + Antigravity `2.41.1` + Node.js `v22` 上完成实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 51 项单元与跨平台端到端测试并校验 `dist/` 零漂移。`v1.2.0` 新增的无损 Shadow DOM 三档气泡与隔离世界 `Sidecar + CDP` 通道目前已完成自动化模拟测试与打包产物冷启动验证，实机多端（含 macOS 签名环境）将在热更新后补充验证。
+- **实测环境与覆盖边界**：核心插件、`doctor` 图库自愈、模块化 Studio、ASAR 主框架 IPC 校验与 `v1.2.0` 无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity `2.41.3` + Node.js `v22`** 完成实机验证；GitHub Actions CI 在 Ubuntu、macOS、Windows 三平台（Node 20 与 22）运行全部 51 项单元与跨平台端到端测试并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道与 macOS 签名环境目前通过自动化隔离世界模拟测试与打包产物冷启动验证，待多端实机补充确认。
 - **macOS 签名校验与零改包通道**：若 macOS 版 Antigravity 在 `Info.plist` 中启用了 `ElectronAsarIntegrity`，安装向导会自动检测并跳过 `app.asar` 修改以防客户端闪退，并可引导启用零改包 `Sidecar + CDP` 通道（需附带 `--remote-debugging-port=9222` 启动客户端）；不启用桌面增强时，官方核心插件的全部功能同样完整可用。
 - **WebP 接触表回退**：纯 JS 图像解码器目前原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；库里的 `WebP` 梗图可正常入库与展示，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK API 模式则自动按每 8 张合批发送，不会漏标。
 - **客户端大版本升级**：官方核心插件不受影响；如启用了 ASAR 轨道且 Antigravity 升级覆盖了 `app.asar`，重新运行一次 `install.bat` 或 `./install.sh` 即可恢复（或改用免改包 `Sidecar + CDP` 轨道）。

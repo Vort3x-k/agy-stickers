@@ -929,7 +929,86 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       '.agy-stk-inline { max-width: 48px; max-height: 48px; border-radius: 6px; margin: 0 3px; }',
     ].join('\\n');
 
-    function parseStickerSegments(text) {
+    const BACKTICK_CH = String.fromCharCode(96);
+
+    function findCodeSpanRanges(text) {
+      const ranges = [];
+      if (!text || text.indexOf(BACKTICK_CH) === -1) return ranges;
+      const n = text.length;
+      let i = 0;
+      while (i < n) {
+        if (text.charCodeAt(i) !== 96) {
+          i++;
+          continue;
+        }
+        let ticks = 0;
+        while (i + ticks < n && text.charCodeAt(i + ticks) === 96) ticks++;
+        let j = i + ticks;
+        let found = -1;
+        while (j < n) {
+          if (ticks < 3 && text.charCodeAt(j) === 10 && j + 1 < n && text.charCodeAt(j + 1) === 10) break;
+          if (text.charCodeAt(j) === 96) {
+            let closeTicks = 0;
+            while (j + closeTicks < n && text.charCodeAt(j + closeTicks) === 96) closeTicks++;
+            if (closeTicks === ticks) {
+              found = j + closeTicks;
+              break;
+            }
+            j += closeTicks;
+            continue;
+          }
+          j++;
+        }
+        if (found !== -1) {
+          ranges.push([i, found]);
+          i = found;
+        } else {
+          i += ticks;
+        }
+      }
+      return ranges;
+    }
+
+    function buildBubbleCodeMasks(bubble) {
+      const masks = new Map();
+      const entries = [];
+      let joined = '';
+      let prevParent = null;
+      const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const val = node.nodeValue || '';
+        if (!val) continue;
+        if (node.parentElement?.closest(HOST_SELECTORS.skipBubbleAncestors)) continue;
+        if (prevParent && prevParent !== node.parentElement) joined += '\\n';
+        const start = joined.length;
+        joined += val;
+        entries.push({ node, start, end: joined.length });
+        prevParent = node.parentElement;
+      }
+      if (joined.indexOf(BACKTICK_CH) === -1) return masks;
+      const ranges = findCodeSpanRanges(joined);
+      if (ranges.length === 0) return masks;
+      for (const item of entries) {
+        for (const [rs, re] of ranges) {
+          if (re <= item.start) continue;
+          if (rs >= item.end) break;
+          const localStart = Math.max(0, rs - item.start);
+          const localEnd = Math.min(item.end - item.start, re - item.start);
+          if (localEnd > localStart) {
+            let arr = masks.get(item.node);
+            if (!arr) {
+              arr = [];
+              masks.set(item.node, arr);
+            }
+            arr.push([localStart, localEnd]);
+          }
+        }
+      }
+      return masks;
+    }
+
+    function parseStickerSegments(text, skipRanges = null) {
       const segs = [];
       let tokenCount = 0;
       let hasOtherText = false;
@@ -937,6 +1016,21 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       let match;
       let lastIdx = 0;
       while ((match = TOKEN_RE.exec(text)) !== null) {
+        const matchEnd = match.index + match[0].length;
+        if (skipRanges && skipRanges.length > 0) {
+          let blockedEnd = -1;
+          for (let r = 0; r < skipRanges.length; r++) {
+            const [rs, re] = skipRanges[r];
+            if (match.index < re && matchEnd > rs) {
+              blockedEnd = re;
+              break;
+            }
+          }
+          if (blockedEnd !== -1) {
+            TOKEN_RE.lastIndex = Math.max(match.index + 1, blockedEnd);
+            continue;
+          }
+        }
         const stk = byName.get(match[1]);
         if (!stk) {
           TOKEN_RE.lastIndex = match.index + 1;
@@ -949,7 +1043,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         }
         segs.push({ type: 'sticker', sticker: stk });
         tokenCount++;
-        lastIdx = match.index + match[0].length;
+        lastIdx = matchEnd;
       }
       if (lastIdx < text.length) {
         const tail = text.slice(lastIdx);
@@ -1001,7 +1095,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       }
     }
 
-    function analyzeBubbleTier(bubble) {
+    function analyzeBubbleTier(bubble, codeMasks) {
       let totalTokens = 0;
       let hasOtherText = false;
       let hasNonTextElement = false;
@@ -1014,7 +1108,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           if (val.trim().length > 0) hasOtherText = true;
           continue;
         }
-        const parsed = parseStickerSegments(val);
+        const parsed = parseStickerSegments(val, codeMasks?.get(node) || null);
         totalTokens += parsed.tokenCount;
         if (parsed.hasOtherText) hasOtherText = true;
       }
@@ -1032,7 +1126,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       return { totalTokens, tier };
     }
 
-    function projectHostWithManualSlots(hostEl, tier) {
+    function projectHostWithManualSlots(hostEl, tier, codeMasks) {
       const sr = ensureManualShadow(hostEl);
       if (!sr) return false;
       const tierClass = tier === 'solo' ? 'agy-stk-solo' : tier === 'row' ? 'agy-stk-row' : 'agy-stk-inline';
@@ -1048,7 +1142,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       for (const child of Array.from(hostEl.childNodes)) {
         if (child.nodeType === 3) {
           const text = child.nodeValue || '';
-          const parsed = parseStickerSegments(text);
+          const parsed = parseStickerSegments(text, codeMasks?.get(child) || null);
           if (parsed.tokenCount > 0) {
             projectedCount += parsed.tokenCount;
             for (const seg of parsed.segs) {
@@ -1108,7 +1202,8 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         if (!isDirty && processedBubbles.get(bubble) === sig) continue;
         dirtyBubbles.delete(bubble);
 
-        const { totalTokens, tier } = byName.size > 0 ? analyzeBubbleTier(bubble) : { totalTokens: 0, tier: 'none' };
+        const codeMasks = byName.size > 0 ? buildBubbleCodeMasks(bubble) : null;
+        const { totalTokens, tier } = byName.size > 0 ? analyzeBubbleTier(bubble, codeMasks) : { totalTokens: 0, tier: 'none' };
         if (totalTokens === 0) {
           if (isOwnedBubbleShadow(bubble)) restoreNativeShadow(bubble);
           if (bubble.querySelectorAll) {
@@ -1129,11 +1224,11 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           if (!val.includes(':')) continue;
           const parent = tn.parentElement;
           if (!parent || parent.closest(HOST_SELECTORS.skipBubbleAncestors)) continue;
-          if (parseStickerSegments(val).tokenCount > 0) hosts.add(parent);
+          if (parseStickerSegments(val, codeMasks?.get(tn) || null).tokenCount > 0) hosts.add(parent);
         }
 
         for (const hostEl of hosts) {
-          projectHostWithManualSlots(hostEl, tier);
+          projectHostWithManualSlots(hostEl, tier, codeMasks);
         }
         // Restore any previously projected descendants in this bubble that no longer contain sticker cues
         if (isOwnedBubbleShadow(bubble) && !hosts.has(bubble)) restoreNativeShadow(bubble);

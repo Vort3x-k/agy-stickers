@@ -287,7 +287,7 @@ export function runHookPayload(payload) {
       byName.set(s.name, s);
       byId.set(s.id, s);
     }
-    const decodedTokens = [];
+    const decodedByKey = new Map();
     const tokenHints = [];
     let cleanedForIntent = userText;
     TOKEN_RE.lastIndex = 0;
@@ -299,12 +299,23 @@ export function runHookPayload(payload) {
         continue;
       }
       cleanedForIntent = cleanedForIntent.replace(m[0], ' ');
+      const existing = decodedByKey.get(stk.id);
+      if (existing) {
+        existing.count++;
+        continue;
+      }
       const cat = safeInlineMeta(categoryLabel(stk.category || '日常反应', lang), 40);
       const safeName = safeInlineMeta(stk.name, 40);
       const safeKw = safeInlineMeta(stk.keywords || stk.name, 140);
-      decodedTokens.push(isZh ? `- 用户暗号 :${safeName}: → 分类「${cat}」· 含义：${safeKw}` : `- User cue :${safeName}: -> [${cat}] ${safeKw}`);
+      decodedByKey.set(stk.id, { cat, safeName, safeKw, count: 1 });
       tokenHints.push(stk.category, cat, stk.keywords || stk.name);
     }
+    const decodedTokens = Array.from(decodedByKey.values()).map(({ cat, safeName, safeKw, count }) => {
+      const rep = count > 1 ? ` ×${count}` : '';
+      return isZh
+        ? `- 用户暗号 :${safeName}:${rep} → 分类「${cat}」· 含义：${safeKw}`
+        : `- User cue :${safeName}:${rep} -> [${cat}] ${safeKw}`;
+    });
     if (decodedTokens.length > 0) {
       lines.push(isZh ? '[AGY Stickers 用户暗号已零延迟解码（免调 get_sticker）]' : '[AGY Stickers Decoded User Cues (0-latency)]', ...decodedTokens);
     }

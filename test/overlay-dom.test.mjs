@@ -341,7 +341,27 @@ test('Non-destructive Shadow DOM manual-slot bubble projection preserves Light D
   foreignShadow.appendChild(doc.createElement('span'));
   bForeign.appendChild(pForeign);
 
-  doc.body.append(bSolo, bRow, bInline, bForeign);
+  // Bubble 5: Plain-text paired backticks (`...` and ```...```) stay literal while outside/unclosed/adjacent tokens still render!
+  const bBacktick = doc.createElement('div');
+  bBacktick.setAttribute('data-testid', 'user-message-content');
+  const pBacktick = doc.createElement('p');
+  pBacktick.appendChild(
+    doc.createTextNode('inline `:问号狗:` and ```html\n<div>:问号狗:</div>\n``` plus ok:点赞猫: and it`s :问号狗:'),
+  );
+  bBacktick.appendChild(pBacktick);
+
+  // Bubble 6: Pure fenced code block containing only :问号狗: must NOT attach a ShadowRoot at all
+  const bCodeOnly = doc.createElement('div');
+  bCodeOnly.setAttribute('data-testid', 'user-message-content');
+  const pCodeOnly1 = doc.createElement('p');
+  pCodeOnly1.appendChild(doc.createTextNode('```js'));
+  const pCodeOnly2 = doc.createElement('p');
+  pCodeOnly2.appendChild(doc.createTextNode('const x = ":问号狗:";'));
+  const pCodeOnly3 = doc.createElement('p');
+  pCodeOnly3.appendChild(doc.createTextNode('```'));
+  bCodeOnly.append(pCodeOnly1, pCodeOnly2, pCodeOnly3);
+
+  doc.body.append(bSolo, bRow, bInline, bForeign, bBacktick, bCodeOnly);
 
   let currentList = sampleStickers;
   let changedHandler = null;
@@ -418,6 +438,12 @@ test('Non-destructive Shadow DOM manual-slot bubble projection preserves Light D
   // 3. Foreign shadowRoot stays untouched
   assert.equal(pForeign.shadowRoot, foreignShadow);
   assert.equal(foreignShadow.querySelectorAll('img').length, 0);
+
+  // 3.5 Paired backtick protection: skips `...` and ```...```, preserves ok:点赞猫: and stray unclosed ` !
+  const btImgs = pBacktick.shadowRoot.querySelectorAll('img');
+  assert.equal(btImgs.length, 2, 'Only outside ok:点赞猫: and post-unclosed-backtick :问号狗: should render');
+  assert.deepEqual(btImgs.map((im) => im.alt), [':点赞猫:', ':问号狗:']);
+  assert.equal(pCodeOnly2.shadowRoot, null, 'Multiline fenced code block across paragraphs must not project stickers');
 
   // 4. React text reuse restoration: bubble text changes to plain text -> manual slot restores native children!
   tSolo.nodeValue = '现在变成普通纯文本了';
