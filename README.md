@@ -23,7 +23,7 @@
   </p>
 </div>
 
-https://github.com/user-attachments/assets/a00f961a-c809-4985-b6a9-c03c4f0c9bba
+https://github.com/user-attachments/assets/82551db6-1f91-4540-999f-c3793e23be89
 
 ## 为什么做这个插件
 
@@ -53,7 +53,7 @@ https://github.com/user-attachments/assets/a00f961a-c809-4985-b6a9-c03c4f0c9bba
 
 ### 免外部 API Key 的 4×4 胶片条视觉打标
 
-导入本地文件夹后，纯 JS 拼图器会将最多 16 张未打标梗图合成一张高清晰度编号接触表 PNG，由 Antigravity 内置多模态能力一次读完并入库。静态图完整保留细节，动态 GIF（如图中 `#2`、`#4`）自动提取 3 个峰动帧排成带齿孔与 `GIF 1>2>3` 标识的电影胶片条，避免把旋转的单张动图误数成多个物体：
+导入本地文件夹后，纯 JS 拼图器会将最多 16 张未打标梗图合成一张高清晰度编号接触表 PNG，由 Antigravity 内置多模态能力一次读完并入库。静态图完整保留细节，动态 GIF 自动扫描全帧驻留时长并提取 4 个清晰关键帧排成带 `GIF 1>2>3>4` 标识的 `2×2` 电影胶片，避免把旋转或突发动作的单张动图误判：
 
 <p align="center">
   <img src="./docs/screenshots/filmstrip-vision.png" alt="4x4 免外部 API Key 视觉打标胶片接触表展示" width="96%" />
@@ -197,6 +197,8 @@ npm run release      # 打包免依赖 Release ZIP 至 release/
 
 欢迎提交 Issue 或 PR，协作约定见 [CONTRIBUTING.md](./CONTRIBUTING.md)，安全披露见 [SECURITY.md](./SECURITY.md)，行为准则见 [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)，版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
 
-## 开源协议
+## 致谢与开源协议
+
+创意灵感来自社区开源表情包插件 [dsh-meme](https://github.com/yyh-001/dsh-meme) 与 [agy-meme](https://github.com/Aster-Sirius-gemigemi/agy-meme)，本仓库工作台架构与全部源码均为独立从零实现。
 
 基于 [MIT License](./LICENSE) 开源。插件运行时分发包内附带的矢量图标、首次引导贴纸与 `assets/demo-pack/` 均为原创素材，不含第三方版权图片。

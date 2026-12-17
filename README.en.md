@@ -23,7 +23,7 @@
   </p>
 </div>
 
-https://github.com/user-attachments/assets/d5ea300f-041b-4e0d-b44d-c72245970d71
+https://github.com/user-attachments/assets/d0a1c88c-85a3-4399-aae1-4cb4a28f0aeb
 
 ## Why I Built This
 
@@ -53,7 +53,7 @@ With the optional Desktop UI enhancement enabled, typing keywords opens an inlin
 
 ### Zero-API-Key 4×4 Filmstrip Vision Tagging
 
-When importing a local folder, the pure-JS sheet builder packs up to 16 untagged memes into one high-resolution numbered contact sheet PNG so Antigravity's built-in vision reads them in a single pass. Static images keep full cells, while animated GIFs (such as `#2` and `#4`) expand into sprocket-framed `GIF 1>2>3` 3-frame peak-motion filmstrips so rotating icons are never miscounted as multiple objects:
+When importing a local folder, the pure-JS sheet builder packs up to 16 untagged memes into one high-resolution numbered contact sheet PNG so Antigravity's built-in vision reads them in a single pass. Static images keep full cells, while animated GIFs scan all frames with dwell-weighted anti-blur sampling into `2×2` `GIF 1>2>3>4` cinema quads so rotating or fast-cut animations are read accurately:
 
 <p align="center">
   <img src="./docs/screenshots/filmstrip-vision.png" alt="4x4 zero-API-key filmstrip vision contact sheet output" width="96%" />
@@ -197,6 +197,8 @@ npm run release      # Package dependency-free Release ZIP into release/
 
 Issues and PRs are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md), [SECURITY.md](./SECURITY.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), and [CHANGELOG.md](./CHANGELOG.md).
 
-## License
+## Credits & License
+
+Inspired by community meme-plugin ideas such as [dsh-meme](https://github.com/yyh-001/dsh-meme) and [agy-meme](https://github.com/Aster-Sirius-gemigemi/agy-meme); the Studio architecture and codebase here are built independently from scratch.
 
 Released under the [MIT License](./LICENSE). Graphics shipped in the runtime distribution (`assets/logo.svg`, starter placeholder, and `assets/demo-pack/`) are original works with no third-party copyrighted images.
