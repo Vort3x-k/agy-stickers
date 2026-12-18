@@ -21,6 +21,8 @@ npm run build   # Builds dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/side
 npm test        # Runs all unit tests (must pass 100%)
 ```
 
+> **Why `dist/` is committed to `main`**: Pre-bundled zero-dependency `dist/` artifacts are intentionally tracked so users can clone the repository or download a snapshot and install immediately without running `npm install` or a build toolchain. GitHub Actions enforces `npm run build` followed by `git diff --exit-code dist/` on every push and PR so committed bundles can never drift from `src/`.
+
 ### Architecture Overview
 | Directory | Responsibility |
 | :--- | :--- |
