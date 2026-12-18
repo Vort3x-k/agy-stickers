@@ -598,6 +598,102 @@ test('Gemini thinking vision models default to thinkingLevel LOW and gracefully 
     assert.equal(fb2.updated, 1);
     assert.equal(seenBodies3.length, 1);
     assert.equal(seenBodies3[0].generationConfig.thinkingConfig, undefined);
+
+    // 4. Un-numbered Gemini models (e.g. element/latest aliases) also default to thinkingLevel: 'LOW'
+    const s4 = store.addSticker({ name: 't4', buffer: makePng([200, 200, 40]), pendingTag: true }).sticker;
+    const seenBodies4 = [];
+    const okUnnumbered = await runByokTagBatch(store, {
+      provider: 'gemini',
+      apiKey: 'example-think-key',
+      model: 'gemini-helium',
+      batchSize: 1,
+      lang: 'en',
+      fetchImpl: async (_url, init) => {
+        seenBodies4.push(JSON.parse(init.body));
+        return {
+          ok: true,
+          async text() {
+            return JSON.stringify({
+              candidates: [{ content: { parts: [{ text: JSON.stringify([{ id: s4.id, name: 'Bright Yellow', category: 'Daily', keywords: 'yellow sun bright' }]) }] } }],
+              usageMetadata: { promptTokenCount: 160, candidatesTokenCount: 22, thoughtsTokenCount: 12, totalTokenCount: 194 },
+            });
+          },
+        };
+      },
+    });
+    assert.equal(okUnnumbered.updated, 1);
+    assert.deepEqual(seenBodies4[0].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+
+    // 5. Legacy Gemini 2.0 / 2.5 models skip thinkingLevel cleanly with zero 400 retry
+    const s5 = store.addSticker({ name: 't5', buffer: makePng([160, 40, 200]), pendingTag: true }).sticker;
+    const seenBodies5 = [];
+    const okLegacy = await runByokTagBatch(store, {
+      provider: 'gemini',
+      apiKey: 'example-think-key',
+      model: 'gemini-2.0-flash',
+      batchSize: 1,
+      lang: 'en',
+      fetchImpl: async (_url, init) => {
+        seenBodies5.push(JSON.parse(init.body));
+        return {
+          ok: true,
+          async text() {
+            return JSON.stringify({
+              candidates: [{ content: { parts: [{ text: JSON.stringify([{ id: s5.id, name: 'Royal Purple', category: 'Daily', keywords: 'purple glow ok' }]) }] } }],
+              usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 20, totalTokenCount: 170 },
+            });
+          },
+        };
+      },
+    });
+    assert.equal(okLegacy.updated, 1);
+    assert.equal(seenBodies5.length, 1);
+    assert.equal(seenBodies5[0].generationConfig.thinkingConfig, undefined);
+
+    // 6. Live /models metadata (thinking: false) skips thinkingConfig on first call AND ranks lightweight aliases ahead of pro
+    const listed = await listByokVisionModels({
+      provider: 'gemini',
+      keySource: 'manual',
+      apiKey: 'example-think-key',
+      fetchImpl: async () => ({
+        ok: true,
+        async text() {
+          return JSON.stringify({
+            models: [
+              { name: 'models/gemini-pro-latest', supportedGenerationMethods: ['generateContent'], thinking: true },
+              { name: 'models/gemini-helium', supportedGenerationMethods: ['generateContent'], thinking: true },
+              { name: 'models/gemini-nothink-meta-test', supportedGenerationMethods: ['generateContent'], thinking: false },
+            ],
+          });
+        },
+      }),
+    });
+    assert.equal(listed.models[0].id, 'gemini-helium');
+
+    const s6 = store.addSticker({ name: 't6', buffer: makePng([40, 200, 200]), pendingTag: true }).sticker;
+    const seenBodies6 = [];
+    const okMetaSkip = await runByokTagBatch(store, {
+      provider: 'gemini',
+      apiKey: 'example-think-key',
+      model: 'gemini-nothink-meta-test',
+      batchSize: 1,
+      lang: 'en',
+      fetchImpl: async (_url, init) => {
+        seenBodies6.push(JSON.parse(init.body));
+        return {
+          ok: true,
+          async text() {
+            return JSON.stringify({
+              candidates: [{ content: { parts: [{ text: JSON.stringify([{ id: s6.id, name: 'Cyan Splash', category: 'Daily', keywords: 'cyan aqua ok' }]) }] } }],
+              usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 20, totalTokenCount: 170 },
+            });
+          },
+        };
+      },
+    });
+    assert.equal(okMetaSkip.updated, 1);
+    assert.equal(seenBodies6.length, 1);
+    assert.equal(seenBodies6[0].generationConfig.thinkingConfig, undefined);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

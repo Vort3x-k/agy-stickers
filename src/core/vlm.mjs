@@ -5,9 +5,24 @@ import { mimeForExt } from './store.mjs';
 export const DEFAULT_GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1';
 
-const GEMINI_THINKING_RE = /gemini-(?:[3-9]|\d{2,})|thinking/i;
+const GEMINI_LEGACY_NO_LEVEL_RE = /^gemini-(?:1(?:\.\d+)?|2(?:\.[05])?)(?:-|$)/i;
 const THINKING_ERR_RE = /thinking(?:Config|Level|Budget)?|unknown name\s*["']?thinking/i;
-const thinkingUnsupported = new Set();
+const thinkingSupportCache = new Map();
+
+function setThinkingSupport(cacheKey, supported) {
+  if (thinkingSupportCache.size >= 256 && !thinkingSupportCache.has(cacheKey)) {
+    thinkingSupportCache.clear();
+  }
+  thinkingSupportCache.set(cacheKey, Boolean(supported));
+}
+
+function shouldSendGeminiThinkingLevel(model, cacheKey) {
+  const cached = thinkingSupportCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const norm = String(model || '').trim().replace(/^models\//i, '');
+  if (GEMINI_LEGACY_NO_LEVEL_RE.test(norm)) return false;
+  return /^gemini-/i.test(norm) || /thinking/i.test(norm);
+}
 
 export function validateEndpointBaseUrl(rawUrl) {
   let parsed;
@@ -293,8 +308,9 @@ async function callGeminiVision({ apiKey, model, prompt, images, baseUrl, fetchI
   const parts = [{ text: prompt }, ...images.map((img) => ({ inline_data: { mime_type: img.mimeType, data: img.base64 } }))];
   const headers = { 'Content-Type': 'application/json', ...(apiKey ? { 'x-goog-api-key': apiKey } : {}) };
 
-  const cacheKey = `${safeOrigin(baseUrl)}|${model.toLowerCase()}`;
-  const sentThinkingConfig = GEMINI_THINKING_RE.test(model) && !thinkingUnsupported.has(cacheKey);
+  const normModel = String(model || '').trim().replace(/^models\//i, '');
+  const cacheKey = `${safeOrigin(baseUrl)}|${normModel.toLowerCase()}`;
+  const sentThinkingConfig = shouldSendGeminiThinkingLevel(normModel, cacheKey);
   const generationConfig = {
     temperature: 0.2,
     responseMimeType: 'application/json',
@@ -310,7 +326,7 @@ async function callGeminiVision({ apiKey, model, prompt, images, baseUrl, fetchI
       delete generationConfig.thinkingConfig;
       apiCalls = 2;
       data = await requestJson({ url, headers, body: { contents: [{ parts }], generationConfig }, label: 'Gemini API', apiKey, fetchImpl, signal });
-      thinkingUnsupported.add(cacheKey);
+      setThinkingSupport(cacheKey, false);
     } else {
       throw err;
     }
@@ -404,7 +420,7 @@ function scoreVisionModel(id, visionConfirmed) {
   const low = id.toLowerCase();
   let score = visionConfirmed ? 100 : 10;
   if (/flash-lite|\bmini\b|-mini\b|\bnano\b|-nano\b|\b[3478]b\b/i.test(low)) score += 35;
-  else if (/\bflash\b|-flash\b|hydrogen|haiku|small|\blite\b|-lite\b/i.test(low)) score += 25;
+  else if (/\bflash\b|-flash\b|helium|hydrogen|haiku|small|\blite\b|-lite\b/i.test(low)) score += 25;
   if (/latest/.test(low)) score += 8;
   const ver = low.match(/(?:^|[-/])(\d+(?:\.\d+)?)(?:-|$)/);
   if (ver) score += Math.min(12, parseFloat(ver[1]) * 2);
@@ -443,6 +459,9 @@ export async function listByokVisionModels(options = {}) {
     if (isGemini) {
       const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
       if ((methods.length > 0 && !methods.includes('generateContent')) || !/gemini/i.test(id)) continue;
+      const cacheKey = `${safeOrigin(cfg.baseUrl)}|${id.toLowerCase()}`;
+      if (m?.thinking === false) setThinkingSupport(cacheKey, false);
+      else if (m?.thinking === true && !GEMINI_LEGACY_NO_LEVEL_RE.test(id)) setThinkingSupport(cacheKey, true);
       visionModels.push({ id, vision: true, score: scoreVisionModel(id, true) });
       continue;
     }
