@@ -122,17 +122,27 @@ test('Search performance remains sub-millisecond (< 0.5ms avg) across a 1,000-st
     useCount: i % 5,
   }));
 
-  // Warm WeakMap index
-  searchStickers(big, { query: '摸鱼', limit: 10 });
-
   const queries = ['摸鱼', 'ai', 'slacking', '疑惑', 'cyber', '猫', 'sticker_777'];
-  const runs = 70;
-  const t0 = performance.now();
-  for (let i = 0; i < runs; i++) {
+  // Warm WeakMap index + V8 JIT before timing so shared CI VM cold-tier compilation does not flake
+  for (let i = 0; i < 35; i++) {
     searchStickers(big, { query: queries[i % queries.length], limit: 15 });
   }
-  const avgMs = (performance.now() - t0) / runs;
-  assert.ok(avgMs < 0.5, `Expected fast indexed search (< 0.5ms avg on 1000 stickers), got ${avgMs.toFixed(3)}ms`);
+
+  const runs = 70;
+  const batchAvgs = [];
+  for (let b = 0; b < 5; b++) {
+    const t0 = performance.now();
+    for (let i = 0; i < runs; i++) {
+      searchStickers(big, { query: queries[i % queries.length], limit: 15 });
+    }
+    batchAvgs.push((performance.now() - t0) / runs);
+  }
+  batchAvgs.sort((a, b) => a - b);
+  const medianAvgMs = batchAvgs[2];
+  assert.ok(
+    medianAvgMs < 0.5,
+    `Expected fast indexed search (< 0.5ms median avg on 1000 stickers), got ${medianAvgMs.toFixed(3)}ms (batches: ${batchAvgs.map((v) => v.toFixed(3)).join(', ')})`,
+  );
 
   const exactAi = searchStickers(big, { query: 'ai', limit: 10 });
   assert.equal(exactAi.stickers.length, 1);
