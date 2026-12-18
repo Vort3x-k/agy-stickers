@@ -184,7 +184,7 @@ function installPlugin(targetDir, { lang, dataDir } = {}) {
   }
 
   const runtimeItems = [
-    'plugin.json', 'hooks.json', 'LICENSE', 'README.md', 'README.en.md',
+    'plugin.json', 'hooks.json', 'LICENSE', 'README.md', 'README.zh-CN.md',
     'assets', 'rules', 'skills', 'dist',
     'install.bat', 'install.sh', 'uninstall.bat', 'uninstall.sh',
   ];

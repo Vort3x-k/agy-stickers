@@ -1,14 +1,14 @@
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/banners/hero-dark-zh.png" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/banners/hero-light-zh.png" />
-    <img alt="AGY Stickers — 把你的个人表情包和微信沙雕图，直接塞进 Google Antigravity 斗图" src="./docs/banners/hero-light-zh.png" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/banners/hero-dark-en.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/banners/hero-light-en.png" />
+    <img alt="AGY Stickers — Drop your own reaction memes and GIFs straight into Google Antigravity" src="./docs/banners/hero-light-en.png" width="100%" />
   </picture>
   <p>
-    <strong>简体中文</strong> · <a href="./README.en.md">English</a>
+    <strong>English</strong> · <a href="./README.zh-CN.md"><strong>简体中文（中文文档）</strong></a>
   </p>
   <p>
-    <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=%E4%B8%8B%E8%BD%BD%E6%9C%80%E6%96%B0%E7%89%88" alt="下载最新版 Release" /></a>
+    <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=Download%20Latest" alt="Download Latest Release" /></a>
     <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Node.js-20%2B-10B981?style=flat-square" alt="Node.js 20+" />
@@ -16,46 +16,46 @@
     <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="Local Only" />
   </p>
   <p>
-    <a href="#为什么做这个插件">为什么做</a> ·
-    <a href="#30-秒快速安装"><strong>30 秒安装</strong></a> ·
-    <a href="#实机效果一眼看懂">实机演示</a> ·
-    <a href="#导入你的表情包与识图打标">导入与打标</a> ·
-    <a href="#隐私边界与已知限制">隐私与限制</a> ·
-    <a href="#技术原理与开发说明">技术细节</a>
+    <a href="#why-this-exists">Why This Exists</a> ·
+    <a href="#30-second-quick-start"><strong>30-Second Install</strong></a> ·
+    <a href="#see-it-in-action">Showcase</a> ·
+    <a href="#import--tag-your-own-memes">Import &amp; Tag</a> ·
+    <a href="#privacy-tested-scope--limitations">Privacy &amp; Limits</a> ·
+    <a href="#under-the-hood--development">Technical Details</a>
   </p>
 </div>
 
-## 为什么做这个插件
+## Why This Exists
 
-每天和 AI Agent 聊代码、改方案的时间，常常比和真人聊天还长。微信和抖音里大家早习惯用表情包和沙雕梗图表达情绪，但在 Google Antigravity 里直接传图当附件既狂烧多模态 Token，自己写脚本配视觉 API 给几百张私藏表情打标又费钱又折腾。
+Many developers now spend more hours every day chatting with AI Agents than messaging friends, where reaction memes and GIFs naturally carry tone and humor. Dropping raw meme images into chat burns multimodal tokens fast, while writing scripts and paying for external vision APIs just to label a folder of personal memes is a hassle.
 
-**AGY Stickers** 是专为 **Google Antigravity** 打造的纯本地个人表情包 / 梗图斗图插件（MCP App，MIT 开源）：把自己的微信/QQ 表情包文件夹整个拖进去，借助 Antigravity 内置视觉能力 **16 合 1 电影胶片免 Key 识图**，日常聊天走本地链接 **0 图片 Token 瞬发**，还可以按需开启**微信同款打字联想斗图**。所有原图和索引都只存在你的本机硬盘里，不绑架小众固定图包，无云端上传。
+**AGY Stickers** is a local-first personal meme & sticker library plugin (MCP App, MIT-licensed) built for **Google Antigravity**. Drop in your own folder of GIFs and memes, let Antigravity's built-in vision tag up to **16 memes at once on a single contact sheet with no extra API key**, send replies via local links at **0 image tokens**, and optionally enable a **WeChat-style inline sticker picker** right above the composer. Everything stays strictly on your own disk.
 
-## 30 秒快速安装
+## 30-Second Quick Start
 
-前置要求：已安装支持 MCP Apps 的 Antigravity 桌面端，以及 Node.js `20+`。
+Prerequisites: Antigravity Desktop (with MCP Apps support) and Node.js `20+`.
 
-### 方式一：下载解压，双击装完（最省事，推荐）
+### Option 1: Download ZIP & Double-Click (Recommended, No `npm install`)
 
-1. 点这里直接下载最新预打包压缩包（免 `npm install`）：**[前往 Latest Release 下载 `agy-stickers-v*.zip`](https://github.com/Vort3x-k/agy-stickers/releases/latest)**
-2. 解压后运行对应系统的一键脚本：
-   - **Windows**：直接双击 `install.bat`
-   - **macOS / Linux**：终端执行 `./install.sh`（或 `sh install.sh`）
-3. 安装向导会先装好 **100% 零修改的官方核心插件**，再询问是否顺带开启可选的「微信同款打字联想与桌面气泡」：输入 `Y` 回车全套配齐，输入 `N` 保持纯官方零改包。
-4. 在 Antigravity 插件管理确认启用 **AGY Stickers**，从侧边栏 `+` 打开 **AGY Stickers**，把你的表情包文件夹**整个拖进去**就能开始斗图（顶栏 `🌐` 按钮随时切换中文 / English）。
+1. Download the latest pre-bundled archive directly: **[Download Latest Release (`agy-stickers-v*.zip`)](https://github.com/Vort3x-k/agy-stickers/releases/latest)**
+2. Unzip it and run the installer for your OS:
+   - **Windows**: double-click `install.bat`
+   - **macOS / Linux**: run `./install.sh` (or `sh install.sh`)
+3. The wizard installs the **100% zero-modification official core plugin** first, then asks whether to enable the optional Desktop UI enhancement (inline type-to-suggest + animated user bubbles). Enter `Y` for both, or `N` to stay strictly unmodified.
+4. Enable **AGY Stickers** in Antigravity's Plugins Manager, open **AGY Stickers** from the sidebar `+` menu, and drag your own meme folder straight in (toggle English / Chinese anytime from the topbar `🌐` button).
 
-### 方式二：懒人一键法——直接复制发给 Antigravity，让 AI 帮你装
+### Option 2: Let Antigravity Install It for You
 
-把下面这段话直接发给 Antigravity，它会自动帮你下包并执行安装向导：
+Paste this prompt straight into Antigravity so your agent downloads and installs the plugin for you:
 
 ```text
-请帮我安装 GitHub 开源表情包插件 Vort3x-k/agy-stickers（从 https://github.com/Vort3x-k/agy-stickers/releases/latest 下载最新压缩包或克隆源码构建，并运行安装脚本安装到本机 Antigravity），装好后告诉我怎么从侧边栏打开并导入我的本地表情包文件夹。
+Please install the open-source personal meme & sticker plugin Vort3x-k/agy-stickers from GitHub (download the latest Release ZIP from https://github.com/Vort3x-k/agy-stickers/releases/latest or build from source, and run its installer for Antigravity), then tell me how to open Sticker Studio and import my local meme folder.
 ```
 
 <details>
-<summary>展开查看：从源码构建 / 彻底卸载 / 进阶命令行（图库体检 doctor 与零改包 Sidecar）</summary>
+<summary>Expand: Build from Source / Clean Uninstall / Advanced CLI (doctor &amp; zero-patch Sidecar)</summary>
 
-**从源码构建：**
+**Build from source:**
 
 ```bash
 git clone https://github.com/Vort3x-k/agy-stickers.git
@@ -65,179 +65,179 @@ npm run build
 node dist/cli.mjs install --interactive
 ```
 
-**彻底卸载：**
+**Clean uninstall:**
 
-双击 `uninstall.bat`（Windows）或执行 `./uninstall.sh`（macOS / Linux）。向导会按字节无损还原可选桌面补丁（若已启用），并询问是否连同删除 `~/.gemini/antigravity/plugin_data/agy-stickers/` 里的本机图库（默认直接回车彻底清空零残留；想保留个人表情包则在最后一步输入 `N`）。
+Double-click `uninstall.bat` (Windows) or run `./uninstall.sh` (macOS / Linux). The wizard restores `app.asar` byte-for-byte if the optional desktop patch is active, then asks whether to delete `~/.gemini/antigravity/plugin_data/agy-stickers/` (defaults to a full wipe on Enter; enter `N` on the final prompt to keep your local memes).
 
-**常用命令行（脚本/CI 静默装、单独开关桌面轨道、图库体检自愈）：**
+**Useful CLI commands (headless install, desktop channels, library repair):**
 
 ```bash
-node dist/cli.mjs install                                                # 静默安装纯核心插件
-node dist/cli.mjs desktop install|uninstall|status                       # ASAR 本地补丁轨道
-node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status  # 零改包 Sidecar + CDP 轨道
-node dist/cli.mjs doctor [--repair]                                      # 图库健康体检与带备份安全修复
+node dist/cli.mjs install                                                # Silent core-only install
+node dist/cli.mjs desktop install|uninstall|status                       # ASAR local patch channel
+node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status  # Zero-patch Sidecar + CDP channel
+node dist/cli.mjs doctor [--repair]                                      # Audit & backup-first repair
 ```
 
 </details>
 
-## 实机效果一眼看懂
+## See It in Action
 
-### 微信同款打字联想，AI 聊天 0 图片 Token 秒斗图
+### WeChat-Style Inline Suggest & 0-Image-Token Instant Replies
 
-启用可选「桌面 UI 增强」后，打字输入关键词就像微信一样原地弹出表情包联想条（`↓` 选图、`Enter` 追加、`Shift+Enter` 直接替换发送，写代码或输入网址自动静默），聊天气泡原速播 GIF，底栏左侧解锁 `Alt+E` 快捷入口；AI 日常配图通过静默 Hook 本地直出，全程 0 工具卡片、0 图片 Token：
+With the optional Desktop UI enhancement enabled, typing keywords opens an inline reaction picker above the composer (`↓` to pick, `Enter` to append, `Shift+Enter` to replace text and send; stays quiet inside code blocks and URLs), user bubbles animate full-speed GIFs, and an `Alt+E` picker sits next to `+`. AI replies render directly from local links via the silent hook with 0 tool cards and 0 image tokens:
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/3ff01194-cd86-4f6e-81fb-6d057aea874c" alt="微信同款打字联想与 0 图片 Token 瞬发斗图演示" width="92%" />
+  <img src="https://github.com/user-attachments/assets/437460fb-f3b3-442e-86d8-9ce6c217d88d" alt="WeChat-style inline sticker suggestions and zero-image-token instant replies demo" width="92%" />
 </p>
 
-### 核心创新：16 合 1 与 2×2 电影胶片免 Key 识图（省 12×–16× Token）
+### Key Innovation: Zero-Key 16-in-1 & 2×2 Filmstrip Vision Tagging (12×–16× Cheaper)
 
-把一整包未命名沙雕图拖进来后，纯 JS 拼图器会自动把最多 16 张图拼成一张高清编号接触表 PNG（整张仅耗 `1,064` 图片 Token），交给 Antigravity 内置视觉一次读完并批量起名归类。动态 GIF 会按驻留时长挑出 4 个清晰关键帧排成 `2×2` 电影胶片（`GIF 1>2>3>4`），看清完整动作不误判，省下买外部视觉 API 的麻烦：
+Drop in an unnamed folder of memes and the pure-JS contact-sheet builder packs up to 16 images onto one numbered 4×4 PNG (`1,064` image tokens total) for Antigravity's built-in vision to tag in one pass. Animated GIFs sample 4 sharp dwell-weighted keyframes into a `2×2` cinema quad (`GIF 1>2>3>4`) so fast motion isn't misread — with zero external API keys required:
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/8dac5637-07ed-4bb6-99f9-c518250490bb" alt="16 合 1 与 2x2 电影胶片免 Key 视觉打标演示" width="92%" />
+  <img src="https://github.com/user-attachments/assets/471c24e2-a133-4bc4-bfc1-8cd54ee9f9e0" alt="Zero-API-key 16-in-1 and 2x2 filmstrip vision tagging demo" width="92%" />
 </p>
 
-### 整文件夹拖入，缩图重压的重复表情当场拦截
+### Whole-Folder Drag & Drop with Real-Time Deduplication
 
-直接把本地文件夹或 `PNG / JPG / GIF / WebP / ZIP` 图包拖进侧边栏工作台即可递归入库。四级像素去重会自动弹开改过尺寸或重压的重复图，同时保留同系列换色、改字变体和不同动作的 GIF；首次导入你自己的图后，初始引导占位图会自动清理：
+Drop an entire directory or mixed `PNG / JPG / GIF / WebP / ZIP` packs straight into Studio. The 4-stage pixel dedup engine catches resized or recompressed duplicates on contact while preserving color swaps, edited captions, and distinct GIF motions, and auto-clears the starter placeholder as soon as your own memes arrive:
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/4d0dfa2a-a212-4b93-a077-0e195c927598" alt="整文件夹与多格式拖入及实时去重演示" width="92%" />
+  <img src="https://github.com/user-attachments/assets/87f8cf1e-1e35-4580-8ddd-5641ca8ad93a" alt="Multi-format drag-and-drop import with real-time pixel deduplication demo" width="92%" />
 </p>
 
-### 双主题侧边栏工作台、批量管理与中英瞬切
+### Dual-Theme Studio, Bulk Actions & Live Bilingual Switch
 
-侧边栏工作台内置 4 套皮肤（含深空黑曜与暖白手账）、3 档网格密度、常用置顶、批量多选清理、卡片批注抽屉与外部 API 面板，自动识别系统语言并支持顶栏 `🌐 EN / 中文` 一键切换：
+Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps` with 4 themes (including Obsidian Dark and Warm Paper), 3 grid densities, pinned favorites, multi-select bulk cleanup, inline annotation drawer, and a zero-disk External Vision API drawer; auto-detects system locale and switches English / Chinese live via the topbar `🌐` button:
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/4bba1920-1d54-4e4b-90df-c236e50bb9f7" alt="双主题工作台、批量多选与中英双语瞬切演示" width="92%" />
+  <img src="https://github.com/user-attachments/assets/d461560c-a0d9-4688-b94d-7b6e7be66675" alt="Dual-theme Studio, bulk multi-select, and live English/Chinese toggle demo" width="92%" />
 </p>
 
 <details>
-<summary>展开观看：完整端到端实机演示视频（点击播放）</summary>
+<summary>Expand: Full End-to-End Video Walkthrough (Click to Play)</summary>
 
-https://github.com/user-attachments/assets/82551db6-1f91-4540-999f-c3793e23be89
+https://github.com/user-attachments/assets/d0a1c88c-85a3-4399-aae1-4cb4a28f0aeb
 
 </details>
 
-## 导入你的表情包与识图打标
+## Import & Tag Your Own Memes
 
-空库首次启动会放 1 张引导贴纸（首次拖入你自己的表情包后自动清理，永不再现），工作台右上角菜单也带了 4 张原创 CC0 示例图方便随手试玩。
+Fresh installs seed one starter placeholder (`DROP MEMES!` / `快传你的图!`) that automatically cleans itself up on your first real import; Studio's top-right menu also includes 4 original CC0 demo stickers for quick testing.
 
-**绝大多数用户直接走这一条默认路线就够了（免 Key、0 额外费用）：**
+**Default recommended workflow (zero extra cost, works for most users):**
 
-1. **整包拖入**：把你的微信/QQ 表情包文件夹直接拖进侧边栏工作台（或在聊天里直接说 `帮我把 D:\MyStickers 导入 agy-stickers 并用轻量档批量打标`）。
-2. **一键免 Key 轻量打标**：点工作台顶部横幅的 **「免 Key 轻量打标」**，建议**新开空白对话 + 切到 `Hydrogen (Low)` 或轻量视觉档**（思考 Token 比默认直省约 77%、速度快 3×）；实测整理 **100 张表情包（7 张 4×4 接触表）净增仅约 `20k–25k` Token**，大致相当于 7 次普通问答。
-3. **10 秒人工微调**：自动识图对动作突变复杂的 GIF 或私密群聊梗图不可能 100% 精准。跑完后在工作台快速扫一眼，不对的图点右上角 `✎` 改名改词（`Ctrl+Enter` 保存并切下一张），或在聊天里直接说「`:某梗图:` 是某某意思」，AI 会立刻写回并在以后永久优先加权。
+1. **Drop your folder in**: Drag your local meme folder straight into the sidebar Studio (or tell Antigravity in chat: `Import D:\MyStickers into agy-stickers and batch-tag them using a lightweight vision tier`).
+2. **Click "Built-in (No Key)"**: On Studio's banner, start a **fresh empty chat on `Hydrogen (Low)` or a lightweight vision tier** (~77% fewer thinking tokens and ~3× faster than heavy reasoning). Measured usage for **100 memes (7 contact sheets) is ~20k–25k net tokens** (~7 ordinary Q&A turns) at `$0` extra API cost.
+3. **10-second touch-up**: Auto-tagging is not 100% exact on fast-cut GIFs or subjective inside jokes. Skim Studio after a batch, edit any card via `✎` (`Ctrl+Enter` saves and advances), or tell Antigravity in chat what `:that-meme:` means so it calls `update_sticker` and boosts that entry permanently.
 
 <details>
-<summary>展开查看：进阶打标模式（外部便宜视觉 API / 本地 Ollama / 纯手工标注队列 / CLI 批处理）</summary>
+<summary>Expand: Advanced Tagging Modes (External Cheap Vision API / Local Ollama / Pure Manual Queue / CLI)</summary>
 
-如果图库很大（几百上千张）、想省内置额度，或完全不想用 AI，也可以在横幅切换另外两种模式：
+For very large libraries, conserving built-in quota, or zero-AI setups, switch to either alternative mode from Studio's banner:
 
-| 打标模式 | 适用人群 | 实测费用 / 额度 | 安全说明 |
+| Tagging Mode | Best For | Measured Cost / Quota | Privacy & Mechanics |
 | :--- | :--- | :--- | :--- |
-| **外部便宜视觉 API (BYOK)** | 图库超大，或想用 DeepSeek / Qwen / OpenRouter / 硅基 / Gemini API / 本地 Ollama | 同样走 16 合 1 胶片 + WebP 8 张合批；实测 200 张图在 Flash-Lite 档约 `$0.04`，本地 Ollama 为 `$0` | 支持 **OpenAI 兼容** 与 **Gemini 原生** 双通用协议，自动拉取 `/models` 过滤纯文本模型；手填 Key 仅留内存绝不落盘，本地环境变量须由你亲自点名 |
-| **纯手工标注队列** | 零 AI 介入、喜欢自己起暗号的用户 | `0` 额度 / `$0` / `0` AI 调用 | 点击「纯手工标注」，抽屉锁定未打标队列，`Ctrl+Enter` 保存并跳下一张 |
+| **External Cheap Vision API (BYOK)** | Large libraries, DeepSeek / Qwen / OpenRouter / SiliconFlow / Gemini API, or local Ollama | Uses the same 16-in-1 filmstrip + batched WebP (8/call); measured on 200 memes: ~$0.04 on Flash-Lite, `$0` on local Ollama | Supports **OpenAI-Compatible** and **Gemini Native** protocols with live `GET /models` multimodal filtering; memory-only session keys never touch disk, and local env vars require explicit selection |
+| **Pure Manual Queue** | Zero-AI setups and hand-crafted cues | `0` quota / `$0` / `0` AI calls | Click **Manual Queue** to step strictly through untagged items (`Ctrl+Enter` saves and advances) |
 
-**CLI 批量导入与外部 API 命令行：**
+**Optional CLI folder import & BYOK batch tagging:**
 
 ```bash
-# 扫描并四级去重入库
-node dist/cli.mjs import-folder "D:\MyStickers"
+# Scan and import with 4-stage deduplication
+node dist/cli.mjs import-folder "/path/to/stickers"
 
-# 方式 A：Gemini API（读取标准环境变量 GEMINI_API_KEY）
-GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model <your-vision-model> --lang zh
+# Option A: Gemini API (reads standard GEMINI_API_KEY)
+GEMINI_API_KEY=your_key node dist/cli.mjs auto-tag --provider gemini --model <your-vision-model> --lang en
 
-# 方式 B：任意 OpenAI 兼容接口
+# Option B: Any OpenAI-compatible VLM endpoint
 OPENAI_API_KEY=your_key OPENAI_BASE_URL=https://api.example.com/v1 \
-  node dist/cli.mjs auto-tag --provider openai --model <your-vision-model> --lang zh
+  node dist/cli.mjs auto-tag --provider openai --model <your-vision-model> --lang en
 
-# 方式 C：显式点名本机已有环境变量，或免 Key 本地 Ollama
-node dist/cli.mjs auto-tag --env-key DEEPSEEK_API_KEY --model <your-vision-model> --lang zh
-node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang zh
+# Option C: Explicitly choose a local env key or keyless local Ollama
+node dist/cli.mjs auto-tag --env-key DEEPSEEK_API_KEY --model <your-vision-model> --lang en
+node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang en
 ```
 
 </details>
 
-## 隐私边界与已知限制
+## Privacy, Tested Scope & Limitations
 
-所有表情原图、`library.json` 与 `fingerprints.json` 只保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测、无云端上传；外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描磁盘配置文件，也不写入硬盘或导出包。核心插件（`dist/server.mjs` 约 160 KB）零客户端修改、零常驻后台进程；只有当你明确选择开启可选「桌面 UI 增强」时，才会按需启用 ASAR 隔离补丁（含 `mainFrame` 回环 IPC 校验与 SHA-256 块校验，卸载按字节还原）或零改包 Sidecar + CDP 通道（随机回环端口 + 24 字节随机 Token + 隔离执行世界 + 精确 Origin 绑定）。
+- **Local-only storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay strictly under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry and no cloud uploads. Optional BYOK APIs strictly read allowlisted environment variables or use memory-only session keys — never scanning arbitrary disk files and never persisting keys into `library.json` or exported packs.
+- **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~160 KB) never touches client files and spawns zero background daemons. Only when you explicitly opt in to the optional Desktop UI enhancement do you choose between the reversible `app.asar` patch (with `mainFrame` loopback IPC validation and SHA-256 block hashes) or the zero-patch `Sidecar + CDP` channel (random loopback port, 24-byte per-launch token, isolated CDP execution world, exact bound `Origin` allowlist).
+- **Tested environment & scope**: The `v1.2.0` core plugin, `doctor` repair, modular Studio UI, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested end-to-end on **Windows 11 + Antigravity `2.41.3` + Node.js `v22`**. GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering all 56 automated tests and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting is verified via mocked CDP isolated-world tests, and macOS `ElectronAsarIntegrity` handling is verified via `Info.plist` detection unit tests; live multi-OS verification for both is pending.
+- **macOS ASAR integrity fuse & client upgrades**: If macOS Antigravity enables `ElectronAsarIntegrity` in `Info.plist`, the installer skips `app.asar` patching so the app stays launchable, and offers the zero-patch `Sidecar + CDP` channel (launched with `--remote-debugging-port=9222`) or pure core mode. If an Antigravity update overwrites `app.asar` while ASAR desktop mode is enabled, re-run `install.bat` or `./install.sh` to re-attach it.
+- **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK mode batches up to 8 WebP images per call so none are skipped.
 
-- **实测环境与覆盖边界**：核心插件、`doctor` 图库自愈、模块化 Studio、ASAR 主框架 IPC 校验与 `v1.2.0` 无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity `2.41.3` + Node.js `v22`** 完成实机验证；GitHub Actions 5 路矩阵（Ubuntu / Windows 覆盖 Node 20 与 22，macOS 覆盖 Node 22）运行全部 56 项自动化测试并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道目前通过模拟 CDP 隔离世界测试验证，macOS 签名场景目前仅覆盖 `Info.plist` `ElectronAsarIntegrity` 标志检测单测，二者均待多端实机补充确认。
-- **macOS 签名校验与客户端升级**：若 macOS 版 Antigravity 启用了 `ElectronAsarIntegrity`，安装向导会自动跳过 `app.asar` 修改防闪退，并提示使用零改包 `Sidecar + CDP`（需附带 `--remote-debugging-port=9222` 启动）或纯核心插件；启用 ASAR 轨道时若客户端大版本更新覆盖了 `app.asar`，重新双击 `install.bat` 或运行 `./install.sh` 即可恢复。
-- **WebP 接触表回退**：纯 JS 图像解码器原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；`WebP` 表情可正常入库与发图，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK 模式自动每 8 张合批发送，不会漏标。
-
-## 技术原理与开发说明
+## Under the Hood & Development
 
 <details>
-<summary>展开查看：核心工程原理（静默 Hook / 电影胶片抽帧 / 四级像素去重 / 倒排检索 / 双轨隔离）</summary>
+<summary>Expand: Core Architecture (Silent Hook / Filmstrip Sampling / 4-Stage Pixel Dedup / Inverted Index / Dual-Track Desktop)</summary>
 
-| 模块 | 做了什么 | 实测细节 |
+| Module | What It Does | Implementation Details |
 | :--- | :--- | :--- |
-| 静默瞬发 Hook (`hooks.json`) | 会话启动时预注 18 张多情绪文本映射表、跨轮防复读轮换，并在输入含 `:暗号:` 时提前解码 | 日常配图 0 工具调用、0 工具卡片、0 图片 Token；保留最多 4 张常用置顶，其余槽位轮换新图；冷门图由 `pick_sticker` 单步补查 |
-| 免 Key 视觉打标 (`prepare_tag_batch`) | 纯 JS 将最多 16 张未打标图拼成 4×4 编号接触表 PNG，交由内置视觉一次读完 | 静态图满格渲染；真动图全帧扫描驻留时长防运动模糊，排成 2×2 `GIF 1>2>3>4` 电影胶片（0 额外 Token、单帧面积大 ~2.5×） |
-| 四级像素交叉去重 (`dedup.mjs`) | `SHA-256` 秒跳 → 128 位 `dHash` 初筛 → `16×16` RGB 色度与 `4×4` 局部块峰值差 → 动图三关键帧懒校验 | 拦住重压缩或缩放后的重复副本，保留换色、改字与不同动作 GIF；紧凑持久化 `fingerprints.json` |
-| 侧边栏工作台 (`dist/studio.html`) | 基于 `@modelcontextprotocol/ext-apps` 构建，6 个模块化源码打包为单文件产物 | `mtime` 热缓存 + ASCII 词边界 / 全角标点清洗 / 软 IDF 倒排检索（千图均值 `< 0.05ms`），缩略图走 `ui_media_batch` 与 LRU 缓存 |
-| 可选桌面 UI 增强 (`src/desktop/` & `src/sidecar/`) | 独立 Shadow DOM 浮窗，支持 **ASAR 本地补丁** 与 **零改包 Sidecar + CDP** 双轨挂载 | 解锁中英文打字联想、`Alt+E` 入口、无损 Shadow DOM 三档气泡（单图 112px / 多图 88px / 混排 48px，自动跳过代码块）与 AI 136px 贴图 |
+| Silent Palette Hook (`hooks.json`) | Injects an 18-sticker multi-mood text mapping with anti-repeat rotation and decodes `:token:` cues before invocation | Everyday replies use 0 tool calls, 0 tool cards, and 0 image tokens; anchors up to 4 pinned favorites while rotating fresh moods; rare lookups fall back to single-step `pick_sticker` |
+| Zero-Key Vision Tagging (`prepare_tag_batch`) | Packs up to 16 untagged memes into a numbered 4×4 contact sheet PNG read in one pass by built-in vision | Static memes render full-frame; animated GIFs scan 100% of frames with dwell-weighted anti-blur sampling into a 2×2 `GIF 1>2>3>4` cinema quad (~2.5× larger frame area, 0 extra tokens) |
+| 4-Stage Pixel Dedup (`dedup.mjs`) | `SHA-256` exact skip -> 128-bit `dHash` filter -> `16×16` RGB chroma & `4×4` local patch peak diff -> lazy 3-keyframe GIF check | Blocks resized or recompressed duplicates while preserving color variants, text-edited templates, and distinct GIF motions; compact `fingerprints.json` storage |
+| Sidebar Studio (`dist/studio.html`) | Built on `@modelcontextprotocol/ext-apps` with 6 modular ES source files bundled into a single HTML asset | `mtime` hot cache + ASCII-boundary, full-width punctuation & soft-IDF inverted index (`< 0.05ms` avg on 1,000 stickers); batched `ui_media_batch` RPC + LRU cache |
+| Optional Desktop UI (`src/desktop/` & `src/sidecar/`) | Shadow-DOM isolated overlay with dual mounting (**ASAR local patch** or **zero-patch Sidecar + CDP**) | Adds EN/ZH inline type-to-suggest, `Alt+E` picker, non-destructive Shadow DOM 3-tier bubbles (`112px` / `88px` / `48px`, skipping code spans), and caption-free `136px` AI stickers |
 
 </details>
 
 <details>
-<summary>展开查看：全部 12 个模型可见 MCP 工具与参数说明（另含 15 个内部 ui_* RPC 工具）</summary>
+<summary>Expand: All 12 Model-Visible MCP Tools &amp; Parameters (+ 15 Internal ui_* RPC Tools)</summary>
 
-| 工具名 | 作用 | 主要参数 |
+| Tool | Purpose | Key Arguments |
 | :--- | :--- | :--- |
-| `open_studio` | 打开侧边栏或全局表情库工作台 | 无 |
-| `pick_sticker` | 按关键词单步直出候选与 `reply`（仅用于冷门检索） | `query`*, `category?`, `limit?` |
-| `search_stickers` | 按关键词或分类检索最多 15 条文本元数据 | `query?`, `category?`, `limit?`, `include_pending?` |
-| `get_sticker` | 按名称、`:暗号:` 或 ID 查释义、本地路径与无字幕 Markdown | `name`* |
-| `update_sticker` | 改名、改分类或写入人工纠偏批注（自动加权优先） | `name`*, `new_name?`, `category?`, `keywords?` |
-| `collect_sticker` | 收藏单张本地图片入库 | `path`*, `name?`, `category?`, `keywords?` |
-| `delete_sticker` | 按名称或 ID 删除单张梗图并清理孤立媒体文件 | `name`* |
-| `import_folder` | 递归扫描目录、四级去重入库并排入待打标队列 | `path`*, `recursive?`, `dedupe_perceptual?`, `limit?` |
-| `prepare_tag_batch` | 生成 4×4 编号胶片条接触表 PNG（最多 16 张） | `batch_size?` (1–16), `lang?` (`en`/`zh`) |
-| `apply_tag_batch` | 批量写回打标结果并删除临时接触表 | `items`*, `cleanup_sheet_path?` |
-| `export_pack` | 导出 `agy-stickers/1` 便携 ZIP 图包 | `out_path?` |
-| `import_pack` | 导入 `agy-stickers/1` 图包或纯图片 ZIP（流式防炸弹校验） | `path`*, `dedupe_perceptual?` |
+| `open_studio` | Open the sidebar or global Sticker Studio UI | None |
+| `pick_sticker` | Single-step lookup returning candidates and ready-to-paste `reply` (rare lookups only) | `query`*, `category?`, `limit?` |
+| `search_stickers` | Zero-image-token metadata search (up to 15 matches) | `query?`, `category?`, `limit?`, `include_pending?` |
+| `get_sticker` | Look up meaning, local path, and captionless Markdown by name, `:token:`, or ID | `name`* |
+| `update_sticker` | Rename, recategorize, or refine meaning (marks human-annotated with priority boost) | `name`*, `new_name?`, `category?`, `keywords?` |
+| `collect_sticker` | Add a single local image file into your library | `path`*, `name?`, `category?`, `keywords?` |
+| `delete_sticker` | Delete a sticker by name or ID and clean up orphaned media files | `name`* |
+| `import_folder` | Recursively scan a folder, run 4-stage dedup, and queue untagged items | `path`*, `recursive?`, `dedupe_perceptual?`, `limit?` |
+| `prepare_tag_batch` | Build a 4×4 numbered filmstrip contact sheet PNG (up to 16 items) | `batch_size?` (1–16), `lang?` (`en`/`zh`) |
+| `apply_tag_batch` | Save batch tagging results and remove the temporary contact sheet | `items`*, `cleanup_sheet_path?` |
+| `export_pack` | Export your library as a portable `agy-stickers/1` ZIP pack | `out_path?` |
+| `import_pack` | Import an `agy-stickers/1` pack or plain image ZIP (streaming ZIP-bomb guard) | `path`*, `dedupe_perceptual?` |
 
 </details>
 
 <details>
-<summary>展开查看：仓库目录结构与本地开发/测试命令</summary>
+<summary>Expand: Repository Layout &amp; Local Development / Testing Commands</summary>
 
 ```text
 agy-stickers/
-├── plugin.json, hooks.json                    # 官方插件清单与静默 Hook 配置
-├── rules/AGENTS.md                            # 零图片 Token 发图与批注规则
-├── skills/agy-stickers/SKILL.md               # 免 Key 4×4 胶片条视觉打标流程
-├── assets/                                    # 原创 Logo、引导贴纸、4 张 CC0 示例图与 MCP 模板
+├── plugin.json, hooks.json                    # Official plugin manifest & silent Hook config
+├── rules/AGENTS.md                            # Zero-image-token reply & annotation guidelines
+├── skills/agy-stickers/SKILL.md               # Zero-key 4×4 filmstrip vision tagging workflow
+├── assets/                                    # Original SVG icon, starter sticker, 4 CC0 demos & MCP template
 ├── src/
-│   ├── core/                                  # 存储、倒排检索、四级去重、胶片条拼图、流式 ZIP 防护、打字匹配、BYOK CLI
-│   ├── hook/                                  # 零依赖毫秒级静默 Hook 入口
-│   ├── mcp/server.mjs                         # 纯 Node.js Stdio MCP 服务端（不含任何客户端修改代码）
-│   ├── ui/                                    # 模块化 @modelcontextprotocol/ext-apps 侧边栏工作台
-│   ├── desktop/                               # 可选纯 Node.js ASAR 编解码器、IPC 源校验桥接与 Shadow DOM 浮窗内核
-│   ├── sidecar/                               # 可选零改包回环 Sidecar + 纯 JS RFC 6455 CDP 挂载通道
-│   └── cli.mjs                                # 一体化安装/卸载向导、doctor 体检修复与命令行工具
-├── scripts/                                   # esbuild 打包脚本与 Release ZIP 生成器
-└── test/                                      # Node 内置测试套件（56 项单元、检索黄金集与跨平台端到端测试）
+│   ├── core/                                  # Store, inverted index, 4-stage dedup, filmstrip sheet, streaming ZIP guard, matcher, BYOK CLI
+│   ├── hook/                                  # Zero-dependency silent hook entrypoint
+│   ├── mcp/server.mjs                         # Pure Node.js Stdio MCP server (zero desktop-patching code)
+│   ├── ui/                                    # Modular @modelcontextprotocol/ext-apps sidebar Studio
+│   ├── desktop/                               # Optional pure Node.js ASAR codec, sender-verified IPC bridge & Shadow DOM overlay
+│   ├── sidecar/                               # Optional zero-patch loopback Sidecar + pure-JS RFC 6455 CDP channel
+│   └── cli.mjs                                # Unified install/uninstall wizard, doctor diagnostics & CLI
+├── scripts/                                   # esbuild bundler and Release ZIP packager
+└── test/                                      # Node built-in test runner suite (56 unit, retrieval benchmark & cross-platform E2E tests)
 ```
 
 ```bash
 npm install
-npm run build        # 构建 dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # 运行全部 56 项单元与跨平台端到端测试
-npm run release      # 打包免依赖 Release ZIP 至 release/
+npm run build        # Build dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
+npm test             # Run all 56 unit & cross-platform E2E tests
+npm run release      # Package dependency-free Release ZIP into release/
 ```
 
 </details>
 
-欢迎提交 Issue 或 PR，协作约定见 [CONTRIBUTING.md](./CONTRIBUTING.md)，安全披露见 [SECURITY.md](./SECURITY.md)，行为准则见 [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)，版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
+Issues and PRs are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md), [SECURITY.md](./SECURITY.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), and [CHANGELOG.md](./CHANGELOG.md).
 
-## 致谢与开源协议
+## Credits & License
 
-创意灵感来自社区开源表情包插件 [dsh-meme](https://github.com/yyh-001/dsh-meme) 与 [agy-meme](https://github.com/Aster-Sirius-gemigemi/agy-meme)，本仓库工作台架构与全部源码均为独立从零实现。
+Inspired by community meme-plugin ideas such as [dsh-meme](https://github.com/yyh-001/dsh-meme) and [agy-meme](https://github.com/Aster-Sirius-gemigemi/agy-meme); the Studio architecture and codebase here are built independently from scratch.
 
-基于 [MIT License](./LICENSE) 开源。插件运行时分发包内附带的矢量图标、首次引导贴纸与 `assets/demo-pack/` 均为原创素材，不含第三方版权图片。
+Released under the [MIT License](./LICENSE). Graphics shipped in the runtime distribution (`assets/logo.svg`, starter placeholder, and `assets/demo-pack/`) are original works with no third-party copyrighted images.

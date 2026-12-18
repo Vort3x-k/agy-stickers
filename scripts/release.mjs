@@ -13,7 +13,7 @@ const INCLUDE = [
   'hooks.json',
   'LICENSE',
   'README.md',
-  'README.en.md',
+  'README.zh-CN.md',
   'assets',
   'rules',
   'skills',
