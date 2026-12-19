@@ -396,10 +396,10 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
     const loreLineZh = formatCompactLine(
       mediaDir,
       {
-        name: '摊手名场面',
+        name: '测试带梗图甲',
         category: '调侃阴阳',
-        keywords: '摊手 甩锅 球星 阴阳 怪我咯',
-        lore: '体坛摊手甩锅梗，仅接梗禁主动',
+        keywords: '示例词甲 示例词乙 表情',
+        lore: '示例潜台词说明，仅接梗禁主动',
         animated: false,
         hash: 'b'.repeat(64),
         ext: 'png',
@@ -409,16 +409,16 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
     assert.equal(DEFAULT_KW_CAP_WITH_LORE, 1);
     assert.deepEqual(DEFAULT_PALETTE_LORE_CHARS, { zh: 20, en: 36 });
     assert.equal(DEFAULT_PALETTE_LORE_MAX_BYTES, 54);
-    assert.match(loreLineZh, /摊手名场面\(调侃阴阳\/甩锅\|梗:体坛摊手甩锅梗，仅接梗禁主动\):/);
+    assert.match(loreLineZh, /测试带梗图甲\(调侃阴阳\/示例词甲\|梗:示例潜台词说明，仅接梗禁主动\):/);
 
     // Dampen sticker with lore surfaces |慎: (0 extra bytes in ZH) / |caution: (EN); dampen with empty lore stays clean
     const dampenLoreZh = formatCompactLine(
       mediaDir,
       {
-        name: '发光反讽图',
+        name: '测试慎用图乙',
         category: '调侃阴阳',
-        keywords: '球星 发光 反讽',
-        lore: '禁主动仅接梗；体坛阳光反讽',
+        keywords: '示例词丙 慎用 调侃',
+        lore: '禁主动仅接梗；示例慎用提示',
         aiPolicy: 'dampen',
         animated: false,
         hash: 'd'.repeat(64),
@@ -426,7 +426,7 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
       },
       'zh',
     );
-    assert.match(dampenLoreZh, /发光反讽图\(调侃阴阳\/球星\|慎:禁主动仅接梗；体坛阳光反讽\):/);
+    assert.match(dampenLoreZh, /测试慎用图乙\(调侃阴阳\/示例词丙\|慎:禁主动仅接梗；示例慎用提示\):/);
     const dampenLoreEn = formatCompactLine(
       mediaDir,
       {
@@ -480,10 +480,10 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
     const store = new StickerStore(tmp);
     const added = store.addStickersBatch([
       {
-        name: '反转名场面',
+        name: '测试检索图丙',
         category: '调侃阴阳',
-        keywords: '反转 调侃 破防',
-        lore: '某战队关键局逆风翻盘的反讽名梗LoreToken',
+        keywords: '测试 调侃 表情',
+        lore: '用于验证潜台词检索命中的占位符LoreToken',
         buffer: makeTinyPng(41),
         annotated: true,
         pendingTag: false,
@@ -501,8 +501,8 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
     ]);
     const hit = searchStickers(store.listAll(), { query: 'LoreToken' });
     assert.equal(hit.stickers.length, 1);
-    assert.equal(hit.stickers[0].name, '反转名场面');
-    assert.equal(hit.stickers[0].lore, '某战队关键局逆风翻盘的反讽名梗LoreToken');
+    assert.equal(hit.stickers[0].name, '测试检索图丙');
+    assert.equal(hit.stickers[0].lore, '用于验证潜台词检索命中的占位符LoreToken');
 
     withIsolatedEnv(tmp, 'zh', () => {
       runHookPayload({ hookEventName: 'SessionStart', conversationId: 'cue-conv' });
@@ -522,10 +522,10 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
     const stressDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lore-stress-'));
     try {
       const LORE_ZH_LONG = [
-        '体坛摊手甩锅经典名场面，仅对方先调侃时接梗禁主动发',
-        '赛场关键局手软变逆风翻盘梗，也可反用夸操作变硬了',
-        '游戏主播破防抽象名场面，熟悉圈子调侃专用勿乱发',
-        '二次元败犬嘴硬名台词反讽，表面夸奖实则阴阳吐槽别当真诚夸',
+        '这是一条用于字节上限压测的二十八字中文潜台词占位文案样例甲',
+        '这是一条用于字节上限压测的二十八字中文潜台词占位文案样例乙',
+        '这是一条用于字节上限压测的二十八字中文潜台词占位文案样例丙',
+        '这是一条用于字节上限压测的二十八字中文潜台词占位文案样例丁',
       ];
       const catCounts = [31, 29, 28, 26, 25, 24, 22, 20, 17, 12];
       const gifPerCat = [13, 12, 11, 11, 10, 10, 9, 8, 7, 4];
@@ -695,11 +695,11 @@ test('Gate 5: 0 new LLM MCP tools (remains 12), one-sentence batch update_sticke
 
     const batchUpd = invokeTool('update_sticker', {
       names: ['主播甲1', '主播甲2'],
-      lore: '某游戏圈主播名场面梗',
+      lore: '示例批量补标潜台词文本',
     }).structuredContent;
     assert.equal(batchUpd.count, 2);
-    assert.equal(store.getById(s1.id).lore, '某游戏圈主播名场面梗');
-    assert.equal(store.getById(s2.id).lore, '某游戏圈主播名场面梗');
+    assert.equal(store.getById(s1.id).lore, '示例批量补标潜台词文本');
+    assert.equal(store.getById(s2.id).lore, '示例批量补标潜台词文本');
     assert.equal(store.getById(s1.id).annotated, true);
 
     // Studio ui_update 4-quadrant integrity with lore:

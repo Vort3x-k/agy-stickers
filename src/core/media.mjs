@@ -545,38 +545,83 @@ function fillCheckerboard(png, dst32, x0, y0, w, h, tile = 10) {
   }
 }
 
-function selectDiverseMotionFrames(samples, maxOut = 4) {
-  if (!samples || samples.length <= 1) return { frames: samples || [], hasMotion: false };
+function gridContrast(grid) {
+  let sum = 0;
+  let cnt = 0;
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const idx = (y * 16 + x) * 3;
+      if (x + 1 < 16) {
+        const r = idx + 3;
+        sum += Math.abs(grid[idx] - grid[r]) + Math.abs(grid[idx + 1] - grid[r + 1]) + Math.abs(grid[idx + 2] - grid[r + 2]);
+        cnt += 3;
+      }
+      if (y + 1 < 16) {
+        const d = idx + 48;
+        sum += Math.abs(grid[idx] - grid[d]) + Math.abs(grid[idx + 1] - grid[d + 1]) + Math.abs(grid[idx + 2] - grid[d + 2]);
+        cnt += 3;
+      }
+    }
+  }
+  return cnt > 0 ? sum / cnt : 0;
+}
+
+function selectDiverseMotionFrames(samples, maxOut = 3) {
+  if (!samples || samples.length <= 1) return { frames: samples || [], heroIndex: 0, hasMotion: false };
   const grids = samples.map((fr) => computeAreaGrid16(fr));
-  const quality = samples.map((fr) => {
+  const contrasts = grids.map(gridContrast);
+  const maxContrast = Math.max(...contrasts);
+  const quality = samples.map((fr, idx) => {
     const sm = Number(fr.stepMad || 0);
     const dwell = Math.max(1, Number(fr.dwellRatio || 1));
-    return (1 / (1 + Math.max(0, sm - 2.2) * 0.14)) * Math.min(2.6, Math.sqrt(dwell));
+    const blankPenalty = maxContrast >= 6.0 && contrasts[idx] < 3.0 ? 0.05 : 1;
+    return (1 / (1 + Math.max(0, sm - 2.2) * 0.14)) * Math.min(2.6, Math.sqrt(dwell)) * blankPenalty;
   });
 
+  // Skip solid black/white fade-in frame 0 when later frames contain clear visual detail
+  let startIdx = 0;
+  if (contrasts[0] < 3.0 && maxContrast >= 6.0) {
+    const threshold = Math.min(6.0, maxContrast * 0.45);
+    const firstClear = contrasts.findIndex((c) => c >= threshold);
+    if (firstClear > 0) startIdx = firstClear;
+  }
+
   // Same-GIF frames need no ±1px crop shift search (9x faster comparison!)
-  let maxRawDiffFrom0 = 0;
-  let bestSecond = 1;
+  let maxRawDiff = 0;
+  let bestSecond = startIdx === 0 ? 1 : 0;
   let bestSecondScore = -1;
-  for (let i = 1; i < samples.length; i++) {
-    const m = compareGridPair(grids[0], grids[i], { shiftRange: 0 });
+  for (let i = 0; i < samples.length; i++) {
+    if (i === startIdx) continue;
+    const m = compareGridPair(grids[startIdx], grids[i], { shiftRange: 0 });
     const rawDiff = m.globalRgbMad + m.peakBlockMad * 0.5;
-    if (rawDiff > maxRawDiffFrom0) maxRawDiffFrom0 = rawDiff;
+    if (rawDiff > maxRawDiff) maxRawDiff = rawDiff;
     const weighted = rawDiff * quality[i];
     if (weighted > bestSecondScore) {
       bestSecondScore = weighted;
       bestSecond = i;
     }
   }
-  if (maxRawDiffFrom0 < 4.5) return { frames: [samples[0]], hasMotion: false };
+  if (maxRawDiff < 4.5) {
+    // Visually static pseudo-GIF: pick the single sharpest non-blank frame
+    let bestStatic = startIdx;
+    let bestStaticScore = -1;
+    for (let i = 0; i < samples.length; i++) {
+      const sc = contrasts[i] * quality[i];
+      if (sc > bestStaticScore) {
+        bestStaticScore = sc;
+        bestStatic = i;
+      }
+    }
+    return { frames: [samples[bestStatic]], heroIndex: 0, hasMotion: false };
+  }
 
-  const chosen = [0, bestSecond];
+  const chosen = [startIdx, bestSecond];
   const targetCount = Math.min(maxOut, samples.length);
   while (chosen.length < targetCount) {
     let bestIdx = -1;
     let bestScore = -1;
     let bestRawMin = 0;
-    for (let i = 1; i < samples.length; i++) {
+    for (let i = 0; i < samples.length; i++) {
       if (chosen.includes(i)) continue;
       let minRaw = Infinity;
       for (const c of chosen) {
@@ -596,14 +641,26 @@ function selectDiverseMotionFrames(samples, maxOut = 4) {
   }
 
   chosen.sort((a, b) => a - b);
-  return { frames: chosen.map((i) => samples[i]), hasMotion: true };
+
+  // Pick sharpest, highest-contrast held frame among chosen keyframes for the enlarged Hero panel
+  let heroIndex = 0;
+  let bestHeroScore = -1;
+  for (let k = 0; k < chosen.length; k++) {
+    const origIdx = chosen[k];
+    const heroScore = contrasts[origIdx] * quality[origIdx];
+    if (heroScore > bestHeroScore) {
+      bestHeroScore = heroScore;
+      heroIndex = k;
+    }
+  }
+  return { frames: chosen.map((i) => samples[i]), heroIndex, hasMotion: true };
 }
 
 function drawFilmSlot(png, dst32, fr, fi, sx, sy, slotW, slotH, opts) {
   fillCheckerboard(png, dst32, sx, sy, slotW, slotH, opts.tile);
-  strokeRect(png, dst32, sx, sy, slotW, slotH, 1, 148, 163, 184);
+  strokeRect(png, dst32, sx, sy, slotW, slotH, 1, opts.borderR ?? 148, opts.borderG ?? 163, opts.borderB ?? 184);
   blitFittedFrame(png, fr, sx + opts.padX, sy + opts.padTop, slotW - opts.padX * 2, slotH - opts.padTop - opts.padX);
-  fillRect(png, dst32, sx + 2, sy + 2, opts.pillW, opts.pillH, 15, 23, 42, 255);
+  fillRect(png, dst32, sx + 2, sy + 2, opts.pillW, opts.pillH, opts.pillBgR ?? 15, opts.pillBgG ?? 23, opts.pillBgB ?? 42, 255);
   drawBitmapText(png, dst32, `F${fi + 1}`, sx + opts.pillTextX, sy + opts.pillTextY, 1, 248, 250, 252);
   if (opts.drawArrow) {
     drawBitmapText(png, dst32, '>', sx + slotW + 2, sy + Math.floor((slotH - opts.arrowOff) / 2), 2, 244, 63, 94);
@@ -612,10 +669,11 @@ function drawFilmSlot(png, dst32, fr, fi, sx, sy, slotW, slotH, opts) {
 
 /**
  * Stitches up to 16 stickers into a high-clarity numbered contact-sheet PNG.
- * True motion GIFs render inside a cinema filmstrip (2x2 quad or 1x3 strip) with F1..F4 pills;
- * visually-static pseudo-GIFs collapse to 1 full-size crisp frame.
+ * True motion GIFs render a large Hero keyframe (top ~64% full width for crisp faces/text)
+ * paired with a chronological F1>F2>F3 motion strip below; visually-static pseudo-GIFs
+ * collapse to 1 full-size crisp frame.
  */
-export function buildContactSheet(entries, { cellSize = 280, cols = 4, pad = 16 } = {}) {
+export function buildContactSheet(entries, { cellSize = 400, cols = 4, pad = 16 } = {}) {
   const sheetItems = [];
   const directItems = [];
 
@@ -623,13 +681,17 @@ export function buildContactSheet(entries, { cellSize = 280, cols = 4, pad = 16 
     try {
       const decoded = decodeImageRGBA(entry.buffer, { maxGifSamples: 4, densePeaks: true });
       if (decoded.samples.length > 0) {
-        const aspect = decoded.height > 0 ? decoded.width / decoded.height : 1;
-        const maxFrames = aspect >= 0.72 ? 4 : 3;
         const motion = decoded.animated
-          ? selectDiverseMotionFrames(decoded.samples, maxFrames)
-          : { frames: [decoded.samples[0]], hasMotion: false };
+          ? selectDiverseMotionFrames(decoded.samples, 3)
+          : { frames: [decoded.samples[0]], heroIndex: 0, hasMotion: false };
         decoded.samples = motion.frames;
-        sheetItems.push({ ...entry, decoded, displayFrames: motion.frames, hasMotion: motion.hasMotion });
+        sheetItems.push({
+          ...entry,
+          decoded,
+          displayFrames: motion.frames,
+          heroIndex: motion.heroIndex || 0,
+          hasMotion: motion.hasMotion,
+        });
       } else if (detectImageFormat(entry.buffer) === 'webp') {
         directItems.push(entry);
       }
@@ -644,7 +706,7 @@ export function buildContactSheet(entries, { cellSize = 280, cols = 4, pad = 16 
   const rows = Math.ceil(sheetItems.length / actualCols);
   const headerH = 38;
   const cellW = Math.max(240, cellSize);
-  const cellH = Math.round(cellW * 0.86) + headerH;
+  const cellH = Math.round(cellW * 0.94) + headerH;
   const width = pad + actualCols * (cellW + pad);
   const height = pad + rows * (cellH + pad);
 
@@ -672,42 +734,131 @@ export function buildContactSheet(entries, { cellSize = 280, cols = 4, pad = 16 
 
     const frames = item.displayFrames || item.decoded.samples;
     const isAnim = Boolean(item.hasMotion && frames.length > 1);
-    const imgX = x0 + 10;
-    const imgY = y0 + headerH + 8;
-    const imgW = cellW - 20;
-    const imgH = cellH - headerH - 16;
+    const imgX = x0 + 8;
+    const imgY = y0 + headerH + 7;
+    const imgW = cellW - 16;
+    const imgH = cellH - headerH - 14;
 
     if (isAnim) {
-      const seqLabel = frames.length >= 4 ? 'GIF 1>2>3>4' : frames.length === 3 ? 'GIF 1>2>3' : 'GIF 1>2';
+      const seqLabel = frames.length >= 3 ? 'GIF 1>2>3' : 'GIF 1>2';
       const gifW = seqLabel.length * 12 + 12;
       fillRect(png, dst32, x0 + cellW - gifW - 8, y0 + 7, gifW, 24, 219, 39, 119, 255);
       drawBitmapText(png, dst32, seqLabel, x0 + cellW - gifW - 2, y0 + 12, 2, 255, 255, 255);
 
       fillRect(png, dst32, imgX, imgY, imgW, imgH, 30, 41, 59, 255);
       for (let sx = imgX + 8; sx < imgX + imgW - 10; sx += 18) {
-        fillRect(png, dst32, sx, imgY + 4, 8, 6, 226, 232, 240, 255);
-        fillRect(png, dst32, sx, imgY + imgH - 10, 8, 6, 226, 232, 240, 255);
+        fillRect(png, dst32, sx, imgY + 3, 8, 5, 226, 232, 240, 255);
+        fillRect(png, dst32, sx, imgY + imgH - 8, 8, 5, 226, 232, 240, 255);
       }
 
       const innerX = imgX + 6;
-      const innerY = imgY + 14;
+      const innerY = imgY + 12;
       const innerW = imgW - 12;
-      const innerH = imgH - 28;
+      const innerH = imgH - 24;
 
-      if (frames.length === 4) {
-        const slotW = Math.floor((innerW - 12) / 2);
-        const slotH = Math.floor((innerH - 6) / 2);
+      const heroIdx = Math.min(frames.length - 1, Math.max(0, Number(item.heroIndex || 0)));
+      const heroFrame = frames[heroIdx] || frames[0];
+      const heroAspect = heroFrame && heroFrame.height > 0 ? heroFrame.width / heroFrame.height : 1.5;
+      const useSideBySide = heroAspect < 1.32;
+
+      if (useSideBySide) {
+        // Square/portrait GIF: enlarged Left Hero (~260x338, +59%..+157% more face pixels!) + Right vertical F1>F2>F3 strip
+        const gapX = 8;
+        const stripW = Math.max(76, Math.round((innerW - gapX) * 0.285));
+        const heroW = innerW - stripW - gapX;
+        const stripX = innerX + heroW + gapX;
+
+        drawFilmSlot(png, dst32, heroFrame, heroIdx, innerX, innerY, heroW, innerH, {
+          tile: 8,
+          padX: 2,
+          padTop: 2,
+          pillW: 22,
+          pillH: 13,
+          pillTextX: 5,
+          pillTextY: 5,
+          pillBgR: 217,
+          pillBgG: 119,
+          pillBgB: 6,
+          borderR: 245,
+          borderG: 158,
+          borderB: 11,
+          drawArrow: false,
+        });
+
+        const gapY = 8;
+        const slotH = Math.floor((innerH - gapY * (frames.length - 1)) / frames.length);
         frames.forEach((fr, fi) => {
-          const fc = fi % 2;
-          drawFilmSlot(png, dst32, fr, fi, innerX + fc * (slotW + 12), innerY + Math.floor(fi / 2) * (slotH + 6), slotW, slotH, {
-            tile: 6, padX: 1, padTop: 1, pillW: 20, pillH: 12, pillTextX: 4, pillTextY: 5, arrowOff: 12, drawArrow: fc === 0,
+          const isHeroSlot = fi === heroIdx;
+          const sy = innerY + fi * (slotH + gapY);
+          drawFilmSlot(png, dst32, fr, fi, stripX, sy, stripW, slotH, {
+            tile: 6,
+            padX: 1,
+            padTop: 1,
+            pillW: 20,
+            pillH: 12,
+            pillTextX: 4,
+            pillTextY: 5,
+            pillBgR: isHeroSlot ? 217 : 15,
+            pillBgG: isHeroSlot ? 119 : 23,
+            pillBgB: isHeroSlot ? 6 : 42,
+            borderR: isHeroSlot ? 245 : 148,
+            borderG: isHeroSlot ? 158 : 163,
+            borderB: isHeroSlot ? 11 : 184,
+            drawArrow: false,
           });
+          if (fi < frames.length - 1) {
+            // Downward flow indicator between vertical strip frames
+            const ax = stripX + Math.floor(stripW / 2);
+            const ay = sy + slotH + 2;
+            fillRect(png, dst32, ax - 4, ay, 9, 2, 248, 250, 252, 255);
+            fillRect(png, dst32, ax - 2, ay + 2, 5, 2, 248, 250, 252, 255);
+            fillRect(png, dst32, ax, ay + 4, 1, 1, 248, 250, 252, 255);
+          }
         });
       } else {
-        const slotW = Math.floor((innerW - 14 * (frames.length - 1)) / frames.length);
+        // Landscape GIF: enlarged Top Hero (~368x206) + Bottom horizontal F1>F2>F3 strip
+        const gapY = 8;
+        const heroH = Math.round((innerH - gapY) * 0.64);
+        const stripY = innerY + heroH + gapY;
+        const stripH = Math.max(48, innerH - heroH - gapY);
+
+        drawFilmSlot(png, dst32, heroFrame, heroIdx, innerX, innerY, innerW, heroH, {
+          tile: 8,
+          padX: 2,
+          padTop: 2,
+          pillW: 22,
+          pillH: 13,
+          pillTextX: 5,
+          pillTextY: 5,
+          pillBgR: 217,
+          pillBgG: 119,
+          pillBgB: 6,
+          borderR: 245,
+          borderG: 158,
+          borderB: 11,
+          drawArrow: false,
+        });
+
+        const gapX = 12;
+        const slotW = Math.floor((innerW - gapX * (frames.length - 1)) / frames.length);
         frames.forEach((fr, fi) => {
-          drawFilmSlot(png, dst32, fr, fi, innerX + fi * (slotW + 14), innerY, slotW, innerH, {
-            tile: 8, padX: 2, padTop: 18, pillW: 26, pillH: 15, pillTextX: 5, pillTextY: 6, arrowOff: 14, drawArrow: fi < frames.length - 1,
+          const isHeroSlot = fi === heroIdx;
+          drawFilmSlot(png, dst32, fr, fi, innerX + fi * (slotW + gapX), stripY, slotW, stripH, {
+            tile: 6,
+            padX: 1,
+            padTop: 1,
+            pillW: 20,
+            pillH: 12,
+            pillTextX: 4,
+            pillTextY: 5,
+            pillBgR: isHeroSlot ? 217 : 15,
+            pillBgG: isHeroSlot ? 119 : 23,
+            pillBgB: isHeroSlot ? 6 : 42,
+            borderR: isHeroSlot ? 245 : 148,
+            borderG: isHeroSlot ? 158 : 163,
+            borderB: isHeroSlot ? 11 : 184,
+            arrowOff: 12,
+            drawArrow: fi < frames.length - 1,
           });
         });
       }

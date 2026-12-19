@@ -220,8 +220,8 @@ export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', c
       const frames = c.decoded?.frameCount || 0;
       const hint = isAnim
         ? isZh
-          ? ` [GIF${frames ? `·${frames}f` : ''}·F1→F4同一主角连帧]`
-          : ` [GIF${frames ? ` ${frames}f` : ''}; F1->F4 one subject]`
+          ? ` [GIF${frames ? `·${frames}f` : ''}·F1→F3同一主角连帧]`
+          : ` [GIF${frames ? ` ${frames}f` : ''}; F1->F3 one subject]`
         : '';
       return `${label} -> id="${c.id}"${hint}`;
     })
@@ -230,16 +230,16 @@ export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', c
   if (isZh) {
     const lines = [
       mode === 'sheet' ? '表情包标注员：标完下图所有蓝色编号(#1,#2...)。' : '表情包标注员：按序标注每张图。',
-      '1. 粉色「GIF 1>2>3」/「GIF 1>2>3>4」胶片格内 F1→F4 是同一动图连续帧，绝不数成多物体，读出动作与情绪转折。',
-      '2. 优先读图内字；无字图细判微表情(怀疑vs委屈，憋笑vs冷笑)。',
+      '1. 粉色「GIF 1>2>3」/「GIF 1>2」格内金色边框大图(上方或左侧)是相邻连帧的高清主帧放大，整格同属同一动图绝不数成多物体，兼看大主帧五官细节与 F1→F3 动作和字幕演变。',
+      '2. 认人/认角色优先：出现可辨识的真实人物(明星/歌手/爱豆/主播/选手)、动漫或游戏角色、虚拟主播、影视剧名场面或热梗原型时，务必将准确姓名/角色名/作品名写入 name 或 keywords（有字幕或已认出剧名也绝不只抄字，必补具体人物/角色名与出处）；真人撞脸无队服/剧集铁证时宁写战队/作品名+外貌，严禁张冠李戴错认他人或虚拟主播。',
       `3. name: 3~8字中文暗号(无标点、禁写“三帧/拼图/胶片”、批内不重名)；category 单选: ${cats}。`,
-      '4. keywords: 6~10个空格词=主体+动作/字+聊天触发词；若属知名热梗，务必补入2~4个聊天常用接梗口头禅/对暗号短词/原台词。',
+      '4. keywords: 6~10个空格词=人物/主体+动作/字+聊天触发词；若属知名热梗，务必补入2~4个聊天常用接梗口头禅/对暗号短词/原台词。',
       '5. lore(选填，≤18字，禁忌前置；普通图或拿不准必留空严禁瞎编): 仅高置信认出知名梗/反讽/圈层黑梗时填写，先把禁忌/语气放最前(如“禁主动仅接梗；反讽吹捧非真夸”)。',
       '6. risk(选填，默认"safe"): 仇恨极端/种族歧视/地域黑/恶性人身攻击填"high"；粉黑反讽/强阴阳/已高度解构的体育或亚文化恶搞梗填"edgy"(lore以“禁主动仅接梗；”开头)；普通图省略。',
     ];
     if (cleanHint) {
       lines.push(
-        `[一次性圈子参考（绝非整批全属同一人物/圈子）] ${cleanHint}。反锚点红线：仅五官、场景、画面字或经典梗动作高置信吻合才套用人物/梗；仅外观略似(如戴眼镜/体型相近)的他人或普通图严禁硬套，按画面客观打标并留空lore。`,
+        `[一次性圈子参考] ${cleanHint}。请积极在该圈子范围内辨认特征吻合的人物、角色与圈内梗并写入准确名字；同时守住反锚点红线：仅对明显无关或仅外观略似的混入图/路人保持客观描述并留空lore，严禁硬套错认。`,
       );
     }
     lines.push(
@@ -251,16 +251,16 @@ export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', c
 
   const lines = [
     mode === 'sheet' ? 'Tag every numbered meme cell (#1, #2...) in this contact sheet.' : 'Tag each meme image in order.',
-    '1. Pink "GIF 1>2>3" / "GIF 1>2>3>4" filmstrips show F1->F4 of ONE animated subject—never count multiples; read motion & punchline.',
-    '2. Read caption text first; else read subtle eyes/mouth/gesture accurately.',
+    '1. Pink "GIF 1>2>3" / "GIF 1>2" cells show a gold-bordered enlarged Hero keyframe (top or left) beside the chronological F1->F3 strip—all ONE animated subject (never count multiples); use the Hero frame for crisp faces/text and the strip for motion & caption punchlines.',
+    '2. Identity-first: whenever a cell depicts a recognizable real person (celebrity/idol/streamer/athlete/pro), anime/game character, VTuber, film/TV scene, or known meme, put their accurate name/character/source in name or keywords (never merely copy on-screen captions or stop at only the show name—include the character/actor/figure too); when live-action faces look similar without matching jersey/show proof, prefer team/show + objective appearance rather than misattributing a teammate or VTuber.',
     `3. name: 2-4 word cue (no colons/punctuation, never "filmstrip/grid/frames", unique); category (one of): ${cats}.`,
-    '4. keywords: 6-10 space-separated words (subject + emotion/text + chat slang; for known memes, include 2-4 real reply catchphrases, slang triggers, or iconic quote words people type in chat).',
+    '4. keywords: 6-10 space-separated words (person/subject + emotion/text + chat slang; for known memes, include 2-4 real reply catchphrases, slang triggers, or iconic quote words people type in chat).',
     '5. lore (optional, <=35 chars, boundary FIRST; OMIT for ordinary memes or when unsure—never hallucinate): only for high-confidence memes/irony/subculture jokes, put usage boundary first (e.g., "mirror-only; ironic praise").',
     '6. risk (optional, default "safe"): "high" for hate speech/racism/extremist figures/regional-hate/slurs/direct personal attacks; "edgy" for fandom/hater irony or widely deconstructed dark/sports parody memes (start lore with "mirror-only;"); omit for normal memes.',
   ];
   if (cleanHint) {
     lines.push(
-      `[One-time context hint (NOT every cell belongs to it)] ${cleanHint}. ANTI-ANCHORING RULE: apply a named person/meme ONLY when facial features, scene, text, or iconic pose clearly match; NEVER force-fit lookalikes (similar glasses/build), other figures, or ordinary memes—tag them objectively and omit lore.`,
+      `[One-time circle hint] ${cleanHint}. Actively identify matching figures, characters, and subculture memes within this circle and put accurate names in name/keywords; uphold ANTI-ANCHORING RULE: NEVER force-fit lookalikes (similar glasses/build), other figures, or ordinary memes—tag them objectively and omit lore.`,
     );
   }
   lines.push(
@@ -565,7 +565,7 @@ export async function runByokTagBatch(store, options = {}) {
     return { id: s.id, name: s.name, ext: s.ext, animated: Boolean(s.animated), buffer: store.readMediaBytes(s) };
   });
 
-  const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize: 280, cols: 4 });
+  const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize: 400, cols: 4 });
   const usage = emptyUsage();
   const errors = [];
   const safetyProtected = { manual_only: [], dampen: [] };

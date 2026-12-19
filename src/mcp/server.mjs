@@ -204,7 +204,7 @@ export const TOOLS = [
   ),
   makeTool(
     'prepare_tag_batch',
-    'Step 1 of zero-API-key vision tagging: pack up to 16 untagged stickers into one numbered 4x4 contact sheet PNG (expanding true animated GIFs into 2x2 GIF 1>2>3>4 quad or 1x3 GIF 1>2>3 cinema filmstrips). Read contact_sheet_path once with a lightweight vision model (e.g. Flash-Lite / Hydrogen tier) to save quota.',
+    'Step 1 of zero-API-key vision tagging: pack up to 16 untagged stickers into one high-resolution numbered 4x4 contact sheet PNG (expanding true animated GIFs into a large Hero keyframe + chronological F1>F2>F3 motion strip). Read contact_sheet_path once with a lightweight vision model to save quota.',
     {
       batch_size: P_INT('Batch size (1-16, default 16)'),
       lang: P_STR('Target tag language: "en" or "zh" (defaults to user preference/locale)'),
@@ -539,7 +539,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           mediaPath: store.mediaPathFor(s),
           buffer: store.readMediaBytes(s),
         }));
-        const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize: 280, cols: 4 });
+        const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize: 400, cols: 4 });
         let sheetPath = null;
         if (pngBuffer) {
           sheetPath = path.join(store.batchesDir, `tag_batch_${Date.now()}.png`);
@@ -547,10 +547,10 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         }
 
         const hintNoteZh = contextHint
-          ? `【一次性圈子参考（绝非整批全属该人物/圈子）】${contextHint}。严守反锚点红线：仅五官/场景/文字/典型动作高置信吻合才套用人物或梗，外观略似者严禁硬套，按画面客观打标并留空 lore。`
+          ? `【一次性圈子参考】${contextHint}。请积极在该圈子范围内辨认特征吻合的人物、角色与圈内梗，把准确名字写入 name/keywords；若本批有 ≥2 张明显属于该圈子的人物/角色仅看拼图还拿不准（或存在二选一撞脸候选），务必善用上述 1 轮并行核验（放原图 ≤3 张与/或 search_web ≤3 条，严禁第 2 轮）核清后再落盘；同时守住反锚点红线：仅对明显不属于该圈或仅外观略似的混入图/路人保持客观描述并留空 lore，绝不硬套错认。`
           : '';
         const hintNoteEn = contextHint
-          ? `[One-time context hint (NOT every cell belongs to it)] ${contextHint}. ANTI-ANCHORING RULE: attribute a named figure/meme ONLY when facial features, scene, text, or iconic pose clearly match; NEVER force-fit lookalikes—tag objectively and omit lore.`
+          ? `[One-time circle hint] ${contextHint}. Actively identify matching figures, characters, and subculture memes within this circle and put accurate names in name/keywords; if >=2 clearly in-circle figures/characters remain uncertain or 50/50 between two lookalike candidates on the sheet, actively use your single parallel verify round (<=3 media_path zooms and/or <=3 search_web queries, NEVER round 2) before finalizing; keep ANTI-ANCHORING RULE strictly for clearly unrelated or merely lookalike cells (tag objectively and omit lore—NEVER force-fit lookalikes).`
           : '';
 
         return jsonRes(
@@ -576,8 +576,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
             allowed_categories: allowedCategoriesForPrompt(targetLang),
             next_step:
               targetLang === 'zh'
-                ? `请先用 read_file 查看 contact_sheet_path（推荐切到轻量视觉档位如 Hydrogen Low / Helium Low）。硬速熔断：默认纯视觉 1 轮直出、0 次 search_web；仅当用户提供了圈子提示/点名陌生人物，或撞见疑似高危极端人物需核实一次时，整批最多允许 1 轮并行 search_web（≤3条查询），严禁第 2 轮连环搜索；单格 media_path 仅限极小/看不清的格子（每批≤2张），拿不准直接留空 lore 绝不纠结。粉色「GIF 1>2>3>4」/「GIF 1>2>3」为同一动图连帧，禁数成多物体。keywords 对知名热梗务必补入 2~4 个聊天常用接梗台词/触发词。双边界 lore 与安全阀：仅高置信知名梗填选填 lore（≤18字且禁忌前置，普通图必留空）；仇恨极端/种族歧视/地域黑/恶性人身攻击标 risk="high"（自动 manual_only），粉黑反讽/强阴阳或已高度解构的体育恶搞梗标 risk="edgy"（自动 dampen 且 lore 以“禁主动仅接梗；”开头，用户主动抛梗时可接招）。${hintNoteZh}最后调用 apply_tag_batch 一次性保存并清理拼图。`
-                : `Inspect contact_sheet_path with read_file (prefer a lightweight vision tier such as Hydrogen Low / Helium Low). SPEED CIRCUIT-BREAKER: default to 1-shot pure vision (0 search_web calls); ONLY if the user provided a circle hint / named an unfamiliar figure, or a cell looks like a potentially high-risk extremist/hate figure, allow AT MOST 1 parallel search_web round (<=3 queries total per batch) and NEVER run a 2nd search round; inspect individual media_path ONLY if genuinely illegible (max 2/batch), and omit lore immediately when unsure. Pink "GIF 1>2>3>4" / "GIF 1>2>3" borders show consecutive frames of ONE animated meme. For known memes, include 2-4 real chat catchphrases/trigger words in keywords. Dual-boundary lore & safety valve: optional lore <=35 chars with boundary FIRST (omit for ordinary memes); mark hate speech/racism/extremist/regional-hate/personal-attack risk="high" (auto manual_only) and fandom irony or widely deconstructed dark/sports parody memes risk="edgy" (auto dampen, start lore with "mirror-only;"). ${hintNoteEn} Save via apply_tag_batch with cleanup_sheet_path.`,
+                ? `请先用 read_file 查看 contact_sheet_path（推荐轻量视觉档位，兼顾准度与配额）。粉色「GIF 1>2>3」/「GIF 1>2」格内金色边框大图（上方或左侧）是相邻 F1>F2>F3 连帧的高清主帧放大，整格同属 1 张动图禁数成多物体，兼读大主帧五官细节与连帧动作/字幕演变。认人/认角色优先：画面出现可辨识的真实人物（明星/歌手/爱豆/主播/选手）、动漫或游戏角色、虚拟主播、影视剧名场面或热梗原型时，务必识别并将准确姓名/角色名/作品名写入 name 或 keywords（即使画面已有台词字幕或已认出剧名，也绝不只抄字，必补具体人物/角色名与出处）；真人选手/爱豆/影视配角撞脸时，若无法同时确认脸部特征与队服/剧集/台词证据，宁可只写战队或作品名+外貌动作，严禁把同队或撞脸人物张冠李戴硬写成另一人，也绝不把虚拟主播误认成其他动漫角色。配额保护微核验：普通动物/日常或已全看清的批次直接 1 轮纯视觉直出（0 放图、0 搜网），绝不浪费额度；仅当高清大主帧下仍有明显可辨识人物/角色/名场面拿不准（或撞见疑似高危极端人物）时，整批最多允许 1 轮并行核验（合并发起 ≤3 张关键单格 media_path 放大 与/或 最多允许 1 轮并行 search_web ≤3条查询，将多个画面线索合并查询，严禁第 2 轮连环搜索！）。keywords 对知名热梗务必补入 2~4 个聊天常用接梗台词/触发词。双边界 lore 与安全阀：仅高置信知名梗填选填 lore（≤18字且禁忌前置，普通图必留空）；仇恨极端/种族歧视/地域黑/恶性人身攻击标 risk="high"（自动 manual_only），粉黑反讽/强阴阳或已高度解构的体育恶搞梗标 risk="edgy"（自动 dampen 且 lore 以“禁主动仅接梗；”开头，用户主动抛梗时可接招）。${hintNoteZh}最后调用 apply_tag_batch 一次性保存并清理拼图。`
+                : `Inspect contact_sheet_path with read_file (prefer a lightweight vision tier to balance accuracy and quota). Pink "GIF 1>2>3" / "GIF 1>2" cells show a gold-bordered enlarged Hero keyframe (top or left) beside the chronological F1>F2>F3 strip—all ONE animated sticker (never count multiples); use the Hero frame for crisp faces/text and the strip for motion/caption changes. Identity-first: whenever a cell depicts a recognizable real person (celebrity/idol/streamer/athlete/pro), anime/game character, VTuber, film/TV scene, or known meme, put their accurate name/character/source in name or keywords (do NOT merely copy on-screen captions or stop at only the show name—include the specific character/actor/figure too); when live-action players/idols/actors look similar without matching face + jersey/show/quote proof, prefer team/show + objective appearance rather than misattributing a teammate or lookalike, and NEVER misidentify a VTuber as another anime character. Quota-safe micro-verify: finish plain/clear batches in 1 shot (0 zooms, 0 searches); ONLY when recognizable figures/characters remain uncertain after the HD Hero sheet (or a cell looks potentially high-risk), allow AT MOST 1 parallel verification round (up to <=3 individual media_path zooms and/or <=3 concise search_web queries combining visual clues; NEVER run a 2nd search round). For known memes, include 2-4 real chat catchphrases/trigger words in keywords. Dual-boundary lore & safety valve: optional lore <=35 chars with boundary FIRST (omit for ordinary memes); mark hate speech/racism/extremist/regional-hate/personal-attack risk="high" (auto manual_only) and fandom irony or widely deconstructed dark/sports parody memes risk="edgy" (auto dampen, start lore with "mirror-only;"). ${hintNoteEn} Save via apply_tag_batch with cleanup_sheet_path.`,
           },
           true,
         );

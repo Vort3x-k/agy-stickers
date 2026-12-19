@@ -62,13 +62,34 @@ test('buildContactSheet stitches static PNGs, expands true motion GIFs into film
   assert.equal(sheetItems.length, 4);
   assert.equal(sheetItems[0].hasMotion, true);
   assert.equal(sheetItems[2].hasMotion, true);
-  assert.equal(sheetItems[2].displayFrames.length, 4);
+  assert.equal(sheetItems[2].displayFrames.length, 3);
+  assert.ok(sheetItems[2].heroIndex >= 0 && sheetItems[2].heroIndex < 3);
   assert.equal(sheetItems[3].hasMotion, false);
   assert.equal(sheetItems[3].displayFrames.length, 1);
 
   const parsed = PNG.sync.read(pngBuffer);
   assert.ok(parsed.width > 900);
   assert.ok(parsed.height > 250);
+});
+
+test('buildContactSheet skips solid black intro Frame 0 when picking Hero keyframe and motion strip', () => {
+  const buf = Buffer.alloc(1024 * 32);
+  const gw = new GifWriter(buf, 24, 24, { loop: 0 });
+  const pal = [0x000000, 0xffffff, 0xff0044, 0x00ccff];
+  // Frame 0: pure black intro; Frames 1..3: rich visual content
+  gw.addFrame(0, 0, 24, 24, new Uint8Array(24 * 24).fill(0), { palette: pal, delay: 8 });
+  for (let f = 1; f <= 3; f++) {
+    const px = new Uint8Array(24 * 24).fill(1);
+    for (let y = 3; y < 21; y++) {
+      for (let x = 3; x < 21; x++) px[y * 24 + x] = (x + y + f) % 2 === 0 ? 2 : 3;
+    }
+    gw.addFrame(0, 0, 24, 24, px, { palette: pal, delay: 12 });
+  }
+  const gifBuf = buf.subarray(0, gw.end());
+  const { sheetItems } = buildContactSheet([{ id: 'black0', name: 'black0', buffer: gifBuf }], { cellSize: 400, cols: 4 });
+  assert.equal(sheetItems.length, 1);
+  const heroFrame = sheetItems[0].displayFrames[sheetItems[0].heroIndex];
+  assert.ok(heroFrame.frameIdx > 0, `Expected non-black Hero frame, got frameIdx=${heroFrame.frameIdx}`);
 });
 
 test('buildContactSheet catches brief held punchline spikes in non-smooth long GIFs without picking motion-blur transitions', () => {
@@ -97,4 +118,37 @@ test('buildContactSheet catches brief held punchline spikes in non-smooth long G
   const pickedIndices = sheetItems[0].displayFrames.map((fr) => fr.frameIdx);
   // Must capture at least one of the crisp held punchline frames (14..16)!
   assert.equal(pickedIndices.some((fi) => fi >= 14 && fi <= 16), true, `Expected punchline frame 14..16, got ${pickedIndices}`);
+});
+
+test('buildContactSheet adapts Hero+Strip layout by aspect ratio (side-by-side for square/portrait, top-bottom for landscape)', () => {
+  function makeSizedGif(w, h) {
+    const buf = Buffer.alloc(1024 * 32);
+    const gw = new GifWriter(buf, w, h, { loop: 0 });
+    const pal = [0x112233, 0xffcc00, 0x33ccff, 0xffffff];
+    for (let f = 0; f < 3; f++) {
+      const px = new Uint8Array(w * h).fill(0);
+      for (let y = 2; y < h - 2; y++) {
+        for (let x = 2; x < w - 2; x++) px[y * w + x] = ((x + y + f) % 3) + 1;
+      }
+      gw.addFrame(0, 0, w, h, px, { palette: pal, delay: 10 });
+    }
+    return buf.subarray(0, gw.end());
+  }
+  const sq = buildContactSheet([{ id: 'sq', name: 'sq', buffer: makeSizedGif(24, 24) }], { cellSize: 400, cols: 1 });
+  const wide = buildContactSheet([{ id: 'wide', name: 'wide', buffer: makeSizedGif(48, 24) }], { cellSize: 400, cols: 1 });
+  const pngSq = PNG.sync.read(sq.pngBuffer);
+  const pngWide = PNG.sync.read(wide.pngBuffer);
+  assert.equal(pngSq.width, pngWide.width);
+  assert.equal(pngSq.height, pngWide.height);
+  // Check gold Hero border (rgb 245,158,11): in side-by-side, Hero spans vertically near bottom-left (x=32, y=380);
+  // in landscape top-bottom, bottom-left is the F1 strip border (rgb 148,163,184 or 245,158,11) while right-top (x=380, y=80) is gold ONLY in landscape.
+  const pxAt = (p, x, y) => {
+    const i = (y * p.width + x) << 2;
+    return [p.data[i], p.data[i + 1], p.data[i + 2]];
+  };
+  const isGold = ([r, g, b]) => r === 245 && g === 158 && b === 11;
+  // Check top Hero border at x=294, y=73: in landscape top-bottom, the gold Hero border spans continuously across x=294;
+  // in square/portrait side-by-side, x=294 lies inside the dark vertical gap between Left Hero (width ~260) and Right Strip.
+  assert.equal(isGold(pxAt(pngWide, 294, 73)), true, 'Landscape GIF should span gold Hero border continuously across top');
+  assert.equal(isGold(pxAt(pngSq, 294, 73)), false, 'Square/portrait GIF should have vertical gap separating Left Hero from Right Strip');
 });
