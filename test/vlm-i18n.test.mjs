@@ -790,3 +790,79 @@ test('Gemini vision strips models/ prefix in URL, preserves negative thinking ca
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('BYOK precision mode defaults to 8-in-1 larger HD cells (480px) and Gemini MEDIUM thinking without claiming web search', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-byok-prec-'));
+  try {
+    const fastCfg = resolveByokConfig({ provider: 'gemini', apiKey: 'example-key', model: 'gemini-3-flash-prec-test' });
+    assert.equal(fastCfg.tagMode, 'fast');
+    assert.equal(fastCfg.batchSize, 16);
+
+    const precCfg = resolveByokConfig({
+      provider: 'gemini',
+      apiKey: 'example-key',
+      model: 'gemini-3-flash-prec-test',
+      mode: 'precision',
+    });
+    assert.equal(precCfg.tagMode, 'precision');
+    assert.equal(precCfg.batchSize, 8);
+
+    const store = new StickerStore(tmp);
+    const items = [];
+    for (let i = 0; i < 10; i++) {
+      items.push({ name: `p_${i}`, buffer: makePng([(i * 23) & 255, (i * 59) & 255, (i * 97) & 255]), pendingTag: true });
+    }
+    store.addStickersBatch(items);
+
+    let capturedBody = null;
+    const res = await runByokTagBatch(store, {
+      provider: 'gemini',
+      apiKey: 'example-key',
+      baseUrl: 'https://prec-test.example/v1beta',
+      model: 'gemini-3-flash-prec-test',
+      mode: 'precision',
+      lang: 'zh',
+      fetchImpl: async (_url, init) => {
+        capturedBody = JSON.parse(init.body);
+        const promptText = capturedBody.contents[0].parts[0].text;
+        const ids = Array.from(promptText.matchAll(/id="(stk_[a-f0-9]+)"/g), (m) => m[1]);
+        return {
+          ok: true,
+          async text() {
+            return JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify(
+                          ids.map((id, idx) => ({ id, name: `精标图${idx + 1}`, category: '日常反应', keywords: '测试 精准 高清' })),
+                        ),
+                      },
+                    ],
+                  },
+                },
+              ],
+              usageMetadata: { promptTokenCount: 1500, candidatesTokenCount: 200, totalTokenCount: 1700 },
+            });
+          },
+        };
+      },
+    });
+
+    assert.equal(res.mode, 'precision');
+    assert.equal(res.processed, 8);
+    assert.equal(res.updated, 8);
+    assert.equal(res.remainingPending, 2);
+    assert.deepEqual(capturedBody.generationConfig.thinkingConfig, { thinkingLevel: 'MEDIUM' });
+    const promptText = capturedBody.contents[0].parts[0].text;
+    assert.match(promptText, /\[精准模式\]/);
+    assert.doesNotMatch(promptText, /search_web/);
+    const imgB64 = capturedBody.contents[0].parts[1].inline_data.data;
+    const sheetPng = PNG.sync.read(Buffer.from(imgB64, 'base64'));
+    // 4 cols × 480px cell + 5 × 16px pad = 2000px (vs 1680px in fast 400px mode)
+    assert.equal(sheetPng.width, 2000);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

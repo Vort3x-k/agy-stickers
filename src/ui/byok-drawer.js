@@ -28,16 +28,29 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   function getByokForm() {
     const proto = state.apiProtocol;
     const { keySource, envKeyName } = parseKeySourceValue(state.apiKeySourceVal);
+    const tagMode = state.apiTagMode === 'precision' ? 'precision' : 'fast';
     return {
       proto,
       keySource,
       envKeyName,
+      tagMode,
       baseUrl: $('apiBaseUrl').value.trim() || PROTOCOL_DEFAULTS[proto],
       apiKey: keySource === 'manual' ? $('apiKeyInput').value.trim() : '',
       model: $('apiModel').value.trim(),
       lang: $('apiTagLang').value || activeLang(),
       contextHint: ($('apiContextHint')?.value || '').trim(),
     };
+  }
+
+  function setApiTagMode(nextMode) {
+    state.apiTagMode = nextMode === 'precision' ? 'precision' : 'fast';
+    const row = $('apiModeRow');
+    if (row) {
+      for (const b of row.querySelectorAll('.chip')) {
+        b.classList.toggle('active', b.dataset.apiMode === state.apiTagMode);
+      }
+    }
+    updateApiDrawerUi();
   }
 
   function setApiProtocolChips(proto) {
@@ -108,6 +121,20 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     const pillText = keySource === 'none' ? L.apiEnvLocal : envs.length > 0 ? L.apiEnvMulti(envs.length) : '';
     envEl.textContent = pillText;
     envEl.classList.toggle('hidden', !pillText);
+
+    const isPrec = state.apiTagMode === 'precision';
+    const badgeEl = $('apiTokenBadge');
+    if (badgeEl) badgeEl.textContent = isPrec ? L.apiTokenBadgePrecision : L.apiTokenBadge;
+    const modeNoteEl = $('apiModeNote');
+    if (modeNoteEl) modeNoteEl.textContent = isPrec ? L.apiModeNotePrecision : L.apiModeNoteFast;
+    const modeRow = $('apiModeRow');
+    if (modeRow) {
+      for (const b of modeRow.querySelectorAll('.chip')) {
+        b.classList.toggle('active', b.dataset.apiMode === (isPrec ? 'precision' : 'fast'));
+      }
+    }
+    const runBtn = $('btnApiRun');
+    if (runBtn && !state.apiRunning) runBtn.textContent = isPrec ? L.btnApiRunPrecision : L.btnApiRun;
   }
 
   async function fetchAvailableVisionModels({ silent = false } = {}) {
@@ -231,6 +258,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     } catch {}
     $('apiTagLang').value = activeLang();
     $('apiKeyInput').value = '';
+    state.apiTagMode = state.tagMode === 'precision' ? 'precision' : 'fast';
     const apiHintEl = $('apiContextHint');
     if (apiHintEl && !apiHintEl.value.trim()) {
       apiHintEl.value = ($('tagContextHint')?.value || '').trim();
@@ -256,26 +284,27 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   }
 
   function buildByokCliSnippet() {
-    const { proto, keySource, envKeyName, baseUrl, model, lang, contextHint } = getByokForm();
+    const { proto, keySource, envKeyName, tagMode, baseUrl, model, lang, contextHint } = getByokForm();
     const m = model || '<your-vision-model>';
+    const modeArg = tagMode === 'precision' ? ' --mode precision' : '';
     const hintArg = contextHint ? ` --context-hint ${shQuote(contextHint)}` : '';
     if (keySource === 'none') {
-      return `node dist/cli.mjs auto-tag --provider openai --no-key --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}${hintArg}`;
+      return `node dist/cli.mjs auto-tag --provider openai --no-key --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}${modeArg}${hintArg}`;
     }
     if (keySource === 'env' && envKeyName) {
-      return `node dist/cli.mjs auto-tag --provider ${shQuote(proto)} --env-key ${shQuote(envKeyName)} --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}${hintArg}`;
+      return `node dist/cli.mjs auto-tag --provider ${shQuote(proto)} --env-key ${shQuote(envKeyName)} --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}${modeArg}${hintArg}`;
     }
     if (proto === 'gemini') {
       const basePrefix = baseUrl !== PROTOCOL_DEFAULTS.gemini ? `GEMINI_BASE_URL=${shQuote(baseUrl)} ` : '';
-      return `${basePrefix}GEMINI_API_KEY=<your_key> node dist/cli.mjs auto-tag --provider gemini --model ${shQuote(m)} --lang ${shQuote(lang)}${hintArg}`;
+      return `${basePrefix}GEMINI_API_KEY=<your_key> node dist/cli.mjs auto-tag --provider gemini --model ${shQuote(m)} --lang ${shQuote(lang)}${modeArg}${hintArg}`;
     }
-    return `OPENAI_API_KEY=<your_key> OPENAI_BASE_URL=${shQuote(baseUrl)} node dist/cli.mjs auto-tag --provider openai --model ${shQuote(m)} --lang ${shQuote(lang)}${hintArg}`;
+    return `OPENAI_API_KEY=<your_key> OPENAI_BASE_URL=${shQuote(baseUrl)} node dist/cli.mjs auto-tag --provider openai --model ${shQuote(m)} --lang ${shQuote(lang)}${modeArg}${hintArg}`;
   }
 
   async function runExternalApiTagging() {
     if (state.apiRunning) return;
     const L = t();
-    const { proto, keySource, envKeyName, baseUrl, apiKey, model, lang, contextHint } = getByokForm();
+    const { proto, keySource, envKeyName, tagMode, baseUrl, apiKey, model, lang, contextHint } = getByokForm();
     if (!model) {
       showToast(L.apiNeedModel, 3000);
       return void $('apiModel').focus();
@@ -319,7 +348,8 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
             baseUrl,
             model,
             lang,
-            batchSize: 16,
+            mode: tagMode,
+            batchSize: tagMode === 'precision' ? 8 : 16,
           },
           { signal: controller.signal },
         );
@@ -370,7 +400,8 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
       state.apiAbort = false;
       state.apiAbortController = null;
       $('btnApiRun').disabled = false;
-      $('btnApiRun').textContent = t().btnApiRun;
+      const curL = t();
+      $('btnApiRun').textContent = state.apiTagMode === 'precision' ? curL.btnApiRunPrecision : curL.btnApiRun;
       $('btnApiStop').classList.add('hidden');
     }
   }
@@ -378,6 +409,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   return {
     rebuildApiKeySourceOptions,
     updateApiDrawerUi,
+    setApiTagMode,
     onApiBaseUrlInput,
     onApiKeyInput,
     openApiDrawer,

@@ -35,7 +35,7 @@ import {
   summarizeStickerCooldown,
   updateUsageState,
 } from '../core/usage.mjs';
-import { buildContactSheet, inspectImage } from '../core/media.mjs';
+import { buildContactSheet, encodeFrameToPng, inspectImage } from '../core/media.mjs';
 import {
   buildDedupIndexFromStore,
   exportStickerPack,
@@ -43,7 +43,13 @@ import {
   importStickerPack,
   stageStickerCandidate,
 } from '../core/pack.mjs';
-import { listByokVisionModels, runByokTagBatch, sanitizeContextHint, sanitizeErrorSnippet } from '../core/vlm.mjs';
+import {
+  listByokVisionModels,
+  normalizeTagMode,
+  runByokTagBatch,
+  sanitizeContextHint,
+  sanitizeErrorSnippet,
+} from '../core/vlm.mjs';
 import { APP_VERSION } from '../core/version.mjs';
 import { isMainEntry } from '../core/runtime.mjs';
 
@@ -204,11 +210,16 @@ export const TOOLS = [
   ),
   makeTool(
     'prepare_tag_batch',
-    'Step 1 of zero-API-key vision tagging: pack up to 16 untagged stickers into one high-resolution numbered 4x4 contact sheet PNG (expanding true animated GIFs into a large Hero keyframe + chronological F1>F2>F3 motion strip). Read contact_sheet_path once with a lightweight vision model to save quota.',
+    'Step 1 of zero-API-key vision tagging: pack up to 16 untagged stickers into one high-resolution numbered 4x4 contact sheet PNG (expanding true animated GIFs into a large Hero keyframe + chronological F1>F2>F3 motion strip). Supports mode="fast" (default: 0 zooms, 0 searches, 1-shot pure vision) and mode="precision" (exports HD Hero PNG zoom_path for GIFs + up to 2 controlled parallel verification rounds).',
     {
       batch_size: P_INT('Batch size (1-16, default 16)'),
       lang: P_STR('Target tag language: "en" or "zh" (defaults to user preference/locale)'),
-      context_hint: P_STR('Optional one-time batch context hint (e.g. niche streamer/fandom; never persisted to library.json)'),
+      mode: {
+        type: 'string',
+        enum: ['fast', 'precision'],
+        description: 'Tagging depth: "fast" (default: 0 zooms, 0 searches, 1-shot pure vision for pets/daily/emotions) or "precision" (exports HD Hero PNG zoom_path for GIFs + up to 2 controlled parallel verification rounds for faces/characters/niche lore)',
+      },
+      context_hint: P_STR('Optional one-time batch context hint (e.g. specific K-pop group, esports team, anime, or streamer; never persisted to library.json)'),
     },
   ),
   makeTool(
@@ -282,7 +293,7 @@ export const TOOLS = [
   makeTool('ui_load_demo_pack', 'Load 4 bundled original CC0 demo stickers.', { lang: P_STR() }, [], APP_ONLY),
   makeTool('ui_byok_env', 'Inspect allowlisted standard Vision API env vars in memory (names only).', {}, [], APP_ONLY),
   makeTool('ui_byok_models', 'Fetch live multimodal vision model IDs via GET /models.', BYOK_BASE_PROPS, ['provider'], APP_ONLY),
-  makeTool('ui_byok_tag', 'Run one 16-in-1 contact-sheet batch via external vision API (zero-disk keys).', { ...BYOK_BASE_PROPS, model: P_STR(), lang: P_STR(), batchSize: P_INT(), contextHint: P_STR() }, ['provider'], APP_ONLY),
+  makeTool('ui_byok_tag', 'Run one contact-sheet batch via external vision API (zero-disk keys; fast=16/batch or precision=8/batch HD).', { ...BYOK_BASE_PROPS, model: P_STR(), lang: P_STR(), mode: P_STR(), batchSize: P_INT(), contextHint: P_STR() }, ['provider'], APP_ONLY),
 ];
 
 const jsonRes = (out, pretty = false) => ({
@@ -525,10 +536,12 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         cleanupOldBatches();
         const size = Math.max(1, Math.min(16, Number(args.batch_size) || 16));
         const targetLang = resolveEffectiveLang(args.lang);
+        const tagMode = normalizeTagMode(args.mode);
+        const isPrecision = tagMode === 'precision';
         const contextHint = sanitizeContextHint(args.context_hint);
         const pending = store.listAll().filter((s) => s.pendingTag);
         if (pending.length === 0) {
-          return jsonRes({ done: true, pending_total: 0, message: 'All stickers are already tagged.' }, true);
+          return jsonRes({ done: true, mode: tagMode, pending_total: 0, message: 'All stickers are already tagged.' }, true);
         }
         const batch = pending.slice(0, size);
         for (const s of batch) preparedSnapshots[s.id] = s.updatedAt || '';
@@ -540,28 +553,66 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           buffer: store.readMediaBytes(s),
         }));
         const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize: 400, cols: 4 });
+        const batchStamp = `${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
         let sheetPath = null;
         if (pngBuffer) {
-          sheetPath = path.join(store.batchesDir, `tag_batch_${Date.now()}.png`);
+          sheetPath = path.join(store.batchesDir, `tag_batch_${batchStamp}.png`);
           fs.writeFileSync(sheetPath, pngBuffer);
         }
 
+        const heroPaths = [];
+        if (isPrecision) {
+          for (const it of sheetItems) {
+            if (it.decoded?.animated && it.heroFrame) {
+              const heroPng = encodeFrameToPng(it.heroFrame, { maxEdge: 1024 });
+              if (heroPng) {
+                const heroPath = path.join(store.batchesDir, `tag_hero_${batchStamp}_c${it.cellNumber}.png`);
+                fs.writeFileSync(heroPath, heroPng);
+                it.zoomPath = heroPath;
+                heroPaths.push(heroPath);
+                continue;
+              }
+            }
+            it.zoomPath = it.mediaPath;
+          }
+          if (sheetPath && heroPaths.length > 0) {
+            if (batchHeroArtifacts.size >= 64) {
+              const firstKey = batchHeroArtifacts.keys().next().value;
+              if (firstKey !== undefined) batchHeroArtifacts.delete(firstKey);
+            }
+            batchHeroArtifacts.set(path.resolve(sheetPath), heroPaths);
+          }
+        }
+
         const hintNoteZh = contextHint
-          ? `【一次性圈子参考】${contextHint}。请积极在该圈子范围内辨认特征吻合的人物、角色与圈内梗，把准确名字写入 name/keywords；若本批有 ≥2 张明显属于该圈子的人物/角色仅看拼图还拿不准（或存在二选一撞脸候选），务必善用上述 1 轮并行核验（放原图 ≤3 张与/或 search_web ≤3 条，严禁第 2 轮）核清后再落盘；同时守住反锚点红线：仅对明显不属于该圈或仅外观略似的混入图/路人保持客观描述并留空 lore，绝不硬套错认。`
+          ? isPrecision
+            ? `【一次性细分圈子参考】${contextHint}。请积极在该细分范围内辨认特征吻合的人物、角色与圈内梗并写入准确名字；对疑似属该圈但拼图仍拿不准的图，优先并行读取 zoom_path 放大并配合 search_web 核清；同时严守反锚点红线：仅对明显无关或仅外观略似的混入图/路人保持客观描述并留空 lore，绝不硬套错认。`
+            : `【一次性圈子参考】${contextHint}。请积极在该圈子范围内辨认特征吻合的人物、角色与圈内梗并写入准确名字；同时守住反锚点红线：仅对明显无关或仅外观略似的混入图/路人保持客观描述并留空 lore，绝不硬套错认（快速模式下仍保持 0 放图、0 搜网）。`
           : '';
         const hintNoteEn = contextHint
-          ? `[One-time circle hint] ${contextHint}. Actively identify matching figures, characters, and subculture memes within this circle and put accurate names in name/keywords; if >=2 clearly in-circle figures/characters remain uncertain or 50/50 between two lookalike candidates on the sheet, actively use your single parallel verify round (<=3 media_path zooms and/or <=3 search_web queries, NEVER round 2) before finalizing; keep ANTI-ANCHORING RULE strictly for clearly unrelated or merely lookalike cells (tag objectively and omit lore—NEVER force-fit lookalikes).`
+          ? isPrecision
+            ? `[One-time circle hint] ${contextHint}. Actively identify matching figures, characters, and subculture memes within this circle and put accurate names in name/keywords; for uncertain in-circle cells, zoom via zoom_path and cross-check via search_web within the 2-round cap; uphold ANTI-ANCHORING RULE strictly for clearly unrelated or merely lookalike cells (tag objectively and omit lore—NEVER force-fit lookalikes).`
+            : `[One-time circle hint] ${contextHint}. Actively identify matching figures, characters, and subculture memes within this circle and put accurate names in name/keywords; uphold ANTI-ANCHORING RULE strictly for clearly unrelated or merely lookalike cells (tag objectively and omit lore—stay 0 zooms, 0 searches in fast mode).`
           : '';
+
+        const modeRuleZh = isPrecision
+          ? '【精准模式·受控两轮核验】已为本批动图预先导出原分辨率高清 Hero 关键帧 PNG（即每项的 zoom_path，静图 zoom_path 为原图）——放大单格务必读 zoom_path，切勿裸读 .gif（裸读仅见第 0 帧）。若整批一眼看清可直接 1 轮直出；否则最多允许 2 轮并行核验：第 1 轮合并发起 ≤6 张 read_file(zoom_path) 与/或 ≤4 条精炼 search_web 查询（打包多个视觉线索）；仅对第 1 轮看清画面文字/队服/人脸后仍需二跳确认的少量遗留图，允许第 2 轮收敛（≤3 张 zoom_path 与/或 ≤3 条 search_web），严禁第 3 轮！仍拿不准时保持客观描述并留空 lore。'
+          : '【快速模式·1 轮直出】严格 0 放图、0 search_web，仅读取 contact_sheet_path（与必要 direct_items）一轮纯视觉直接完成全部打标，耗时最稳、最省 Pro 额度；拿不准的人物/梗保持客观描述并留空 lore。';
+        const modeRuleEn = isPrecision
+          ? '[Precision Mode · Controlled 2-Round Verify] Animated GIFs already have full-res HD Hero keyframe PNGs exported at sheet_items[].zoom_path (static images use their original path)—ALWAYS read zoom_path instead of raw .gif (raw .gif only shows frame 0). Finish in 1 shot if already clear; otherwise allow AT MOST 2 parallel verification rounds: Round 1 up to <=6 read_file(zoom_path) calls and/or <=4 concise search_web queries (packing visual clues together); ONLY if clues revealed in Round 1 need a follow-up lookup, allow Round 2 convergence (<=3 zoom_path reads and/or <=3 search_web queries), NEVER Round 3! Stay objective and omit lore if still uncertain.'
+          : '[Fast Mode · 1-Shot Pure Vision] Strictly 0 single-cell zooms and 0 search_web calls—inspect contact_sheet_path (and any direct_items) once and finish the entire batch in one shot for lowest latency and quota; stay objective and omit lore when uncertain.';
 
         return jsonRes(
           {
             done: false,
+            mode: tagMode,
             target_lang: targetLang,
             ...(contextHint ? { context_hint: contextHint } : {}),
             pending_total: pending.length,
             batch_count: batch.length,
             remaining_after_batch: Math.max(0, pending.length - batch.length),
             contact_sheet_path: sheetPath,
+            ...(isPrecision ? { hero_zoom_count: heroPaths.length } : {}),
             sheet_items: sheetItems.map((it) => ({
               cell: it.cellNumber,
               id: it.id,
@@ -571,13 +622,19 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
               frame_count: it.decoded?.frameCount || 1,
               shown_frames: it.displayFrames?.length || 1,
               media_path: it.mediaPath,
+              ...(isPrecision
+                ? {
+                    zoom_path: it.zoomPath || it.mediaPath,
+                    hero_frame_index: Number(it.heroFrame?.frameIdx ?? 0),
+                  }
+                : {}),
             })),
             direct_items: directItems.map((it) => ({ id: it.id, current_name: it.name, path: it.mediaPath })),
             allowed_categories: allowedCategoriesForPrompt(targetLang),
             next_step:
               targetLang === 'zh'
-                ? `请先用 read_file 查看 contact_sheet_path（推荐轻量视觉档位，兼顾准度与配额）。粉色「GIF 1>2>3」/「GIF 1>2」格内金色边框大图（上方或左侧）是相邻 F1>F2>F3 连帧的高清主帧放大，整格同属 1 张动图禁数成多物体，兼读大主帧五官细节与连帧动作/字幕演变。认人/认角色优先：画面出现可辨识的真实人物（明星/歌手/爱豆/主播/选手）、动漫或游戏角色、虚拟主播、影视剧名场面或热梗原型时，务必识别并将准确姓名/角色名/作品名写入 name 或 keywords（即使画面已有台词字幕或已认出剧名，也绝不只抄字，必补具体人物/角色名与出处）；真人选手/爱豆/影视配角撞脸时，若无法同时确认脸部特征与队服/剧集/台词证据，宁可只写战队或作品名+外貌动作，严禁把同队或撞脸人物张冠李戴硬写成另一人，也绝不把虚拟主播误认成其他动漫角色。配额保护微核验：普通动物/日常或已全看清的批次直接 1 轮纯视觉直出（0 放图、0 搜网），绝不浪费额度；仅当高清大主帧下仍有明显可辨识人物/角色/名场面拿不准（或撞见疑似高危极端人物）时，整批最多允许 1 轮并行核验（合并发起 ≤3 张关键单格 media_path 放大 与/或 最多允许 1 轮并行 search_web ≤3条查询，将多个画面线索合并查询，严禁第 2 轮连环搜索！）。keywords 对知名热梗务必补入 2~4 个聊天常用接梗台词/触发词。双边界 lore 与安全阀：仅高置信知名梗填选填 lore（≤18字且禁忌前置，普通图必留空）；仇恨极端/种族歧视/地域黑/恶性人身攻击标 risk="high"（自动 manual_only），粉黑反讽/强阴阳或已高度解构的体育恶搞梗标 risk="edgy"（自动 dampen 且 lore 以“禁主动仅接梗；”开头，用户主动抛梗时可接招）。${hintNoteZh}最后调用 apply_tag_batch 一次性保存并清理拼图。`
-                : `Inspect contact_sheet_path with read_file (prefer a lightweight vision tier to balance accuracy and quota). Pink "GIF 1>2>3" / "GIF 1>2" cells show a gold-bordered enlarged Hero keyframe (top or left) beside the chronological F1>F2>F3 strip—all ONE animated sticker (never count multiples); use the Hero frame for crisp faces/text and the strip for motion/caption changes. Identity-first: whenever a cell depicts a recognizable real person (celebrity/idol/streamer/athlete/pro), anime/game character, VTuber, film/TV scene, or known meme, put their accurate name/character/source in name or keywords (do NOT merely copy on-screen captions or stop at only the show name—include the specific character/actor/figure too); when live-action players/idols/actors look similar without matching face + jersey/show/quote proof, prefer team/show + objective appearance rather than misattributing a teammate or lookalike, and NEVER misidentify a VTuber as another anime character. Quota-safe micro-verify: finish plain/clear batches in 1 shot (0 zooms, 0 searches); ONLY when recognizable figures/characters remain uncertain after the HD Hero sheet (or a cell looks potentially high-risk), allow AT MOST 1 parallel verification round (up to <=3 individual media_path zooms and/or <=3 concise search_web queries combining visual clues; NEVER run a 2nd search round). For known memes, include 2-4 real chat catchphrases/trigger words in keywords. Dual-boundary lore & safety valve: optional lore <=35 chars with boundary FIRST (omit for ordinary memes); mark hate speech/racism/extremist/regional-hate/personal-attack risk="high" (auto manual_only) and fandom irony or widely deconstructed dark/sports parody memes risk="edgy" (auto dampen, start lore with "mirror-only;"). ${hintNoteEn} Save via apply_tag_batch with cleanup_sheet_path.`,
+                ? `请先用 read_file 查看 contact_sheet_path（推荐轻量视觉档位，兼顾准度与配额）。粉色「GIF 1>2>3」/「GIF 1>2」格内金色边框大图（上方或左侧）是相邻 F1>F2>F3 连帧的高清主帧放大，整格同属 1 张动图禁数成多物体，兼读大主帧五官细节与连帧动作/字幕演变。认人/认角色优先：画面出现可辨识的真实人物（明星/歌手/爱豆/主播/选手）、动漫或游戏角色、虚拟主播、影视剧名场面或热梗原型时，务必识别并将准确姓名/角色名/作品名写入 name 或 keywords（即使画面已有台词字幕或已认出剧名，也绝不只抄字，必补具体人物/角色名与出处）；真人选手/爱豆/影视配角撞脸时，若无法同时确认脸部特征与队服/剧集/台词证据，宁可只写战队或作品名+外貌动作，严禁把同队或撞脸人物张冠李戴硬写成另一人，也绝不把虚拟主播误认成其他动漫角色。${modeRuleZh} keywords 对知名热梗务必补入 2~4 个聊天常用接梗台词/触发词。双边界 lore 与安全阀：仅高置信知名梗填选填 lore（≤18字且禁忌前置，普通图必留空）；仇恨极端/种族歧视/地域黑/恶性人身攻击标 risk="high"（自动 manual_only），粉黑反讽/强阴阳或已高度解构的体育恶搞梗标 risk="edgy"（自动 dampen 且 lore 以“禁主动仅接梗；”开头，用户主动抛梗时可接招）。${hintNoteZh}最后调用 apply_tag_batch 一次性保存并清理临时拼图${isPrecision ? '与全部临时高清关键帧' : ''}。`
+                : `Inspect contact_sheet_path with read_file (prefer a lightweight vision tier to balance accuracy and quota). Pink "GIF 1>2>3" / "GIF 1>2" cells show a gold-bordered enlarged Hero keyframe (top or left) beside the chronological F1>F2>F3 strip—all ONE animated sticker (never count multiples); use the Hero frame for crisp faces/text and the strip for motion/caption changes. Identity-first: whenever a cell depicts a recognizable real person (celebrity/idol/streamer/athlete/pro), anime/game character, VTuber, film/TV scene, or known meme, put their accurate name/character/source in name or keywords (do NOT merely copy on-screen captions or stop at only the show name—include the specific character/actor/figure too); when live-action players/idols/actors look similar without matching face + jersey/show/quote proof, prefer team/show + objective appearance rather than misattributing a teammate or lookalike, and NEVER misidentify a VTuber as another anime character. ${modeRuleEn} For known memes, include 2-4 real chat catchphrases/trigger words in keywords. Dual-boundary lore & safety valve: optional lore <=35 chars with boundary FIRST (omit for ordinary memes); mark hate speech/racism/extremist/regional-hate/personal-attack risk="high" (auto manual_only) and fandom irony or widely deconstructed dark/sports parody memes risk="edgy" (auto dampen, start lore with "mirror-only;"). ${hintNoteEn} Save via apply_tag_batch with cleanup_sheet_path.`,
           },
           true,
         );
@@ -589,18 +646,40 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           onlyPending: true,
           expectedUpdatedAt: preparedSnapshots,
         });
+        const safeUnlinkInBatches = (targetPath) => {
+          const absTarget = path.resolve(String(targetPath || ''));
+          const relTarget = path.relative(store.batchesDir, absTarget);
+          if (relTarget && !relTarget.startsWith('..') && !path.isAbsolute(relTarget) && fs.existsSync(absTarget)) {
+            try { fs.unlinkSync(absTarget); } catch {}
+          }
+        };
         if (args.cleanup_sheet_path) {
           const abs = path.resolve(String(args.cleanup_sheet_path));
-          const rel = path.relative(store.batchesDir, abs);
-          if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(abs)) {
-            try { fs.unlinkSync(abs); } catch {}
+          safeUnlinkInBatches(abs);
+          const linkedHeroes = batchHeroArtifacts.get(abs);
+          if (linkedHeroes) {
+            for (const hp of linkedHeroes) safeUnlinkInBatches(hp);
+            batchHeroArtifacts.delete(abs);
+          }
+          // Process-restart fallback: remove any hero PNGs matching the same batch stamp
+          const stampMatch = path.basename(abs).match(/^tag_batch_([a-z0-9_]+)\.png$/i);
+          if (stampMatch && fs.existsSync(store.batchesDir)) {
+            const heroPrefix = `tag_hero_${stampMatch[1]}_`;
+            try {
+              for (const f of fs.readdirSync(store.batchesDir)) {
+                if (f.startsWith(heroPrefix) && f.endsWith('.png')) {
+                  safeUnlinkInBatches(path.join(store.batchesDir, f));
+                }
+              }
+            } catch {}
           }
         }
         const remaining = store.stats().pendingTag;
         if (remaining === 0 && fs.existsSync(store.batchesDir)) {
+          batchHeroArtifacts.clear();
           try {
             for (const f of fs.readdirSync(store.batchesDir)) {
-              if (/^tag_batch_\d+\.png$/i.test(f)) {
+              if (/^tag_(?:batch|hero)_[a-z0-9_]+\.png$/i.test(f)) {
                 try { fs.unlinkSync(path.join(store.batchesDir, f)); } catch {}
               }
             }
@@ -867,7 +946,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           ...byokArgs(args, options.signal),
           model: args.model,
           lang: resolveEffectiveLang(args.lang),
-          batchSize: args.batchSize || 16,
+          mode: args.mode,
+          ...(args.batchSize !== undefined && args.batchSize !== null ? { batchSize: args.batchSize } : {}),
           contextHint: args.contextHint || '',
         }).then((res) => ({ structuredContent: { ...res, stats: store.stats() }, text: JSON.stringify(res) }));
 
@@ -878,6 +958,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
   const activeControllers = new Map();
   const preparedSnapshots = {};
+  const batchHeroArtifacts = new Map();
 
   function handleMessage(msg) {
     if (!msg || typeof msg !== 'object') return null;

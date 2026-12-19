@@ -103,6 +103,35 @@ async function refreshLibrary({ silent = false } = {}) {
 const byokDrawer = createByokDrawer({ callTool, refreshLibrary, closeMenus });
 const dropUploader = createDropUploader({ callTool, refreshLibrary });
 
+function syncTagModeUi() {
+  const L = t();
+  const pending = state.stats.pendingTag || 0;
+  const isPrec = state.tagMode === 'precision';
+  const banner = $('tagBanner');
+  if (banner) banner.dataset.mode = isPrec ? 'precision' : 'fast';
+  const grp = $('tagModeGroup');
+  if (grp) {
+    for (const b of grp.querySelectorAll('.tag-mode-btn')) {
+      b.classList.toggle('active', b.dataset.tagMode === (isPrec ? 'precision' : 'fast'));
+    }
+  }
+  const panel = $('tagPrecisionPanel');
+  if (panel) panel.classList.toggle('hidden', !isPrec);
+  const sub = $('tagBannerSub');
+  if (sub) sub.textContent = isPrec ? L.tagBannerSubPrecision(pending) : L.tagBannerSubFast(pending);
+  const autoBtn = $('btnAutoTag');
+  if (autoBtn) {
+    autoBtn.classList.toggle('is-precision', isPrec);
+    if (!autoBtn.classList.contains('is-copied')) {
+      autoBtn.textContent = isPrec ? L.btnAutoTagPrecision : L.btnAutoTagFast;
+    }
+  }
+  const gTitle = $('autoTagGuideTitle');
+  if (gTitle) gTitle.textContent = L.guideTitle(pending, state.tagMode);
+  const gSub = $('autoTagGuideSub');
+  if (gSub) gSub.textContent = isPrec ? L.guideSubPrecision : L.guideSubFast;
+}
+
 function applyStaticLocaleText() {
   const L = t();
   document.documentElement.lang = activeLang() === 'zh' ? 'zh-CN' : 'en';
@@ -118,10 +147,12 @@ function applyStaticLocaleText() {
   for (const b of $('aiPolicyGroup').querySelectorAll('.policy-btn')) b.textContent = L.aiPolicies[b.dataset.policy] || b.dataset.policy;
   for (const b of $('clickModeGroup').querySelectorAll('.seg-btn')) b.textContent = L.clickModes[b.dataset.mode] || b.dataset.mode;
 
-  const pending = state.stats.pendingTag || 0;
-  $('tagBannerSub').textContent = L.tagBannerSub(pending);
-  $('autoTagGuideTitle').textContent = L.guideTitle(pending);
-  $('btnApiRun').textContent = state.apiRunning ? L.btnApiRunning : L.btnApiRun;
+  syncTagModeUi();
+  $('btnApiRun').textContent = state.apiRunning
+    ? L.btnApiRunning
+    : state.apiTagMode === 'precision'
+      ? L.btnApiRunPrecision
+      : L.btnApiRun;
   if (state.editingId) syncDrawerCooldownDom(state.stickers.find((x) => x.id === state.editingId));
   byokDrawer.rebuildApiKeySourceOptions();
   byokDrawer.updateApiDrawerUi();
@@ -306,14 +337,15 @@ function renderAll() {
   const banner = $('tagBanner');
   if (st.pendingTag > 0) {
     $('tagBannerTitle').textContent = L.tagBannerTitle(st.pendingTag);
-    $('tagBannerSub').textContent = L.tagBannerSub(st.pendingTag);
-    $('autoTagGuideTitle').textContent = L.guideTitle(st.pendingTag);
+    syncTagModeUi();
     banner.classList.remove('hidden');
   } else {
     banner.classList.add('hidden');
     $('autoTagGuide').classList.add('hidden');
+    state.tagMode = 'fast';
     const hintInput = $('tagContextHint');
     if (hintInput) hintInput.value = '';
+    syncTagModeUi();
   }
 
   for (const btn of $('tabRow').querySelectorAll('.chip')) {
@@ -770,6 +802,9 @@ function bindEvents() {
   for (const b of $('apiProtocolRow').querySelectorAll('.chip')) {
     b.onclick = () => byokDrawer.selectApiProtocol(b.dataset.protocol, { resetBase: true });
   }
+  for (const b of $('apiModeRow').querySelectorAll('.chip')) {
+    b.onclick = () => byokDrawer.setApiTagMode(b.dataset.apiMode);
+  }
   $('apiKeySource').addEventListener('change', (e) => byokDrawer.onApiKeySourceChange(e.target.value));
   $('apiBaseUrl').addEventListener('input', byokDrawer.onApiBaseUrlInput);
   $('apiKeyInput').addEventListener('input', byokDrawer.onApiKeyInput);
@@ -779,8 +814,9 @@ function bindEvents() {
   $('btnApiAskAgent').onclick = () => {
     const L = t();
     const hint = ($('apiContextHint')?.value || $('tagContextHint')?.value || '').trim();
+    const mode = state.apiTagMode || 'fast';
     byokDrawer.closeApiDrawer();
-    sendOrCopyPrompt(L.askAgentPrompt(state.stats.pendingTag || 1, hint), {
+    sendOrCopyPrompt(L.askAgentPrompt(state.stats.pendingTag || 1, hint, mode), {
       onSent: () => showToast(L.toastAskAgentSent, 3600),
       onCopied: () => showToast(L.toastAskAgentCopied, 4200),
     });
@@ -845,6 +881,14 @@ function bindEvents() {
   $('btnBulkClearAll').onclick = () => runBulkDelete(true);
   $('btnBulkDone').onclick = () => exitSelectMode();
 
+  for (const b of $('tagModeGroup').querySelectorAll('.tag-mode-btn')) {
+    b.onclick = () => {
+      state.tagMode = b.dataset.tagMode === 'precision' ? 'precision' : 'fast';
+      syncTagModeUi();
+      if (state.tagMode === 'precision') $('tagContextHint')?.focus();
+    };
+  }
+
   function pulseAutoTagButton(label) {
     const btn = $('btnAutoTag');
     btn.textContent = label;
@@ -852,15 +896,22 @@ function bindEvents() {
     clearTimeout(state.autoTagPulseTimer);
     state.autoTagPulseTimer = setTimeout(() => {
       btn.classList.remove('is-copied');
-      btn.textContent = t().btnAutoTag;
+      syncTagModeUi();
     }, 3600);
+  }
+
+  function buildCurrentAutoTagPrompt() {
+    const L = t();
+    const pendingCount = state.stats.pendingTag || 1;
+    const mode = state.tagMode === 'precision' ? 'precision' : 'fast';
+    const hint = mode === 'precision' ? ($('tagContextHint')?.value || '').trim() : '';
+    return { prompt: L.autoTagPrompt(pendingCount, hint, mode), pendingCount, mode };
   }
 
   $('btnAutoTag').onclick = () => {
     const L = t();
-    const pendingCount = state.stats.pendingTag || 1;
-    const hint = ($('tagContextHint')?.value || '').trim();
-    sendOrCopyPrompt(L.autoTagPrompt(pendingCount, hint), {
+    const { prompt, pendingCount, mode } = buildCurrentAutoTagPrompt();
+    sendOrCopyPrompt(prompt, {
       onSent: () => {
         pulseAutoTagButton(L.btnAutoTagSent);
         showToast(L.toastAutoTagSent);
@@ -870,8 +921,8 @@ function bindEvents() {
         let guided = Boolean(state.prefs.autoTagGuided);
         if (!guided) try { guided = localStorage.getItem('agy-stickers-autotag-guided') === '1'; } catch {}
         if (!guided) {
-          $('autoTagGuideTitle').textContent = L.guideTitle(pendingCount);
-          $('autoTagGuideSub').textContent = L.guideSub;
+          $('autoTagGuideTitle').textContent = L.guideTitle(pendingCount, mode);
+          $('autoTagGuideSub').textContent = mode === 'precision' ? L.guideSubPrecision : L.guideSubFast;
           $('autoTagGuide').classList.remove('hidden');
         } else {
           showToast(L.toastAutoTagCopied, 3600);
@@ -881,8 +932,8 @@ function bindEvents() {
   };
   $('btnAutoTagRecopy').onclick = async () => {
     const L = t();
-    const hint = ($('tagContextHint')?.value || '').trim();
-    await copyTextFallback(L.autoTagPrompt(state.stats.pendingTag || 1, hint));
+    const { prompt } = buildCurrentAutoTagPrompt();
+    await copyTextFallback(prompt);
     pulseAutoTagButton(L.btnAutoTagCopied);
     showToast(L.toastAutoTagCopied, 2600);
   };

@@ -100,6 +100,10 @@ function isOriginAuthorized(targetOrigin, defaultBase, envBaseRaw) {
   return origins.has(targetOrigin);
 }
 
+export function normalizeTagMode(raw) {
+  return String(raw ?? '').trim().toLowerCase() === 'precision' ? 'precision' : 'fast';
+}
+
 /**
  * Resolve BYOK config strictly from session arguments or explicitly authorized standard env vars.
  * Modes: `manual` (session key only), `none` (loopback only), `env` (allowlisted + origin check), `auto` (CLI).
@@ -112,10 +116,14 @@ export function resolveByokConfig({
   baseUrl,
   model,
   lang,
-  batchSize = 16,
+  mode: rawTagMode,
+  tagMode: rawTagModeAlt,
+  batchSize,
   allowEmptyModel = false,
 } = {}) {
   const mode = String(keySource || (envKeyName ? 'env' : 'auto')).trim().toLowerCase();
+  const tagMode = normalizeTagMode(rawTagMode ?? rawTagModeAlt);
+  const defaultBatchSize = tagMode === 'precision' ? 8 : 16;
   if (!['auto', 'manual', 'env', 'none'].includes(mode)) {
     throw new Error(`Unsupported keySource "${keySource}". Use "manual", "env", "none", or "auto".`);
   }
@@ -188,6 +196,11 @@ export function resolveByokConfig({
     throw new Error('Model ID is required. Pass --model <model-id> or pick a multimodal vision model in Studio.');
   }
 
+  const hasExplicitBatch = batchSize !== undefined && batchSize !== null && batchSize !== '';
+  const resolvedBatchSize = hasExplicitBatch
+    ? Math.max(1, Math.min(16, Number(batchSize) || defaultBatchSize))
+    : defaultBatchSize;
+
   return {
     provider: chosenProvider,
     keySource: mode,
@@ -196,7 +209,8 @@ export function resolveByokConfig({
     baseUrl: resolvedBase,
     model: resolvedModel,
     lang: detectSystemLang(lang),
-    batchSize: Math.max(1, Math.min(16, Number(batchSize) || 16)),
+    tagMode,
+    batchSize: resolvedBatchSize,
   };
 }
 
@@ -208,9 +222,10 @@ export function sanitizeContextHint(raw) {
     .slice(0, 240);
 }
 
-/** Token-efficient bilingual prompt for 4x4 filmstrip contact sheets & direct WebP batches. */
-export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', contextHint = '' } = {}) {
+/** Token-efficient bilingual prompt for 4x4 (fast) or 4x2 HD (precision) filmstrip contact sheets & direct WebP batches. */
+export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', contextHint = '', tagMode = 'fast' } = {}) {
   const isZh = lang === 'zh';
+  const isPrecision = normalizeTagMode(tagMode) === 'precision';
   const cats = allowedCategoriesForPrompt(lang).join(isZh ? '、' : ', ');
   const cleanHint = sanitizeContextHint(contextHint);
   const mapLines = items
@@ -237,6 +252,11 @@ export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', c
       '5. lore(选填，≤18字，禁忌前置；普通图或拿不准必留空严禁瞎编): 仅高置信认出知名梗/反讽/圈层黑梗时填写，先把禁忌/语气放最前(如“禁主动仅接梗；反讽吹捧非真夸”)。',
       '6. risk(选填，默认"safe"): 仇恨极端/种族歧视/地域黑/恶性人身攻击填"high"；粉黑反讽/强阴阳/已高度解构的体育或亚文化恶搞梗填"edgy"(lore以“禁主动仅接梗；”开头)；普通图省略。',
     ];
+    if (isPrecision) {
+      lines.push(
+        '[精准模式] 本批已切换高清大格布局：请细看每格五官特征、服饰/队服、背景道具、角落水印与微小字幕，尽量给出精确的人物/角色/作品名与高频接梗词；拿不准时依然保持客观描述，绝不盲猜错认。',
+      );
+    }
     if (cleanHint) {
       lines.push(
         `[一次性圈子参考] ${cleanHint}。请积极在该圈子范围内辨认特征吻合的人物、角色与圈内梗并写入准确名字；同时守住反锚点红线：仅对明显无关或仅外观略似的混入图/路人保持客观描述并留空lore，严禁硬套错认。`,
@@ -258,6 +278,11 @@ export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', c
     '5. lore (optional, <=35 chars, boundary FIRST; OMIT for ordinary memes or when unsure—never hallucinate): only for high-confidence memes/irony/subculture jokes, put usage boundary first (e.g., "mirror-only; ironic praise").',
     '6. risk (optional, default "safe"): "high" for hate speech/racism/extremist figures/regional-hate/slurs/direct personal attacks; "edgy" for fandom/hater irony or widely deconstructed dark/sports parody memes (start lore with "mirror-only;"); omit for normal memes.',
   ];
+  if (isPrecision) {
+    lines.push(
+      '[Precision mode] Higher-resolution cells provided: inspect faces, jerseys/costumes, props, watermarks, and tiny captions carefully for accurate person/character/source names and real chat slang; stay objective whenever uncertain rather than misattributing.',
+    );
+  }
   if (cleanHint) {
     lines.push(
       `[One-time circle hint] ${cleanHint}. Actively identify matching figures, characters, and subculture memes within this circle and put accurate names in name/keywords; uphold ANTI-ANCHORING RULE: NEVER force-fit lookalikes (similar glasses/build), other figures, or ordinary memes—tag them objectively and omit lore.`,
@@ -344,7 +369,7 @@ async function requestJson({ url, method = 'POST', headers, body, label, apiKey,
   return parseJsonSafe(res, label, apiKey);
 }
 
-async function callGeminiVision({ apiKey, model, prompt, images, baseUrl, fetchImpl = fetch, signal }) {
+async function callGeminiVision({ apiKey, model, prompt, images, baseUrl, thinkingLevel = 'LOW', fetchImpl = fetch, signal }) {
   const normModel = String(model || '').trim().replace(/^models\//i, '');
   if (!normModel) throw new Error('Model ID is required.');
   const normBase = String(baseUrl || '').trim().replace(/\/+$/, '');
@@ -357,7 +382,7 @@ async function callGeminiVision({ apiKey, model, prompt, images, baseUrl, fetchI
   const generationConfig = {
     temperature: 0.2,
     responseMimeType: 'application/json',
-    ...(sentThinkingConfig ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
+    ...(sentThinkingConfig ? { thinkingConfig: { thinkingLevel } } : {}),
   };
 
   let data;
@@ -548,6 +573,7 @@ export async function runByokTagBatch(store, options = {}) {
   if (pending.length === 0) {
     return {
       done: true,
+      mode: cfg.tagMode,
       pendingBefore: 0,
       processed: 0,
       updated: 0,
@@ -565,16 +591,18 @@ export async function runByokTagBatch(store, options = {}) {
     return { id: s.id, name: s.name, ext: s.ext, animated: Boolean(s.animated), buffer: store.readMediaBytes(s) };
   });
 
-  const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize: 400, cols: 4 });
+  const cellSize = cfg.tagMode === 'precision' ? 480 : 400;
+  const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize, cols: 4 });
   const usage = emptyUsage();
   const errors = [];
   const safetyProtected = { manual_only: [], dampen: [] };
   let updated = 0;
   const callApi = cfg.provider === 'gemini' ? callGeminiVision : callOpenAiCompatibleVision;
+  const thinkingLevel = cfg.tagMode === 'precision' ? 'MEDIUM' : 'LOW';
 
   const tagSubset = async (subset, images, mode) => {
-    const prompt = buildCompactVisionPrompt(subset, { lang: cfg.lang, mode, contextHint });
-    const result = await callApi({ apiKey: cfg.apiKey, model: cfg.model, prompt, images, baseUrl: cfg.baseUrl, fetchImpl, signal });
+    const prompt = buildCompactVisionPrompt(subset, { lang: cfg.lang, mode, contextHint, tagMode: cfg.tagMode });
+    const result = await callApi({ apiKey: cfg.apiKey, model: cfg.model, prompt, images, baseUrl: cfg.baseUrl, thinkingLevel, fetchImpl, signal });
     addUsage(usage, result.usage);
     if (signal?.aborted) {
       if (mode === 'direct') {
@@ -622,7 +650,7 @@ export async function runByokTagBatch(store, options = {}) {
   }
 
   const remainingPending = store.stats().pendingTag;
-  return { done: remainingPending === 0, pendingBefore: pending.length, processed: slice.length, updated, remainingPending, errors, safetyProtected, usage };
+  return { done: remainingPending === 0, mode: cfg.tagMode, pendingBefore: pending.length, processed: slice.length, updated, remainingPending, errors, safetyProtected, usage };
 }
 
 /** Run BYOK batch vision tagging across all pending stickers in the library (used by CLI). */
@@ -631,7 +659,7 @@ export async function runByokAutoTag(store, options = {}) {
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   const totalPending = store.listAll().filter((s) => s.pendingTag).length;
   if (totalPending === 0) {
-    return { totalPending: 0, updated: 0, remainingPending: 0, errors: [], safetyProtected: { manual_only: [], dampen: [] }, usage: emptyUsage() };
+    return { mode: cfg.tagMode, totalPending: 0, updated: 0, remainingPending: 0, errors: [], safetyProtected: { manual_only: [], dampen: [] }, usage: emptyUsage() };
   }
 
   const totalBatches = Math.ceil(totalPending / cfg.batchSize);
@@ -667,5 +695,5 @@ export async function runByokAutoTag(store, options = {}) {
     }
   }
 
-  return { totalPending, updated, remainingPending: store.stats().pendingTag, errors, safetyProtected, usage };
+  return { mode: cfg.tagMode, totalPending, updated, remainingPending: store.stats().pendingTag, errors, safetyProtected, usage };
 }

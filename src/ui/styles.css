@@ -284,25 +284,34 @@ body[data-surface="glass"] .menu-popover { background: rgba(18, 22, 32, 0.88); }
 .mood-seg { height: 100%; border-radius: 999px; cursor: pointer; opacity: 0.82; transition: opacity 0.12s, transform 0.12s; }
 .mood-seg:hover { opacity: 1; transform: scaleY(1.5); }
 
-/* 3-Mode Tagging Banner & First-time Copy Guide */
+/* 3-Mode Tagging Banner (Compact Inline Fast/Precision Toggle) & First-time Copy Guide */
 .tag-banner {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
-  margin: 10px 14px 0;
-  padding: 10px 12px;
+  gap: 6px;
+  margin: 8px 14px 0;
+  padding: 8px 11px;
   border-radius: var(--radius);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--s-accent) 13%, var(--s-elev)), color-mix(in srgb, #f59e0b 10%, var(--s-elev)));
-  border: 1px solid color-mix(in srgb, var(--s-accent) 30%, var(--s-border));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--s-accent) 11%, var(--s-elev)), color-mix(in srgb, #f59e0b 9%, var(--s-elev)));
+  border: 1px solid color-mix(in srgb, var(--s-accent) 28%, var(--s-border));
   flex: none;
 }
-.tag-banner-main { display: flex; flex-direction: column; gap: 8px; }
-.tag-banner-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tag-banner[data-mode="precision"] {
+  border-color: color-mix(in srgb, var(--s-accent) 48%, var(--s-border));
+}
+.tag-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+.tag-banner-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 180px; }
 .sparkle-badge {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
   background: var(--s-accent-soft);
   color: var(--s-accent);
   display: flex;
@@ -310,18 +319,52 @@ body[data-surface="glass"] .menu-popover { background: rgba(18, 22, 32, 0.88); }
   justify-content: center;
   flex: none;
 }
-.tag-banner-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.tag-banner-info strong { font-size: 12.5px; }
-.tag-banner-info span { font-size: 11px; color: var(--s-sub); }
-.tag-banner-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.tag-banner-actions .btn { flex: 1 1 auto; justify-content: center; padding: 6px 12px; font-size: 11.5px; white-space: nowrap; }
-.tag-hint-row { display: flex; align-items: center; }
+.tag-banner-info { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.tag-banner-info strong { font-size: 12px; line-height: 1.3; }
+.tag-banner-info span { font-size: 10.5px; color: var(--s-sub); line-height: 1.35; }
+.tag-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  background: color-mix(in srgb, var(--s-fg) 8%, transparent);
+  border: 1px solid var(--s-border);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+  flex: none;
+}
+.tag-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--s-sub);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+}
+.tag-mode-btn:hover { color: var(--s-fg); }
+.tag-mode-btn.active {
+  background: var(--s-elev);
+  color: var(--s-fg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+.tag-mode-btn.active[data-tag-mode="precision"] { color: var(--s-accent); }
+
+.tag-precision-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: popIn 0.14s ease;
+}
 .tag-hint-input {
   width: 100%;
-  padding: 6px 10px;
-  border-radius: 9px;
-  border: 1px dashed color-mix(in srgb, var(--s-accent) 32%, var(--s-border));
-  background: color-mix(in srgb, var(--s-elev) 82%, transparent);
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--s-accent) 34%, var(--s-border));
+  background: color-mix(in srgb, var(--s-elev) 88%, transparent);
   color: var(--s-fg);
   font-family: inherit;
   font-size: 11.5px;
@@ -329,17 +372,34 @@ body[data-surface="glass"] .menu-popover { background: rgba(18, 22, 32, 0.88); }
   transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
 }
 .tag-hint-input:focus {
-  border-style: solid;
   border-color: var(--s-accent);
   background: var(--s-elev);
-  box-shadow: 0 0 0 3px var(--s-accent-soft);
+  box-shadow: 0 0 0 2.5px var(--s-accent-soft);
 }
-.tag-hint-input::placeholder { color: var(--s-sub); opacity: 0.92; }
+.tag-hint-input::placeholder { color: var(--s-sub); opacity: 0.9; }
+.tag-precision-note {
+  font-size: 10.5px;
+  color: var(--s-sub);
+  line-height: 1.35;
+  padding: 0 2px;
+}
+
+.tag-banner-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.tag-banner-actions .btn { flex: 0 0 auto; justify-content: center; padding: 5px 10px; font-size: 11.5px; white-space: nowrap; }
+.tag-banner-actions #btnAutoTag { flex: 1 1 130px; }
+.btn-sparkle.is-precision {
+  background: linear-gradient(135deg, var(--s-accent), var(--s-accent-2));
+  color: #fffdf9;
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--s-accent) 30%, transparent);
+}
+body[data-surface="glass"] .btn-sparkle.is-precision,
+body[data-surface="obsidian"] .btn-sparkle.is-precision {
+  background: linear-gradient(135deg, var(--s-accent), var(--s-accent-2));
+  color: #fffdf9;
+}
 
 @media (min-width: 680px) {
-  .tag-banner-main { flex-direction: row; align-items: center; justify-content: space-between; gap: 14px; }
-  .tag-banner-actions { flex: none; flex-wrap: nowrap; }
-  .tag-banner-actions .btn { flex: 0 0 auto; padding: 6px 14px; }
+  .tag-banner-actions #btnAutoTag { flex: 0 0 auto; padding: 5px 14px; }
 }
 
 .autotag-guide {
@@ -697,6 +757,7 @@ body[data-surface="glass"] .field textarea { background: rgba(255, 255, 255, 0.0
 .model-hint { font-size: 11px; color: var(--s-sub); margin-top: -4px; line-height: 1.4; }
 .model-hint.ok { color: var(--s-success); }
 .model-hint.warn { color: var(--s-warn); }
+.api-mode-note { font-size: 10.5px; color: var(--s-sub); line-height: 1.38; margin-top: 2px; }
 .api-error {
   padding: 8px 10px;
   border-radius: 9px;

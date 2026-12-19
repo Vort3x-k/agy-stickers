@@ -66,16 +66,27 @@ export const UI_STRINGS = {
     toastBulkDeleted: (n) => `Deleted ${n} sticker${n === 1 ? '' : 's'}`,
     toastClearedAll: (n) => `Cleared all ${n} sticker${n === 1 ? '' : 's'} — ready to re-import!`,
     toastEmptyAlready: 'Library is already empty',
-    tagBannerTitle: (n) => `${n} newly imported untagged meme${n === 1 ? '' : 's'}`,
-    tagBannerSub: (n) => `Tags ONLY ${n === 1 ? 'this new meme' : `these ${n} new memes`} · Recommended: Hydrogen (Low) / lightweight tier · Tip: add an optional fandom/circle note below if this batch focuses on one scene (works fine blank too)`,
-    phTagContextHint: '💡 Optional circle hint: e.g. anime, esports, sports, streamers — boosts niche face/meme IDs (leave blank to run directly)',
-    btnAutoTag: 'Built-in (Recommended)',
+    tagBannerTitle: (n) => `${n} untagged meme${n === 1 ? '' : 's'}`,
+    tagBannerSubFast: (n) => `Tags only ${n === 1 ? 'this new one' : `these ${n} new`} · 0 searches, 1-shot for pets/daily`,
+    tagBannerSubPrecision: (n) => `Tags only ${n === 1 ? 'this new one' : `these ${n} new`} · Faces, idols, esports & niche lore`,
+    tagModeFast: '⚡ Fast',
+    tagModePrecision: '🎯 Precision',
+    tagModeFastTip: 'Fast Mode (default): 0 web searches, 0 extra zooms, 1-shot pure vision — lowest quota for pets, daily & pure mood memes',
+    tagModePrecisionTip: 'Precision Mode: HD GIF Hero zooms + up to 2 controlled verify rounds — best for real people, characters & niche fandom lore',
+    phTagContextHint: 'Optional: specific group, team, anime, streamer (blank OK)',
+    tagPrecisionNote: '~1.5–3× time/quota · ~1.3–2× ID accuracy · HD GIF zooms (max 2 rounds)',
+    btnAutoTagFast: '⚡ Fast Tag',
+    btnAutoTagPrecision: '🎯 Precision Tag',
     btnAutoTagCopied: '✓ Copied — Paste in Fresh Chat (Ctrl+V)',
     btnAutoTagSent: '✓ Sent to Chat',
     btnOpenByok: 'External API',
     btnManualQueue: 'Manual Queue',
-    guideTitle: (n) => `✓ Prompt copied (tags ONLY ${n === 1 ? 'this 1 new meme' : `these ${n} new memes`})`,
-    guideSub: 'Best quota tip: open a fresh empty chat, pick Hydrogen (Low) or a lightweight vision tier, and press Ctrl+V + Enter. Optional: mention a fandom/circle (e.g. anime, esports, streamers) if this batch focuses on one — works cleanly without it too.',
+    guideTitle: (n, mode = 'fast') =>
+      mode === 'precision'
+        ? `✓ Precision prompt copied (tags ONLY ${n === 1 ? 'this 1 new meme' : `these ${n} new memes`})`
+        : `✓ Fast prompt copied (tags ONLY ${n === 1 ? 'this 1 new meme' : `these ${n} new memes`})`,
+    guideSubFast: 'Best quota tip: open a fresh empty chat, pick Hydrogen (Low) or a lightweight vision tier, and press Ctrl+V + Enter (1-shot pure vision, 0 searches).',
+    guideSubPrecision: 'Precision tip: open a fresh empty chat on Hydrogen (Low) or a lightweight vision tier and press Ctrl+V + Enter — uses HD GIF Hero PNG zooms & at most 2 parallel verify rounds (no heavy reasoning tier required).',
     guideRecopy: 'Copy Again',
     guideGotIt: 'Got it, stay quiet next time',
     searchPlaceholder: 'Search moods, actions, or cues...',
@@ -148,15 +159,20 @@ export const UI_STRINGS = {
     toastAutoTagSent: 'Sent built-in lightweight tagging request to chat!',
     toastAutoTagCopied: '✓ Prompt copied — paste in chat (Ctrl+V) to tag newly imported memes!',
     toastManualEmpty: 'All stickers are already tagged!',
-    autoTagPrompt: (n, hint = '') => {
+    autoTagPrompt: (n, hint = '', mode = 'fast') => {
+      const isPrecision = String(mode || '').toLowerCase() === 'precision';
       const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
       const hintPart = cleanHint
         ? ` Pass one-time context_hint=${JSON.stringify(cleanHint)} to prepare_tag_batch (never persist it; follow the Anti-Anchoring Rule and tag unrelated memes objectively).`
         : '';
-      return `Follow the agy-stickers skill to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en") and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier; avoid reading individual memes unless unreadable).${hintPart} Assign natural English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
+      if (isPrecision) {
+        return `Follow the agy-stickers skill in Precision Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="precision") and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier). Inspect the HD sheet first; for uncertain faces, characters, or captions, zoom via sheet_items[].zoom_path (auto-exported HD Hero PNG for GIFs, never raw .gif) and/or search_web in AT MOST 2 parallel verification rounds (Round 1 <=6 zooms / <=4 searches; Round 2 convergence only <=3 zooms / <=3 searches; NEVER Round 3).${hintPart} Assign accurate English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
+      }
+      return `Follow the agy-stickers skill in Fast Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="fast") and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier; strictly 0 single-cell zooms and 0 web searches—finish in 1 shot).${hintPart} Assign natural English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
     },
     apiTitle: 'External Vision API (BYOK)',
     apiTokenBadge: '16× Token Saver',
+    apiTokenBadgePrecision: '8× HD Precision',
     apiTrust: '🔒 Direct to your endpoint · Keys stay strictly in session memory and are never written to disk, library.json, or exported packs. Env vars are NEVER used unless you explicitly pick one below.',
     apiEnvMulti: (n) => `✓ Detected ${n} standard env key${n === 1 ? '' : 's'} in memory — pick one under "API Key Source" below, or paste a session key.`,
     apiEnvLocal: '✓ Local loopback endpoint — zero API key sent.',
@@ -173,8 +189,13 @@ export const UI_STRINGS = {
     phBaseOpenai: 'https://api.openai.com/v1  (or DeepSeek / OpenRouter / SiliconFlow / Ollama)',
     phBaseGemini: 'https://generativelanguage.googleapis.com/v1beta',
     lblApiLang: 'Tag Language',
-    lblApiContextHint: 'Circle / Fandom Hint (optional · session-only, never saved)',
-    phApiContextHint: 'e.g. anime, esports, sports, streamers — sharper IDs (works blank too)',
+    lblApiTagMode: 'Tagging Depth',
+    apiModeFast: '⚡ Fast (16/batch · 16× saver)',
+    apiModePrecision: '🎯 Precision (8/batch HD)',
+    apiModeNoteFast: '16-in-1 contact sheet · lowest token cost for pets, daily & mood memes.',
+    apiModeNotePrecision: '8-in-1 larger HD cells (+ Gemini medium thinking) · ~1.5–2.5× tokens/time for sharper face/character IDs (no web search).',
+    lblApiContextHint: 'Specific Circle / Group / Team Hint (optional · never saved)',
+    phApiContextHint: 'More specific = sharper: e.g. specific K-pop group, esports team, anime, or streamer (works blank too)',
     lblApiBase: 'Base URL (any compatible endpoint)',
     lblApiKey: 'Session API Key (memory-only; cleared when drawer closes)',
     phApiKeyReq: 'Paste session-only key (never saved to disk)',
@@ -187,16 +208,19 @@ export const UI_STRINGS = {
     tipAskAgent: 'Let Antigravity interactively help pick a multimodal model and run batch tagging',
     toastAskAgentSent: 'Sent interactive external-API setup request to Antigravity!',
     toastAskAgentCopied: '✓ Copied Agent setup prompt — paste in chat (Ctrl+V) to pick options & run!',
-    askAgentPrompt: (n, hint = '') => {
+    askAgentPrompt: (n, hint = '', mode = 'fast') => {
+      const isPrecision = String(mode || '').toLowerCase() === 'precision';
       const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
+      const modeLine = isPrecision ? ' Use --mode precision (8-in-1 HD cells).' : '';
       const hintLine = cleanHint
         ? ` Use one-time --context-hint ${JSON.stringify(cleanHint)}.`
-        : ' (4) optional: whether this batch focuses on a specific fandom/circle (e.g. anime, esports, streamers — leave blank if mixed).';
-      return `Help me batch-tag ONLY the ${n} newly imported untagged meme${n === 1 ? '' : 's'} in agy-stickers using an external low-cost multimodal vision API (16-in-1 contact sheets via dist/cli.mjs auto-tag). Before running, present a short interactive checklist confirming: (1) which local API key / endpoint to use, (2) a confirmed multimodal vision model (never text-only), and (3) tag language (English or Chinese).${hintLine}`;
+        : ' (4) optional: specific group/team/anime/streamer hint if this batch focuses on one (leave blank if mixed).';
+      return `Help me batch-tag ONLY the ${n} newly imported untagged meme${n === 1 ? '' : 's'} in agy-stickers using an external low-cost multimodal vision API (via dist/cli.mjs auto-tag). Before running, present a short interactive checklist confirming: (1) which local API key / endpoint to use, (2) a confirmed multimodal vision model (never text-only), and (3) tag language (English or Chinese).${modeLine}${hintLine}`;
     },
     btnCopyCli: 'CLI',
     btnApiStop: 'Stop',
     btnApiRun: 'Tag New Memes (16-in-1)',
+    btnApiRunPrecision: 'Precision Tag (8-in-1 HD)',
     btnApiRunning: 'Tagging...',
     apiNeedModel: 'Please enter a Vision Model ID first.',
     apiNeedPending: 'No untagged stickers pending right now.',
@@ -250,15 +274,26 @@ export const UI_STRINGS = {
     toastClearedAll: (n) => `已清空全部 ${n} 张表情，可直接拖入重新导入！`,
     toastEmptyAlready: '图库已经是空的了',
     tagBannerTitle: (n) => `有 ${n} 张新导入待打标`,
-    tagBannerSub: (n) => `仅识别这 ${n} 张新图（绝不动老图）· 推荐切 Hydrogen Low / 轻量档 · 温馨提示：如本批集中在某圈子（二次元/电竞/欧美明星等），在下方填一句认得更准，留空也能直接跑`,
-    phTagContextHint: '💡 圈子温馨提示（选填，不落盘）：如 二次元 / 电竞圈 / 体育圈 / 欧美明星 — 填了认脸认梗更准，留空也能直接跑明白',
-    btnAutoTag: '免 Key 打标（推荐）',
+    tagBannerSubFast: (n) => `仅识别这 ${n} 张新图（不动老图）· 适合日常/猫狗/纯情绪，0 搜网 1 轮直出`,
+    tagBannerSubPrecision: (n) => `仅识别这 ${n} 张新图（不动老图）· 适合认脸/爱豆/战队/番剧/圈层梗`,
+    tagModeFast: '⚡ 快速',
+    tagModePrecision: '🎯 精准',
+    tagModeFastTip: '快速模式（默认）：0 搜网、0 放图、1 轮纯视觉直出，适合猫狗/日常/纯情绪，最省额度',
+    tagModePrecisionTip: '精准模式：动图自动高清 Hero 关键帧放大 + 最多 2 轮并行核验，适合认人与细分圈梗',
+    phTagContextHint: '选填具体团 / 战队 / 番剧 / 主播（越具体越准，留空也能跑 · 不落盘）',
+    tagPrecisionNote: '耗时/额度约 1.5–3× · 认人准度约 1.3–2× · 动图高清关键帧，最多 2 轮核验',
+    btnAutoTagFast: '⚡ 快速打标',
+    btnAutoTagPrecision: '🎯 精准打标',
     btnAutoTagCopied: '✓ 已复制 · 新开空对话 Ctrl+V 发送',
     btnAutoTagSent: '✓ 已发给 Antigravity',
-    btnOpenByok: '外部 API 识图',
-    btnManualQueue: '纯手工标注',
-    guideTitle: (n) => `✓ 打标指令已复制（仅识别这 ${n} 张新图）`,
-    guideSub: '最省额度用法：新开空白对话切到 Hydrogen (Low) 或轻量视觉档位，按 Ctrl+V 粘贴发送。温馨提示：若本批图集中在某圈子（二次元、电竞圈、欧美明星等），可在上方输入框或消息里顺口注明，识别更准；不填也能直接跑明白。',
+    btnOpenByok: '外部 API',
+    btnManualQueue: '纯手工',
+    guideTitle: (n, mode = 'fast') =>
+      mode === 'precision'
+        ? `✓ 精准打标指令已复制（仅识别这 ${n} 张新图）`
+        : `✓ 快速打标指令已复制（仅识别这 ${n} 张新图）`,
+    guideSubFast: '最省额度用法：新开空白对话切到 Hydrogen (Low) 或轻量视觉档位，按 Ctrl+V 粘贴发送（0 搜网 1 轮纯视觉直出）。',
+    guideSubPrecision: '精准模式提示：新开空白对话选 Hydrogen (Low) 或轻量视觉档位，按 Ctrl+V 粘贴发送——自动启用动图高清关键帧与最多 2 轮并行核验，无需强切昂贵重思考档。',
     guideRecopy: '重新复制',
     guideGotIt: '知道了，下次静默复制',
     searchPlaceholder: '搜情绪、动作或暗号名…',
@@ -331,15 +366,20 @@ export const UI_STRINGS = {
     toastAutoTagSent: '已直接发给 Antigravity 开始轻量视觉打标！',
     toastAutoTagCopied: '✓ 已复制打标指令，去聊天输入框按 Ctrl+V 发送即可识别新图！',
     toastManualEmpty: '所有梗图均已完成标注！',
-    autoTagPrompt: (n, hint = '') => {
+    autoTagPrompt: (n, hint = '', mode = 'fast') => {
+      const isPrecision = String(mode || '').toLowerCase() === 'precision';
       const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
       const hintPart = cleanHint
-        ? `本批圈子参考（请作为一次性 context_hint=${JSON.stringify(cleanHint)} 传入 prepare_tag_batch，严守反锚点红线，无关图按画面客观打标）；`
+        ? `本批细分圈子参考（请作为一次性 context_hint=${JSON.stringify(cleanHint)} 传入 prepare_tag_batch，严守反锚点红线，无关图按画面客观打标）；`
         : '';
-      return `请按 agy-stickers 技能流程，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh") 和 read_file（推荐在新开空白对话下用 Hydrogen Low / 轻量视觉档位最省额度，除非单格极模糊否则不必逐张读原图），${hintPart}自动起名、分类、补齐聊天接梗触发词并调用 apply_tag_batch 保存；完成后提醒我对 GIF 动图和抽象梗快速过一眼微调。`;
+      if (isPrecision) {
+        return `请按 agy-stickers 技能「精准模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="precision") 并用 read_file 查看拼图（推荐新开空白对话下用 Hydrogen Low / 轻量视觉档位，无需重思考档）。对拼图中拿不准的人物、角色或小字，请使用 sheet_items[].zoom_path（动图已自动导出高清 Hero 关键帧 PNG，切勿裸读 .gif）并按需配合 search_web，整批最多 2 轮并行核验（第 1 轮放图 ≤6 张 / 搜网 ≤4 条；仅遗留项第 2 轮收敛 ≤3 / ≤3，严禁第 3 轮）；${hintPart}补齐精准人物/角色名、聊天接梗触发词、选填 lore 与安全分级并调用 apply_tag_batch 保存清理。`;
+      }
+      return `请按 agy-stickers 技能「快速模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="fast") 和 read_file（推荐新开空白对话用 Hydrogen Low / 轻量视觉档位；严格 0 放图、0 搜网，1 轮纯视觉直出最省额度）；${hintPart}自动起名、分类、补齐聊天接梗触发词并调用 apply_tag_batch 保存。`;
     },
     apiTitle: '外部视觉 API 识图 (BYOK)',
     apiTokenBadge: '16× 省 Token',
+    apiTokenBadgePrecision: '8× 高清精标',
     apiTrust: '🔒 请求直连你填写的端点 · 手填 Key 仅留本次会话内存，绝不写硬盘、不进 library.json、不随图包导出；本地环境变量绝不私自调用，完全由你下方点名选择。',
     apiEnvMulti: (n) => `✓ 检测到本地环境中有 ${n} 个标准 API Key —— 请在下方「密钥来源」自主点名选用，或选「手动粘贴」单独指定。`,
     apiEnvLocal: '✓ 本地回环端点（Ollama / LM Studio）—— 不发送任何 API Key。',
@@ -356,8 +396,13 @@ export const UI_STRINGS = {
     phBaseOpenai: 'https://api.openai.com/v1 （可改 DeepSeek / 硅基 / 阿里百炼 / OpenRouter / Ollama）',
     phBaseGemini: 'https://generativelanguage.googleapis.com/v1beta',
     lblApiLang: '打标输出语言',
-    lblApiContextHint: '圈子 / 人物温馨提示（选填 · 仅本次生效不落盘）',
-    phApiContextHint: '如：二次元、电竞圈、体育圈、欧美明星（填了认梗更准，留空也能直接跑）',
+    lblApiTagMode: '打标档位',
+    apiModeFast: '⚡ 快速（16张/批 · 省 Token）',
+    apiModePrecision: '🎯 精准（8张/批高清）',
+    apiModeNoteFast: '16 合 1 拼图，最省 Token，适合宠物、日常与纯情绪表情。',
+    apiModeNotePrecision: '8 张/批更大高清单格（Gemini 自动切中等思考），耗时与 Token 约 1.5–2.5×，认人更稳（外部纯接口不含联网搜图）。',
+    lblApiContextHint: '具体圈子 / 团 / 战队 / 番剧（选填 · 仅本次生效不落盘）',
+    phApiContextHint: '越具体越准：如具体 K-pop 团名、CS2/LoL 某战队、某番剧或主播（留空也能直接跑）',
     lblApiBase: 'Base URL（填任意兼容接口地址）',
     lblApiKey: '本次会话 API Key（仅存内存，关闭面板即清）',
     phApiKeyReq: '粘贴一次性会话 Key（绝不落盘）',
@@ -370,16 +415,19 @@ export const UI_STRINGS = {
     tipAskAgent: '懒得自己查模型？发给 Antigravity 弹选项清单帮你选多模态模型并跑完',
     toastAskAgentSent: '已发给 Antigravity，稍后按选项清单勾选即可开跑！',
     toastAskAgentCopied: '✓ 已复制引导指令 — 去聊天框 Ctrl+V 发送，Antigravity 会弹选项带你选模型并跑完！',
-    askAgentPrompt: (n, hint = '') => {
+    askAgentPrompt: (n, hint = '', mode = 'fast') => {
+      const isPrecision = String(mode || '').toLowerCase() === 'precision';
       const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
+      const modeLine = isPrecision ? ' 请开启 --mode precision（8 张/批高清大格）。' : '';
       const hintLine = cleanHint
-        ? ` 本批附带一次性圈子参考 --context-hint ${JSON.stringify(cleanHint)}。`
-        : ' ④ 选填：本批是否集中在某圈子（如二次元、电竞圈、欧美明星，不填也可直接跑）。';
-      return `帮我用外部低价多模态视觉 API 给 agy-stickers 里新导入的这 ${n} 张待打标梗图做 16 合 1 省 Token 批量打标（走 dist/cli.mjs auto-tag，绝不动已有老图）。动手前请先给我一个简洁的交互勾选清单确认：① 用哪个本地环境变量 Key / 端点（如 Gemini、硅基、阿里百炼、OpenRouter 或本地 Ollama）；② 确认选用支持读图的多模态轻量模型（严禁选纯文本模型）；③ 打标输出语言（中文 / 英文）；${hintLine}确认后直接帮我跑完。`;
+        ? ` 本批附带一次性细分圈子参考 --context-hint ${JSON.stringify(cleanHint)}。`
+        : ' ④ 选填：本批是否集中在某细分圈子（如具体团名、战队、番剧或主播，不填也可直接跑）。';
+      return `帮我用外部低价多模态视觉 API 给 agy-stickers 里新导入的这 ${n} 张待打标梗图做批量打标（走 dist/cli.mjs auto-tag，绝不动已有老图）。动手前请先给我一个简洁的交互勾选清单确认：① 用哪个本地环境变量 Key / 端点（如 Gemini、硅基、阿里百炼、OpenRouter 或本地 Ollama）；② 确认选用支持读图的多模态轻量模型（严禁选纯文本模型）；③ 打标输出语言（中文 / 英文）；${modeLine}${hintLine}确认后直接帮我跑完。`;
     },
     btnCopyCli: 'CLI',
     btnApiStop: '停止',
     btnApiRun: '识别新导入梗图 (16合1)',
+    btnApiRunPrecision: '精准识别新图 (8合1高清)',
     btnApiRunning: '识别中…',
     apiNeedModel: '请先填写视觉模型 ID。',
     apiNeedPending: '当前没有待打标的新导入梗图。',
@@ -417,12 +465,12 @@ export const LOCALE_TEXT = [
   ['btnEmptyFolder', 'menuImportFolder'], ['btnEmptyAdd', 'btnEmptyAdd'], ['btnLoadDemo', 'btnLoadDemo'],
   ['lblEditName', 'lblEditName'], ['lblEditCat', 'lblEditCat'], ['lblEditKw', 'lblEditKw'], ['lblEditLore', 'lblEditLore'], ['lblEditAiPolicy', 'lblEditAiPolicy'], ['btnResetCooldown', 'btnResetCooldown'],
   ['btnClearKw', 'btnClearKw'], ['btnDelete', 'btnDelete'], ['btnSave', 'btnSave'], ['btnSaveNext', 'btnSaveNext'],
-  ['txtDropTitle', 'dropTitle'], ['txtDropSub', 'dropSub'], ['btnAutoTag', 'btnAutoTag'],
-  ['btnOpenByok', 'btnOpenByok'], ['btnManualQueue', 'btnManualQueue'], ['autoTagGuideSub', 'guideSub'],
+  ['txtDropTitle', 'dropTitle'], ['txtDropSub', 'dropSub'], ['btnTagModeFast', 'tagModeFast'], ['btnTagModePrecision', 'tagModePrecision'],
+  ['tagPrecisionNote', 'tagPrecisionNote'], ['btnOpenByok', 'btnOpenByok'], ['btnManualQueue', 'btnManualQueue'],
   ['btnAutoTagRecopy', 'guideRecopy'], ['btnAutoTagGotIt', 'guideGotIt'], ['txtApiTitle', 'apiTitle'],
   ['apiTokenBadge', 'apiTokenBadge'], ['apiTrustNote', 'apiTrust'], ['lblApiProtocol', 'lblApiProtocol'],
   ['btnProtoOpenai', 'protoOpenai'], ['btnProtoGemini', 'protoGemini'], ['lblApiKeySource', 'lblApiKeySource'],
-  ['lblApiModel', 'lblApiModel'], ['lblApiLang', 'lblApiLang'], ['lblApiContextHint', 'lblApiContextHint'], ['lblApiBase', 'lblApiBase'],
+  ['lblApiModel', 'lblApiModel'], ['lblApiLang', 'lblApiLang'], ['lblApiTagMode', 'lblApiTagMode'], ['btnApiModeFast', 'apiModeFast'], ['btnApiModePrecision', 'apiModePrecision'], ['lblApiContextHint', 'lblApiContextHint'], ['lblApiBase', 'lblApiBase'],
   ['lblApiKey', 'lblApiKey'], ['btnApiAskAgent', 'btnAskAgent'], ['btnCopyCli', 'btnCopyCli'], ['btnApiStop', 'btnApiStop'],
 ];
 
@@ -430,7 +478,7 @@ export const LOCALE_TITLE = [
   ['btnLangToggle', 'langSwitchTitle'], ['btnRefresh', 'tipRefresh'], ['btnRandom', 'tipRandom'],
   ['btnThemeMenu', 'tipTheme'], ['btnPackMenu', 'tipPack'], ['btnSelectMode', 'tipSelectMode'],
   ['btnAddFiles', 'tipImport'], ['clickModeGroup', 'clickModeTip'], ['btnFetchModels', 'tipFetchModels'],
-  ['btnApiAskAgent', 'tipAskAgent'],
+  ['btnApiAskAgent', 'tipAskAgent'], ['btnTagModeFast', 'tagModeFastTip'], ['btnTagModePrecision', 'tagModePrecisionTip'],
 ];
 
 export const LOCALE_PH = [['searchInput', 'searchPlaceholder'], ['editName', 'phEditName'], ['editKeywords', 'phEditKw'], ['editLore', 'phEditLore'], ['tagContextHint', 'phTagContextHint'], ['apiContextHint', 'phApiContextHint']];

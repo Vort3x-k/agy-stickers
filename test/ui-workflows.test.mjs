@@ -124,6 +124,7 @@ test('BYOK drawer ignores stale /models response after switching protocol and re
   const { els, doc } = createMockDom();
   globalThis.document = doc;
   const prevProto = state.apiProtocol;
+  const prevApiMode = state.apiTagMode;
   const prevKeySource = state.apiKeySourceVal;
   const prevPending = state.stats.pendingTag;
   const prevRunning = state.apiRunning;
@@ -134,9 +135,10 @@ test('BYOK drawer ignores stale /models response after switching protocol and re
     let resolveSlowOpenAi;
     let rejectSlowBaseUrl;
     let capturedSignals = [];
+    let capturedTagArgs = [];
     let modelsCalls = 0;
     const drawer = createByokDrawer({
-      callTool: (name, _args, opts) => {
+      callTool: (name, args, opts) => {
         if (name === 'ui_byok_models') {
           modelsCalls++;
           capturedSignals.push(opts?.signal || null);
@@ -144,6 +146,7 @@ test('BYOK drawer ignores stale /models response after switching protocol and re
           return new Promise((_resolve, reject) => { rejectSlowBaseUrl = reject; });
         }
         if (name === 'ui_byok_tag') {
+          capturedTagArgs.push(args);
           return Promise.resolve({
             done: false,
             pendingBefore: 1,
@@ -196,13 +199,18 @@ test('BYOK drawer ignores stale /models response after switching protocol and re
     // 2. Empty / 0-match tagging batch MUST display a visible error instead of stopping silently at 0/1
     els.get('apiModel').value = 'gemini-helium';
     state.stats.pendingTag = 1;
+    drawer.setApiTagMode('precision');
+    assert.match(drawer.buildByokCliSnippet(), /--mode precision/);
     await drawer.runExternalApiTagging();
 
+    assert.equal(capturedTagArgs[0]?.mode, 'precision');
+    assert.equal(capturedTagArgs[0]?.batchSize, 8);
     assert.equal(els.get('apiErrorBox').classList.contains('hidden'), false, 'error box must be visible on 0-match stop');
     assert.ok(els.get('apiErrorBox').textContent.length > 0, 'error box must explain why tagging stopped');
   } finally {
     globalThis.document = prevDoc;
     state.apiProtocol = prevProto;
+    state.apiTagMode = prevApiMode;
     state.apiKeySourceVal = prevKeySource;
     state.stats.pendingTag = prevPending;
     state.apiRunning = prevRunning;

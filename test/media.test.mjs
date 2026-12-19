@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GifWriter } from 'omggif';
 import { PNG } from 'pngjs';
-import { buildContactSheet, dHashDistance, inspectImage } from '../src/core/media.mjs';
+import { buildContactSheet, dHashDistance, encodeFrameToPng, inspectImage } from '../src/core/media.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEMO_DIR = path.resolve(__dirname, '..', 'assets', 'demo-pack');
@@ -151,4 +151,34 @@ test('buildContactSheet adapts Hero+Strip layout by aspect ratio (side-by-side f
   // in square/portrait side-by-side, x=294 lies inside the dark vertical gap between Left Hero (width ~260) and Right Strip.
   assert.equal(isGold(pxAt(pngWide, 294, 73)), true, 'Landscape GIF should span gold Hero border continuously across top');
   assert.equal(isGold(pxAt(pngSq, 294, 73)), false, 'Square/portrait GIF should have vertical gap separating Left Hero from Right Strip');
+});
+
+test('encodeFrameToPng exports crisp native-resolution PNG without upscaling, composites alpha, and caps oversized edges at maxEdge', () => {
+  // 1. Native-resolution opaque frame (32x24) -> exact pixels preserved
+  const opaqueData = new Uint8Array(32 * 24 * 4);
+  for (let i = 0; i < opaqueData.length; i += 4) {
+    opaqueData[i] = 220;
+    opaqueData[i + 1] = 40;
+    opaqueData[i + 2] = 90;
+    opaqueData[i + 3] = 255;
+  }
+  const nativeBuf = encodeFrameToPng({ width: 32, height: 24, data: opaqueData }, { maxEdge: 1024 });
+  const nativePng = PNG.sync.read(nativeBuf);
+  assert.equal(nativePng.width, 32);
+  assert.equal(nativePng.height, 24);
+  assert.equal(nativePng.data[0], 220);
+  assert.equal(nativePng.data[1], 40);
+  assert.equal(nativePng.data[2], 90);
+
+  // 2. Transparent frame composites cleanly over neutral checkerboard (no solid black fill)
+  const alphaData = new Uint8Array(16 * 16 * 4); // all transparent (0,0,0,0)
+  const alphaPng = PNG.sync.read(encodeFrameToPng({ width: 16, height: 16, data: alphaData }));
+  assert.ok(alphaPng.data[0] > 200 && alphaPng.data[1] > 200 && alphaPng.data[2] > 200);
+
+  // 3. Oversized frame (1600x800) downscales proportionally to longest edge = 1024 (1024x512)
+  const bigData = new Uint8Array(1600 * 800 * 4);
+  bigData.fill(255);
+  const cappedPng = PNG.sync.read(encodeFrameToPng({ width: 1600, height: 800, data: bigData }, { maxEdge: 1024 }));
+  assert.equal(cappedPng.width, 1024);
+  assert.equal(cappedPng.height, 512);
 });

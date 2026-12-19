@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { zipSync, strToU8 } from 'fflate';
+import { GifWriter } from 'omggif';
 import { PNG } from 'pngjs';
 import {
   DEFAULT_CATEGORIES,
@@ -338,12 +339,18 @@ test('Gate 3: ephemeral context_hint & Anti-Anchoring Rule never persist to libr
 
     const { invokeTool } = createMcpHandler({ dataDir: tmp, seedStarter: false });
     const hintStr = '这批图部分是某游戏主播和名场面梗';
-    const prep = invokeTool('prepare_tag_batch', { lang: 'zh', context_hint: hintStr }).structuredContent;
-    assert.equal(prep.context_hint, hintStr);
-    assert.match(prep.next_step, /反锚点红线/);
-    assert.match(prep.next_step, /某游戏主播/);
-    assert.match(prep.next_step, /最多允许 1 轮并行 search_web/);
-    assert.match(prep.next_step, /≤18字/);
+    const prepFast = invokeTool('prepare_tag_batch', { lang: 'zh', context_hint: hintStr }).structuredContent;
+    assert.equal(prepFast.mode, 'fast');
+    assert.equal(prepFast.context_hint, hintStr);
+    assert.match(prepFast.next_step, /反锚点红线/);
+    assert.match(prepFast.next_step, /某游戏主播/);
+    assert.match(prepFast.next_step, /严格 0 放图、0 search_web/);
+    assert.match(prepFast.next_step, /≤18字/);
+
+    const prepPrec = invokeTool('prepare_tag_batch', { lang: 'zh', mode: 'precision', context_hint: hintStr }).structuredContent;
+    assert.equal(prepPrec.mode, 'precision');
+    assert.match(prepPrec.next_step, /最多允许 2 轮并行核验/);
+    assert.match(prepPrec.next_step, /严禁第 3 轮/);
 
     // Verify ZERO persistence of context_hint in library.json
     const diskText = fs.readFileSync(path.join(tmp, 'library.json'), 'utf8');
@@ -361,12 +368,20 @@ test('Gate 3: ephemeral context_hint & Anti-Anchoring Rule never persist to libr
 
     // Studio circle-hint onboarding: works cleanly blank and injects one-time context_hint when filled
     assert.doesNotMatch(UI_STRINGS.zh.autoTagPrompt(10), /context_hint=/);
-    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞圈'), /context_hint="电竞圈"/);
-    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞圈'), /反锚点红线/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10), /mode="fast"/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞战队甲', 'precision'), /mode="precision"/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞战队甲', 'precision'), /context_hint="电竞战队甲"/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞战队甲', 'precision'), /zoom_path/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞战队甲', 'precision'), /反锚点红线/);
     assert.doesNotMatch(UI_STRINGS.en.autoTagPrompt(10), /context_hint=/);
-    assert.match(UI_STRINGS.en.autoTagPrompt(10, 'esports'), /context_hint="esports"/);
+    assert.match(UI_STRINGS.en.autoTagPrompt(10, 'esports', 'precision'), /mode="precision"/);
+    assert.match(UI_STRINGS.en.autoTagPrompt(10, 'esports', 'precision'), /context_hint="esports"/);
     assert.match(UI_STRINGS.zh.askAgentPrompt(10), /选填/);
-    assert.match(UI_STRINGS.zh.askAgentPrompt(10, '二次元'), /--context-hint "二次元"/);
+    assert.match(UI_STRINGS.zh.askAgentPrompt(10, '二次元', 'precision'), /--mode precision/);
+    assert.match(UI_STRINGS.zh.askAgentPrompt(10, '二次元', 'precision'), /--context-hint "二次元"/);
+    // Relative multipliers only — never hardcode accuracy percentage claims in precision notes
+    assert.doesNotMatch(UI_STRINGS.zh.tagPrecisionNote, /%/);
+    assert.doesNotMatch(UI_STRINGS.en.tagPrecisionNote, /%/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -727,6 +742,80 @@ test('Gate 5: 0 new LLM MCP tools (remains 12), one-sentence batch update_sticke
     assert.equal(store.getById(qC.id).annotated, true);
     assert.equal(store.getById(qC.id).pendingTag, false);
     assert.equal('lore' in store.getById(qC.id), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Gate 6: Fast vs Precision dual-mode prepare_tag_batch, HD GIF Hero PNG zoom_path, and restart-safe full artifact cleanup', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-dual-mode-g6-'));
+  try {
+    // Build a 4-frame GIF whose frame 0 is solid black and frames 1..3 are bright patterned frames
+    const gifRaw = Buffer.alloc(1024 * 32);
+    const gw = new GifWriter(gifRaw, 32, 24, { loop: 0 });
+    const pal = [0x000000, 0xf8fafc, 0xf43f5e, 0x38bdf8];
+    gw.addFrame(0, 0, 32, 24, new Uint8Array(32 * 24).fill(0), { palette: pal, delay: 8 });
+    for (let f = 1; f <= 3; f++) {
+      const px = new Uint8Array(32 * 24).fill(1);
+      for (let y = 3; y < 21; y++) {
+        for (let x = 4; x < 28; x++) px[y * 32 + x] = (x + y + f) % 2 === 0 ? 2 : 3;
+      }
+      gw.addFrame(0, 0, 32, 24, px, { palette: pal, delay: 12 });
+    }
+    const blackIntroGif = gifRaw.subarray(0, gw.end());
+
+    const { store, invokeTool } = createMcpHandler({ dataDir: tmp, seedStarter: false });
+    const added = store.addStickersBatch([
+      { name: 'black_intro_gif', category: '日常反应', keywords: '', buffer: blackIntroGif, pendingTag: true },
+      { name: 'static_png', category: '日常反应', keywords: '', buffer: makeTinyPng(61), pendingTag: true },
+      { name: 'extra_pending', category: '日常反应', keywords: '', buffer: makeTinyPng(62), pendingTag: true },
+    ]);
+    const [sGif, sStatic] = added.added;
+
+    // 1. Fast mode (default): zero Hero PNGs exported, no zoom_path field, strictly 0 zooms / 0 searches
+    const prepFast = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'en' }).structuredContent;
+    assert.equal(prepFast.mode, 'fast');
+    assert.equal('hero_zoom_count' in prepFast, false);
+    assert.equal(prepFast.sheet_items.every((it) => !('zoom_path' in it)), true);
+    assert.match(prepFast.next_step, /0 single-cell zooms and 0 search_web calls/);
+    const heroFilesAfterFast = fs.readdirSync(store.batchesDir).filter((f) => f.startsWith('tag_hero_'));
+    assert.equal(heroFilesAfterFast.length, 0);
+
+    // 2. Precision mode: exports crisp non-black HD Hero PNG for GIF, keeps media_path for static PNG
+    const prepPrec = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'en', mode: 'precision' }).structuredContent;
+    assert.equal(prepPrec.mode, 'precision');
+    assert.equal(prepPrec.hero_zoom_count, 1);
+    assert.match(prepPrec.next_step, /AT MOST 2 parallel verification rounds/);
+    assert.match(prepPrec.next_step, /NEVER Round 3/);
+    assert.match(prepPrec.next_step, /ALWAYS read zoom_path instead of raw \.gif/);
+
+    const gifItem = prepPrec.sheet_items.find((it) => it.id === sGif.id);
+    const staticItem = prepPrec.sheet_items.find((it) => it.id === sStatic.id);
+    assert.ok(gifItem && staticItem);
+    assert.notEqual(gifItem.zoom_path, gifItem.media_path);
+    assert.match(path.basename(gifItem.zoom_path), /^tag_hero_[a-z0-9_]+_c\d+\.png$/i);
+    assert.equal(fs.existsSync(gifItem.zoom_path), true);
+    assert.ok(gifItem.hero_frame_index > 0, `Expected non-black Hero frame > 0, got ${gifItem.hero_frame_index}`);
+    const parsedHero = PNG.sync.read(fs.readFileSync(gifItem.zoom_path));
+    assert.equal(parsedHero.width, 32);
+    assert.equal(parsedHero.height, 24);
+    assert.ok(parsedHero.data[0] + parsedHero.data[1] + parsedHero.data[2] > 100, 'Exported Hero PNG must not be the black frame 0');
+    assert.equal(staticItem.zoom_path, staticItem.media_path);
+
+    // 3. Restart-safe cleanup: a FRESH MCP handler instance (empty in-memory map) calling apply_tag_batch
+    //    with cleanup_sheet_path still removes BOTH the contact sheet AND its linked tag_hero_*.png even while 1 sticker remains pending!
+    const { invokeTool: invokeFresh } = createMcpHandler({ dataDir: tmp, seedStarter: false });
+    const applied = invokeFresh('apply_tag_batch', {
+      items: [
+        { id: sGif.id, name: 'Bright Motion Gif', category: 'Shocked', keywords: 'bright motion gif shock' },
+        { id: sStatic.id, name: 'Static Color Tile', category: 'Daily', keywords: 'static color tile daily' },
+      ],
+      cleanup_sheet_path: prepPrec.contact_sheet_path,
+    }).structuredContent;
+    assert.equal(applied.updated, 2);
+    assert.equal(applied.remaining_pending, 1);
+    assert.equal(fs.existsSync(prepPrec.contact_sheet_path), false);
+    assert.equal(fs.existsSync(gifItem.zoom_path), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

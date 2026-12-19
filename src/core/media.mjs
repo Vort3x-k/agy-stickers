@@ -668,6 +668,67 @@ function drawFilmSlot(png, dst32, fr, fi, sx, sy, slotW, slotH, opts) {
 }
 
 /**
+ * Encodes a single decoded RGBA frame (e.g. an animated GIF's selected Hero keyframe)
+ * into a crisp RGB PNG buffer for precision single-cell inspection.
+ * Never upscales; caps the longest edge at maxEdge (default 1024px) to protect memory/disk.
+ */
+export function encodeFrameToPng(frame, { maxEdge = 1024 } = {}) {
+  if (!frame || !frame.width || !frame.height || !frame.data) return null;
+  const fw = frame.width;
+  const fh = frame.height;
+  const limit = Math.max(64, Number(maxEdge) || 1024);
+  const longest = Math.max(fw, fh);
+  const scale = longest > limit ? limit / longest : 1;
+  const outW = Math.max(1, Math.round(fw * scale));
+  const outH = Math.max(1, Math.round(fh * scale));
+
+  const png = new PNG({ width: outW, height: outH });
+  const dst32 =
+    IS_LE && png.data.byteOffset % 4 === 0
+      ? new Uint32Array(png.data.buffer, png.data.byteOffset, png.data.byteLength >> 2)
+      : null;
+
+  const src = frame.data;
+  let hasAlpha = false;
+  for (let i = 3; i < src.length; i += 4) {
+    if (src[i] < 255) {
+      hasAlpha = true;
+      break;
+    }
+  }
+  if (hasAlpha) {
+    fillCheckerboard(png, dst32, 0, 0, outW, outH, 12);
+  }
+
+  if (outW === fw && outH === fh) {
+    const dst = png.data;
+    if (!hasAlpha) {
+      dst.set(src);
+    } else {
+      for (let i = 0; i < src.length; i += 4) {
+        const a = src[i + 3];
+        if (a === 255) {
+          dst[i] = src[i];
+          dst[i + 1] = src[i + 1];
+          dst[i + 2] = src[i + 2];
+          dst[i + 3] = 255;
+        } else if (a > 0) {
+          const inv = 255 - a;
+          dst[i] = ((src[i] * a + dst[i] * inv + 127) / 255) | 0;
+          dst[i + 1] = ((src[i + 1] * a + dst[i + 1] * inv + 127) / 255) | 0;
+          dst[i + 2] = ((src[i + 2] * a + dst[i + 2] * inv + 127) / 255) | 0;
+          dst[i + 3] = 255;
+        }
+      }
+    }
+  } else {
+    blitFittedFrame(png, frame, 0, 0, outW, outH);
+  }
+
+  return PNG.sync.write(png, { colorType: 2, inputHasAlpha: true, filterType: 4, deflateLevel: 6 });
+}
+
+/**
  * Stitches up to 16 stickers into a high-clarity numbered contact-sheet PNG.
  * True motion GIFs render a large Hero keyframe (top ~64% full width for crisp faces/text)
  * paired with a chronological F1>F2>F3 motion strip below; visually-static pseudo-GIFs
@@ -685,11 +746,13 @@ export function buildContactSheet(entries, { cellSize = 400, cols = 4, pad = 16 
           ? selectDiverseMotionFrames(decoded.samples, 3)
           : { frames: [decoded.samples[0]], heroIndex: 0, hasMotion: false };
         decoded.samples = motion.frames;
+        const heroIndex = motion.heroIndex || 0;
         sheetItems.push({
           ...entry,
           decoded,
           displayFrames: motion.frames,
-          heroIndex: motion.heroIndex || 0,
+          heroIndex,
+          heroFrame: motion.frames[heroIndex] || motion.frames[0] || null,
           hasMotion: motion.hasMotion,
         });
       } else if (detectImageFormat(entry.buffer) === 'webp') {

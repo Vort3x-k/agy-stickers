@@ -13,6 +13,8 @@ export const state = {
   usageSummary: { coolingCount: 0, mutedCount: 0, globalTau: 0, coolingSig: '' },
   systemLang: readNavigatorLang().toLowerCase().startsWith('zh') ? 'zh' : 'en',
   byokEnv: { detectedEnvKeys: [] },
+  tagMode: 'fast',
+  apiTagMode: 'fast',
   apiProtocol: 'openai',
   apiKeySourceVal: 'manual',
   apiRunning: false,
