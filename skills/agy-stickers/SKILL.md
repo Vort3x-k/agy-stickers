@@ -15,7 +15,7 @@ metadata:
 AGY Stickers supports three independent tagging workflows so users on any tier (Pro, Ultra, external API, or zero-AI) stay in full control:
 
 ### Mode A · Built-in Zero-Key 4×4 Filmstrip Vision (Recommended Default · Zero External Cost)
-When the user provides a local meme folder or clicks **Built-in (Recommended)** in Studio, use Antigravity's built-in vision without needing any external API key or spending extra money:
+When the user provides a local meme folder or clicks **⚡ Fast Tag / 🎯 Precision Tag** in Studio, use Antigravity's built-in vision without needing any external API key or spending extra money:
 - **Quota-Saving Best Practices (Important for Pro & Ultra users)**:
   1. **Use `Hydrogen (Low)` or a lightweight vision tier**: Cuts thinking tokens by ~77% and runs ~3× faster than heavy default reasoning while preserving strong animated GIF accuracy.
   2. **Start in a fresh empty chat**: Running batch tagging inside a long coding session re-sends old chat history on every sheet; a fresh chat keeps each 16-meme sheet to ~`1,064` image tokens + ~`1.5k–2.5k` output/thinking tokens (roughly equal to 1 normal Q&A turn).

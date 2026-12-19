@@ -161,14 +161,15 @@ export const UI_STRINGS = {
     toastManualEmpty: 'All stickers are already tagged!',
     autoTagPrompt: (n, hint = '', mode = 'fast') => {
       const isPrecision = String(mode || '').toLowerCase() === 'precision';
-      const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
-      const hintPart = cleanHint
-        ? ` Pass one-time context_hint=${JSON.stringify(cleanHint)} to prepare_tag_batch (never persist it; follow the Anti-Anchoring Rule and tag unrelated memes objectively).`
+      const cleanHint = String(hint || '').replace(/[\x00-\x1f\x7f\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+      const hintArg = cleanHint ? `, context_hint=${JSON.stringify(cleanHint)}` : '';
+      const hintNote = cleanHint
+        ? ' (one-time hint only — never persist it; follow the Anti-Anchoring Rule and tag unrelated memes objectively)'
         : '';
       if (isPrecision) {
-        return `Follow the agy-stickers skill in Precision Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="precision") and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier). Inspect the HD sheet first; for uncertain faces, characters, or captions, zoom via sheet_items[].zoom_path (auto-exported HD Hero PNG for GIFs, never raw .gif) and/or search_web in AT MOST 2 parallel verification rounds (Round 1 <=6 zooms / <=4 searches; Round 2 convergence only <=3 zooms / <=3 searches; NEVER Round 3).${hintPart} Assign accurate English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
+        return `Follow the agy-stickers skill in Precision Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="precision"${hintArg})${hintNote} and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier). Inspect the HD sheet first; for uncertain faces, characters, or captions, zoom via sheet_items[].zoom_path (auto-exported HD Hero PNG for GIFs, never raw .gif) and/or search_web in AT MOST 2 parallel verification rounds (Round 1 <=6 zooms / <=4 searches; Round 2 convergence only <=3 zooms / <=3 searches; NEVER Round 3). Assign accurate English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
       }
-      return `Follow the agy-stickers skill in Fast Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="fast") and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier; strictly 0 single-cell zooms and 0 web searches—finish in 1 shot).${hintPart} Assign natural English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
+      return `Follow the agy-stickers skill in Fast Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="fast"${hintArg})${hintNote} and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier; strictly 0 single-cell zooms and 0 web searches—finish in 1 shot). Assign natural English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
     },
     apiTitle: 'External Vision API (BYOK)',
     apiTokenBadge: '16× Token Saver',
@@ -368,14 +369,15 @@ export const UI_STRINGS = {
     toastManualEmpty: '所有梗图均已完成标注！',
     autoTagPrompt: (n, hint = '', mode = 'fast') => {
       const isPrecision = String(mode || '').toLowerCase() === 'precision';
-      const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
-      const hintPart = cleanHint
-        ? `本批细分圈子参考（请作为一次性 context_hint=${JSON.stringify(cleanHint)} 传入 prepare_tag_batch，严守反锚点红线，无关图按画面客观打标）；`
+      const cleanHint = String(hint || '').replace(/[\x00-\x1f\x7f\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+      const hintArg = cleanHint ? `, context_hint=${JSON.stringify(cleanHint)}` : '';
+      const hintNote = cleanHint
+        ? '（一次性参考不落盘，严守反锚点红线，无关图按画面客观打标）'
         : '';
       if (isPrecision) {
-        return `请按 agy-stickers 技能「精准模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="precision") 并用 read_file 查看拼图（推荐新开空白对话下用 Hydrogen Low / 轻量视觉档位，无需重思考档）。对拼图中拿不准的人物、角色或小字，请使用 sheet_items[].zoom_path（动图已自动导出高清 Hero 关键帧 PNG，切勿裸读 .gif）并按需配合 search_web，整批最多 2 轮并行核验（第 1 轮放图 ≤6 张 / 搜网 ≤4 条；仅遗留项第 2 轮收敛 ≤3 / ≤3，严禁第 3 轮）；${hintPart}补齐精准人物/角色名、聊天接梗触发词、选填 lore 与安全分级并调用 apply_tag_batch 保存清理。`;
+        return `请按 agy-stickers 技能「精准模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="precision"${hintArg})${hintNote} 并用 read_file 查看拼图（推荐新开空白对话下用 Hydrogen Low / 轻量视觉档位，无需重思考档）。对拼图中拿不准的人物、角色或小字，请使用 sheet_items[].zoom_path（动图已自动导出高清 Hero 关键帧 PNG，切勿裸读 .gif）并按需配合 search_web，整批最多 2 轮并行核验（第 1 轮放图 ≤6 张 / 搜网 ≤4 条；仅遗留项第 2 轮收敛 ≤3 / ≤3，严禁第 3 轮）；补齐精准人物/角色名、聊天接梗触发词、选填 lore 与安全分级并调用 apply_tag_batch（传入 cleanup_sheet_path）保存清理。`;
       }
-      return `请按 agy-stickers 技能「快速模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="fast") 和 read_file（推荐新开空白对话用 Hydrogen Low / 轻量视觉档位；严格 0 放图、0 搜网，1 轮纯视觉直出最省额度）；${hintPart}自动起名、分类、补齐聊天接梗触发词并调用 apply_tag_batch 保存。`;
+      return `请按 agy-stickers 技能「快速模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="fast"${hintArg})${hintNote} 和 read_file（推荐新开空白对话用 Hydrogen Low / 轻量视觉档位；严格 0 放图、0 搜网，1 轮纯视觉直出最省额度）；自动起名、分类、补齐聊天接梗触发词并调用 apply_tag_batch（传入 cleanup_sheet_path）保存。`;
     },
     apiTitle: '外部视觉 API 识图 (BYOK)',
     apiTokenBadge: '16× 省 Token',
@@ -417,11 +419,11 @@ export const UI_STRINGS = {
     toastAskAgentCopied: '✓ 已复制引导指令 — 去聊天框 Ctrl+V 发送，Antigravity 会弹选项带你选模型并跑完！',
     askAgentPrompt: (n, hint = '', mode = 'fast') => {
       const isPrecision = String(mode || '').toLowerCase() === 'precision';
-      const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
-      const modeLine = isPrecision ? ' 请开启 --mode precision（8 张/批高清大格）。' : '';
+      const cleanHint = String(hint || '').replace(/[\x00-\x1f\x7f\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+      const modeLine = isPrecision ? '请开启 --mode precision（8 张/批高清大格）。' : '';
       const hintLine = cleanHint
-        ? ` 本批附带一次性细分圈子参考 --context-hint ${JSON.stringify(cleanHint)}。`
-        : ' ④ 选填：本批是否集中在某细分圈子（如具体团名、战队、番剧或主播，不填也可直接跑）。';
+        ? `本批附带一次性细分圈子参考 --context-hint ${JSON.stringify(cleanHint)}。`
+        : '④ 选填：本批是否集中在某细分圈子（如具体团名、战队、番剧或主播，不填也可直接跑）。';
       return `帮我用外部低价多模态视觉 API 给 agy-stickers 里新导入的这 ${n} 张待打标梗图做批量打标（走 dist/cli.mjs auto-tag，绝不动已有老图）。动手前请先给我一个简洁的交互勾选清单确认：① 用哪个本地环境变量 Key / 端点（如 Gemini、硅基、阿里百炼、OpenRouter 或本地 Ollama）；② 确认选用支持读图的多模态轻量模型（严禁选纯文本模型）；③ 打标输出语言（中文 / 英文）；${modeLine}${hintLine}确认后直接帮我跑完。`;
     },
     btnCopyCli: 'CLI',

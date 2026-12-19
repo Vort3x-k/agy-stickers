@@ -7,13 +7,23 @@ export const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1';
 
 const GEMINI_LEGACY_NO_LEVEL_RE = /^gemini-(?:1(?:\.\d+)?|2(?:\.[05])?)(?:-|$)/i;
 const THINKING_ERR_RE = /thinking(?:Config|Level|Budget)?|unknown name\s*["']?thinking/i;
+const THINKING_UNKNOWN_FIELD_RE = /unknown name\s*["']?thinking/i;
 const thinkingSupportCache = new Map();
+const unsupportedThinkingLevels = new Set();
 
 function setThinkingSupport(cacheKey, supported) {
   if (thinkingSupportCache.size >= 256 && !thinkingSupportCache.has(cacheKey)) {
     thinkingSupportCache.clear();
   }
   thinkingSupportCache.set(cacheKey, Boolean(supported));
+}
+
+function markThinkingLevelUnsupported(cacheKey, level) {
+  const key = `${cacheKey}|${String(level || '').toUpperCase()}`;
+  if (unsupportedThinkingLevels.size >= 512 && !unsupportedThinkingLevels.has(key)) {
+    unsupportedThinkingLevels.clear();
+  }
+  unsupportedThinkingLevels.add(key);
 }
 
 function shouldSendGeminiThinkingLevel(model, cacheKey) {
@@ -196,10 +206,12 @@ export function resolveByokConfig({
     throw new Error('Model ID is required. Pass --model <model-id> or pick a multimodal vision model in Studio.');
   }
 
-  const hasExplicitBatch = batchSize !== undefined && batchSize !== null && batchSize !== '';
-  const resolvedBatchSize = hasExplicitBatch
-    ? Math.max(1, Math.min(16, Number(batchSize) || defaultBatchSize))
-    : defaultBatchSize;
+  const hasExplicitBatch = batchSize !== undefined && batchSize !== null && batchSize !== '' && typeof batchSize !== 'boolean';
+  const parsedBatch = hasExplicitBatch ? Number(batchSize) : NaN;
+  const resolvedBatchSize =
+    Number.isFinite(parsedBatch) && parsedBatch >= 1
+      ? Math.max(1, Math.min(16, Math.floor(parsedBatch)))
+      : defaultBatchSize;
 
   return {
     provider: chosenProvider,
@@ -379,10 +391,13 @@ async function callGeminiVision({ apiKey, model, prompt, images, baseUrl, thinki
 
   const cacheKey = thinkingCacheKey(normBase, normModel);
   const sentThinkingConfig = shouldSendGeminiThinkingLevel(normModel, cacheKey);
+  const requestedLevel = String(thinkingLevel || 'LOW').toUpperCase();
+  const effectiveLevel =
+    requestedLevel === 'MEDIUM' && unsupportedThinkingLevels.has(`${cacheKey}|MEDIUM`) ? 'LOW' : requestedLevel;
   const generationConfig = {
     temperature: 0.2,
     responseMimeType: 'application/json',
-    ...(sentThinkingConfig ? { thinkingConfig: { thinkingLevel } } : {}),
+    ...(sentThinkingConfig ? { thinkingConfig: { thinkingLevel: effectiveLevel } } : {}),
   };
 
   let data;
@@ -390,11 +405,32 @@ async function callGeminiVision({ apiKey, model, prompt, images, baseUrl, thinki
   try {
     data = await requestJson({ url, headers, body: { contents: [{ parts }], generationConfig }, label: 'Gemini API', apiKey, fetchImpl, signal });
   } catch (err) {
-    if (sentThinkingConfig && err?.status === 400 && THINKING_ERR_RE.test(err.rawBody || err.message || '') && !signal?.aborted) {
-      delete generationConfig.thinkingConfig;
-      apiCalls = 2;
-      data = await requestJson({ url, headers, body: { contents: [{ parts }], generationConfig }, label: 'Gemini API', apiKey, fetchImpl, signal });
-      setThinkingSupport(cacheKey, false);
+    const errText = err?.rawBody || err?.message || '';
+    if (sentThinkingConfig && err?.status === 400 && THINKING_ERR_RE.test(errText) && !signal?.aborted) {
+      if (effectiveLevel === 'MEDIUM' && !THINKING_UNKNOWN_FIELD_RE.test(errText)) {
+        // Model may support LOW/HIGH without MEDIUM (e.g. gemini-3-pro-preview): degrade to LOW first without poisoning Fast mode!
+        markThinkingLevelUnsupported(cacheKey, 'MEDIUM');
+        generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
+        apiCalls = 2;
+        try {
+          data = await requestJson({ url, headers, body: { contents: [{ parts }], generationConfig }, label: 'Gemini API', apiKey, fetchImpl, signal });
+        } catch (err2) {
+          const err2Text = err2?.rawBody || err2?.message || '';
+          if (err2?.status === 400 && THINKING_ERR_RE.test(err2Text) && !signal?.aborted) {
+            delete generationConfig.thinkingConfig;
+            apiCalls = 3;
+            data = await requestJson({ url, headers, body: { contents: [{ parts }], generationConfig }, label: 'Gemini API', apiKey, fetchImpl, signal });
+            setThinkingSupport(cacheKey, false);
+          } else {
+            throw err2;
+          }
+        }
+      } else {
+        delete generationConfig.thinkingConfig;
+        apiCalls = 2;
+        data = await requestJson({ url, headers, body: { contents: [{ parts }], generationConfig }, label: 'Gemini API', apiKey, fetchImpl, signal });
+        setThinkingSupport(cacheKey, false);
+      }
     } else {
       throw err;
     }

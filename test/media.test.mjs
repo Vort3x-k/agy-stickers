@@ -181,4 +181,32 @@ test('encodeFrameToPng exports crisp native-resolution PNG without upscaling, co
   const cappedPng = PNG.sync.read(encodeFrameToPng({ width: 1600, height: 800, data: bigData }, { maxEdge: 1024 }));
   assert.equal(cappedPng.width, 1024);
   assert.equal(cappedPng.height, 512);
+
+  // 4. Non-divisible oversized frame (1500x1001 -> 1024x683) MUST NOT leave a 1px white/black border on right/bottom edge
+  const oddData = new Uint8Array(1500 * 1001 * 4);
+  for (let i = 0; i < oddData.length; i += 4) {
+    oddData[i] = 200;
+    oddData[i + 1] = 100;
+    oddData[i + 2] = 50;
+    oddData[i + 3] = 255;
+  }
+  const oddPng = PNG.sync.read(encodeFrameToPng({ width: 1500, height: 1001, data: oddData }, { maxEdge: 1024 }));
+  assert.equal(oddPng.width, 1024);
+  assert.equal(oddPng.height, 683);
+  const rightEdgeIdx = (340 * oddPng.width + (oddPng.width - 1)) << 2;
+  const bottomEdgeIdx = ((oddPng.height - 1) * oddPng.width + 512) << 2;
+  assert.deepEqual([oddPng.data[rightEdgeIdx], oddPng.data[rightEdgeIdx + 1], oddPng.data[rightEdgeIdx + 2]], [200, 100, 50]);
+  assert.deepEqual([oddPng.data[bottomEdgeIdx], oddPng.data[bottomEdgeIdx + 1], oddPng.data[bottomEdgeIdx + 2]], [200, 100, 50]);
+
+  // 5. Semi-transparent blend, oversized buffer view, and invalid dimensions safety
+  const semiData = new Uint8Array(8 * 8 * 4);
+  for (let i = 0; i < semiData.length; i += 4) {
+    semiData[i] = 20; semiData[i + 1] = 20; semiData[i + 2] = 20; semiData[i + 3] = 128;
+  }
+  const semiPng = PNG.sync.read(encodeFrameToPng({ width: 8, height: 8, data: semiData }));
+  assert.ok(semiPng.data[0] > 90 && semiPng.data[0] < 160);
+  const paddedBuf = new Uint8Array(8 * 8 * 4 + 64).fill(255);
+  assert.ok(encodeFrameToPng({ width: 8, height: 8, data: paddedBuf }) !== null);
+  assert.equal(encodeFrameToPng({ width: -4, height: 4, data: paddedBuf }), null);
+  assert.equal(encodeFrameToPng({ width: 16, height: 16, data: new Uint8Array(16) }), null);
 });

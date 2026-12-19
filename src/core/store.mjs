@@ -995,7 +995,7 @@ export class StickerStore {
         for (const entry of fs.readdirSync(this.batchesDir)) {
           const full = path.join(this.batchesDir, entry);
           try {
-            if (fs.statSync(full).isFile() && (/^(?:tag_batch_|sheet_).*\.(png|jpg|webp)$/i.test(entry) || entry.endsWith('.tmp'))) {
+            if (fs.statSync(full).isFile() && (/^(?:tag_batch_|tag_hero_|sheet_).*\.(png|jpg|webp)$/i.test(entry) || entry.endsWith('.tmp'))) {
               staleBatches.push(entry);
             }
           } catch {}

@@ -114,7 +114,7 @@ html, body {
 }
 .brand-copy { min-width: 0; }
 .brand-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.brand-title { margin: 0; font-size: 14px; font-weight: 750; letter-spacing: -0.25px; white-space: nowrap; }
+.brand-title { margin: 0; font-size: 14px; font-weight: 750; letter-spacing: -0.25px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .count-pill {
   font-size: 10.5px;
   font-weight: 700;
@@ -128,13 +128,19 @@ html, body {
 .brand-sub { font-size: 11px; color: var(--s-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .actions { display: flex; align-items: center; gap: 5px; flex: none; }
 
-@media (max-width: 500px) {
+@media (max-width: 560px) {
   .topbar { flex-wrap: wrap; row-gap: 7px; padding: 9px 12px 8px; }
   .brand { width: 100%; }
   .actions { width: 100%; }
   .actions #btnAddFiles { margin-left: auto; padding: 5px 11px; }
   .actions .icon-pill { width: 28px; height: 28px; }
   .actions .lang-pill { height: 28px; padding: 0 8px; }
+}
+@media (max-width: 360px) {
+  .actions { gap: 3px; flex-wrap: wrap; }
+  .actions .icon-pill { width: 26px; height: 26px; }
+  .actions .lang-pill { height: 26px; padding: 0 7px; font-size: 10.5px; }
+  .actions #btnAddFiles { padding: 4px 8px; font-size: 11.5px; }
 }
 
 /* Buttons & Pills */
@@ -148,6 +154,7 @@ html, body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   cursor: pointer;
   transition: transform 0.14s var(--spring), color 0.14s, border-color 0.14s, background 0.14s;
 }
@@ -222,6 +229,9 @@ body[data-surface="obsidian"] .btn-sparkle { background: #fffdf9; color: #111827
   top: calc(100% + 6px);
   right: 12px;
   width: 236px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 105px);
+  overflow-y: auto;
   padding: 10px;
   border-radius: 13px;
   background: var(--s-elev);
@@ -361,6 +371,9 @@ body[data-surface="glass"] .menu-popover { background: rgba(18, 22, 32, 0.88); }
   color: var(--s-fg);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
+body[data-surface="glass"] .tag-mode-btn.active {
+  background: rgba(255, 255, 255, 0.16);
+}
 .tag-mode-btn.active[data-tag-mode="precision"] { color: var(--s-accent); }
 
 .tag-precision-panel {
@@ -381,6 +394,9 @@ body[data-surface="glass"] .menu-popover { background: rgba(18, 22, 32, 0.88); }
   outline: none;
   transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
 }
+body[data-surface="glass"] .tag-hint-input {
+  background: rgba(15, 20, 30, 0.55);
+}
 .tag-hint-input:focus {
   border-color: var(--s-accent);
   background: var(--s-elev);
@@ -395,7 +411,7 @@ body[data-surface="glass"] .menu-popover { background: rgba(18, 22, 32, 0.88); }
 }
 
 .tag-banner-actions { display: flex; flex-wrap: wrap; gap: 5px; }
-.tag-banner-actions .btn { flex: 0 0 auto; justify-content: center; padding: 5px 10px; font-size: 11.5px; white-space: nowrap; }
+.tag-banner-actions .btn { flex: 0 0 auto; justify-content: center; padding: 5px 10px; font-size: 11.5px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .tag-banner-actions #btnAutoTag { flex: 1 1 130px; }
 .btn-sparkle.is-precision {
   background: linear-gradient(135deg, var(--s-accent), var(--s-accent-2));
@@ -733,7 +749,7 @@ body[data-surface="glass"] .field select,
 body[data-surface="glass"] .field textarea { background: rgba(255, 255, 255, 0.06); }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--s-accent); box-shadow: 0 0 0 3px var(--s-accent-soft); }
 
-.drawer-foot { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px 14px; border-top: 1px solid var(--s-border); }
+.drawer-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px; padding: 10px 16px 14px; border-top: 1px solid var(--s-border); }
 .drawer-foot-left { display: flex; align-items: center; gap: 6px; }
 .drawer-foot-right { display: flex; gap: 8px; }
 

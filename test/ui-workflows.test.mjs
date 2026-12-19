@@ -31,6 +31,9 @@ function createMockDom() {
         this.children.push(child);
         return child;
       },
+      get options() {
+        return this.children;
+      },
       focus() {},
       querySelectorAll() { return []; },
     };
@@ -41,9 +44,11 @@ function createMockDom() {
     'apiModel', 'apiBaseUrl', 'apiKeyInput', 'apiKeyField', 'apiEnvPill', 'apiKeySource',
     'apiModelList', 'apiModelHint', 'apiErrorBox', 'btnFetchModels', 'apiTagLang',
     'btnApiRun', 'btnApiStop', 'apiProgressWrap', 'apiProgressBar', 'apiProgressText', 'toast',
+    'apiDrawer', 'apiContextHint', 'tagContextHint', 'apiTokenBadge', 'apiModeNote', 'apiModeRow',
   ]) {
     makeEl(id);
   }
+  els.get('apiDrawer').setAttribute = () => {};
   return {
     els,
     doc: {
@@ -200,13 +205,34 @@ test('BYOK drawer ignores stale /models response after switching protocol and re
     els.get('apiModel').value = 'gemini-helium';
     state.stats.pendingTag = 1;
     drawer.setApiTagMode('precision');
-    assert.match(drawer.buildByokCliSnippet(), /--mode precision/);
+    els.get('apiContextHint').value = "Team O'Brien\nExtra";
+    assert.match(drawer.buildByokCliSnippet({ platform: 'linux' }), /--mode precision --context-hint 'Team O'\\''Brien Extra'/);
+    assert.match(drawer.buildByokCliSnippet({ platform: 'win32' }), /\$env:GEMINI_API_KEY='<your_key>';.*--mode precision --context-hint 'Team O''Brien Extra'/);
     await drawer.runExternalApiTagging();
 
     assert.equal(capturedTagArgs[0]?.mode, 'precision');
     assert.equal(capturedTagArgs[0]?.batchSize, 8);
     assert.equal(els.get('apiErrorBox').classList.contains('hidden'), false, 'error box must be visible on 0-match stop');
     assert.ok(els.get('apiErrorBox').textContent.length > 0, 'error box must explain why tagging stopped');
+
+    // 3. Hidden tagContextHint MUST NOT leak into BYOK drawer when main banner is in Fast mode, and DOES sync in Precision mode
+    const prevTagMode = state.tagMode;
+    try {
+      els.get('tagContextHint').value = 'Hidden Circle Draft';
+      state.tagMode = 'fast';
+      await drawer.openApiDrawer();
+      assert.equal(state.apiTagMode, 'fast');
+      assert.equal(els.get('apiContextHint').value, '', 'fast mode must not inherit hidden precision draft');
+
+      state.tagMode = 'precision';
+      await drawer.openApiDrawer();
+      assert.equal(state.apiTagMode, 'precision');
+      assert.equal(els.get('apiContextHint').value, 'Hidden Circle Draft');
+      drawer.closeApiDrawer();
+      assert.equal(els.get('apiContextHint').value, '', 'closing BYOK drawer clears apiContextHint');
+    } finally {
+      state.tagMode = prevTagMode;
+    }
   } finally {
     globalThis.document = prevDoc;
     state.apiProtocol = prevProto;

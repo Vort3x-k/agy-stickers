@@ -369,13 +369,11 @@ test('Gate 3: ephemeral context_hint & Anti-Anchoring Rule never persist to libr
     // Studio circle-hint onboarding: works cleanly blank and injects one-time context_hint when filled
     assert.doesNotMatch(UI_STRINGS.zh.autoTagPrompt(10), /context_hint=/);
     assert.match(UI_STRINGS.zh.autoTagPrompt(10), /mode="fast"/);
-    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞战队甲', 'precision'), /mode="precision"/);
-    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞战队甲', 'precision'), /context_hint="电竞战队甲"/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞战队甲', 'precision'), /prepare_tag_batch\(lang="zh", mode="precision", context_hint="电竞战队甲"\)/);
     assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞战队甲', 'precision'), /zoom_path/);
     assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞战队甲', 'precision'), /反锚点红线/);
     assert.doesNotMatch(UI_STRINGS.en.autoTagPrompt(10), /context_hint=/);
-    assert.match(UI_STRINGS.en.autoTagPrompt(10, 'esports', 'precision'), /mode="precision"/);
-    assert.match(UI_STRINGS.en.autoTagPrompt(10, 'esports', 'precision'), /context_hint="esports"/);
+    assert.match(UI_STRINGS.en.autoTagPrompt(10, 'esports', 'precision'), /prepare_tag_batch\(lang="en", mode="precision", context_hint="esports"\)/);
     assert.match(UI_STRINGS.zh.askAgentPrompt(10), /选填/);
     assert.match(UI_STRINGS.zh.askAgentPrompt(10, '二次元', 'precision'), /--mode precision/);
     assert.match(UI_STRINGS.zh.askAgentPrompt(10, '二次元', 'precision'), /--context-hint "二次元"/);
@@ -816,6 +814,53 @@ test('Gate 6: Fast vs Precision dual-mode prepare_tag_batch, HD GIF Hero PNG zoo
     assert.equal(applied.remaining_pending, 1);
     assert.equal(fs.existsSync(prepPrec.contact_sheet_path), false);
     assert.equal(fs.existsSync(gifItem.zoom_path), false);
+
+    // 4. Security & lifecycle hardening: external-path spoofing, short-prefix spoofing, non-temp file preservation, cross-batch isolation, and doctor --repair
+    const gifRaw2 = Buffer.alloc(1024 * 32);
+    const gw2 = new GifWriter(gifRaw2, 32, 24, { loop: 0 });
+    const pal2 = [0x000000, 0xfef08a, 0x10b981, 0x6366f1];
+    gw2.addFrame(0, 0, 32, 24, new Uint8Array(32 * 24).fill(0), { palette: pal2, delay: 8 });
+    for (let f = 1; f <= 3; f++) {
+      const px = new Uint8Array(32 * 24).fill(1);
+      for (let y = 4; y < 20; y++) for (let x = 4; x < 28; x++) px[y * 32 + x] = (x + y + f) % 2 === 0 ? 2 : 3;
+      gw2.addFrame(0, 0, 32, 24, px, { palette: pal2, delay: 12 });
+    }
+    const extraGif = store.addSticker({ name: 'second_gif', category: '日常反应', keywords: '', buffer: gifRaw2.subarray(0, gw2.end()), pendingTag: true }).sticker;
+    const prepBatchA = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'zh', mode: 'precision' }).structuredContent;
+    const prepBatchB = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'zh', mode: 'precision' }).structuredContent;
+    const heroA = prepBatchA.sheet_items.find((it) => it.id === extraGif.id).zoom_path;
+    const heroB = prepBatchB.sheet_items.find((it) => it.id === extraGif.id).zoom_path;
+    assert.notEqual(heroA, heroB);
+    const keepUserFile = path.join(store.batchesDir, 'keep_user_note.txt');
+    fs.writeFileSync(keepUserFile, 'keep me', 'utf8');
+
+    // Spoofed external path with same basename MUST NOT delete real heroA in batchesDir
+    const outsideSpoof = path.join(tmp, path.basename(prepBatchA.contact_sheet_path));
+    invokeFresh('apply_tag_batch', { items: [], cleanup_sheet_path: outsideSpoof });
+    assert.equal(fs.existsSync(heroA), true);
+
+    // Spoofed short-prefix batch name MUST NOT delete heroA or heroB
+    const tsOnly = path.basename(prepBatchA.contact_sheet_path).match(/^tag_batch_(\d+)_/)[1];
+    invokeFresh('apply_tag_batch', { items: [], cleanup_sheet_path: path.join(store.batchesDir, `tag_batch_${tsOnly}.png`) });
+    assert.equal(fs.existsSync(heroA), true);
+    assert.equal(fs.existsSync(heroB), true);
+
+    // Non-batch file in batchesDir MUST NEVER be deleted via cleanup_sheet_path
+    invokeFresh('apply_tag_batch', { items: [], cleanup_sheet_path: keepUserFile });
+    assert.equal(fs.existsSync(keepUserFile), true);
+
+    // Cleaning batch A removes heroA while keeping batch B's heroB intact
+    invokeFresh('apply_tag_batch', { items: [], cleanup_sheet_path: prepBatchA.contact_sheet_path });
+    assert.equal(fs.existsSync(heroA), false);
+    assert.equal(fs.existsSync(heroB), true);
+
+    // doctor() detects orphaned tag_hero_*.png and doctor({ repair: true }) cleans them up while preserving keepUserFile
+    const diagBefore = store.doctor({ repair: false });
+    assert.equal(diagBefore.healthy, false);
+    assert.equal(diagBefore.issues.staleBatches.includes(path.basename(heroB)), true);
+    store.doctor({ repair: true });
+    assert.equal(fs.existsSync(heroB), false);
+    assert.equal(fs.existsSync(keepUserFile), true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

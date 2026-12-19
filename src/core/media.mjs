@@ -421,7 +421,7 @@ function drawBitmapText(png, dst32, text, x0, y0, scale, r, g, b) {
   }
 }
 
-function blitFittedFrame(png, frame, boxX, boxY, boxW, boxH) {
+function blitFittedFrame(png, frame, boxX, boxY, boxW, boxH, { exactFit = false } = {}) {
   if (!frame || !frame.width || !frame.height) return;
   const fw = frame.width;
   const fh = frame.height;
@@ -429,11 +429,22 @@ function blitFittedFrame(png, frame, boxX, boxY, boxW, boxH) {
   const dst = png.data;
   const pw = png.width;
 
-  const scale = Math.min(boxW / fw, boxH / fh);
-  const dw = Math.max(1, Math.round(fw * scale));
-  const dh = Math.max(1, Math.round(fh * scale));
-  const ox = boxX + Math.floor((boxW - dw) / 2);
-  const oy = boxY + Math.floor((boxH - dh) / 2);
+  let dw;
+  let dh;
+  let ox;
+  let oy;
+  if (exactFit) {
+    dw = Math.max(1, boxW);
+    dh = Math.max(1, boxH);
+    ox = boxX;
+    oy = boxY;
+  } else {
+    const scale = Math.min(boxW / fw, boxH / fh);
+    dw = Math.max(1, Math.round(fw * scale));
+    dh = Math.max(1, Math.round(fh * scale));
+    ox = boxX + Math.floor((boxW - dw) / 2);
+    oy = boxY + Math.floor((boxH - dh) / 2);
+  }
 
   // Precompute horizontal sampling indices & weights once per frame
   const x0LUT = new Int32Array(dw);
@@ -673,9 +684,13 @@ function drawFilmSlot(png, dst32, fr, fi, sx, sy, slotW, slotH, opts) {
  * Never upscales; caps the longest edge at maxEdge (default 1024px) to protect memory/disk.
  */
 export function encodeFrameToPng(frame, { maxEdge = 1024 } = {}) {
-  if (!frame || !frame.width || !frame.height || !frame.data) return null;
+  if (!frame || !frame.data) return null;
   const fw = frame.width;
   const fh = frame.height;
+  if (!Number.isInteger(fw) || !Number.isInteger(fh) || fw <= 0 || fh <= 0 || fw * fh > 16_000_000) return null;
+  const expectedBytes = fw * fh * 4;
+  const src = frame.data;
+  if (src.length < expectedBytes) return null;
   const limit = Math.max(64, Number(maxEdge) || 1024);
   const longest = Math.max(fw, fh);
   const scale = longest > limit ? limit / longest : 1;
@@ -688,9 +703,8 @@ export function encodeFrameToPng(frame, { maxEdge = 1024 } = {}) {
       ? new Uint32Array(png.data.buffer, png.data.byteOffset, png.data.byteLength >> 2)
       : null;
 
-  const src = frame.data;
   let hasAlpha = false;
-  for (let i = 3; i < src.length; i += 4) {
+  for (let i = 3; i < expectedBytes; i += 4) {
     if (src[i] < 255) {
       hasAlpha = true;
       break;
@@ -703,9 +717,9 @@ export function encodeFrameToPng(frame, { maxEdge = 1024 } = {}) {
   if (outW === fw && outH === fh) {
     const dst = png.data;
     if (!hasAlpha) {
-      dst.set(src);
+      dst.set(src.length === expectedBytes ? src : src.subarray(0, expectedBytes));
     } else {
-      for (let i = 0; i < src.length; i += 4) {
+      for (let i = 0; i < expectedBytes; i += 4) {
         const a = src[i + 3];
         if (a === 255) {
           dst[i] = src[i];
@@ -722,7 +736,7 @@ export function encodeFrameToPng(frame, { maxEdge = 1024 } = {}) {
       }
     }
   } else {
-    blitFittedFrame(png, frame, 0, 0, outW, outH);
+    blitFittedFrame(png, frame, 0, 0, outW, outH, { exactFit: true });
   }
 
   return PNG.sync.write(png, { colorType: 2, inputHasAlpha: true, filterType: 4, deflateLevel: 6 });

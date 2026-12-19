@@ -20,10 +20,20 @@ function parseKeySourceValue(val) {
 }
 
 const shQuote = (val) => "'" + String(val || '').replace(/'/g, "'\\''") + "'";
+const psQuote = (val) => "'" + String(val || '').replace(/'/g, "''") + "'";
+const isWindowsClient = () =>
+  typeof navigator !== 'undefined' && /Win/i.test(String(navigator?.platform || navigator?.userAgent || ''));
+const cleanHintText = (raw) =>
+  String(raw ?? '')
+    .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
 
 export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   let modelsReqSeq = 0;
   let modelsAbortController = null;
+  let drawerOpenSeq = 0;
 
   function getByokForm() {
     const proto = state.apiProtocol;
@@ -38,11 +48,12 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
       apiKey: keySource === 'manual' ? $('apiKeyInput').value.trim() : '',
       model: $('apiModel').value.trim(),
       lang: $('apiTagLang').value || activeLang(),
-      contextHint: ($('apiContextHint')?.value || '').trim(),
+      contextHint: cleanHintText($('apiContextHint')?.value || ''),
     };
   }
 
   function setApiTagMode(nextMode) {
+    if (state.apiRunning) return;
     state.apiTagMode = nextMode === 'precision' ? 'precision' : 'fast';
     const row = $('apiModeRow');
     if (row) {
@@ -51,6 +62,15 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
       }
     }
     updateApiDrawerUi();
+  }
+
+  function setByokControlsLocked(locked) {
+    const modeRow = $('apiModeRow');
+    if (modeRow) {
+      for (const b of modeRow.querySelectorAll('.chip')) b.disabled = Boolean(locked);
+    }
+    const hintInput = $('apiContextHint');
+    if (hintInput) hintInput.disabled = Boolean(locked);
   }
 
   function setApiProtocolChips(proto) {
@@ -250,18 +270,22 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   }
 
   async function openApiDrawer() {
+    const openSeq = ++drawerOpenSeq;
     closeMenus();
     invalidateModelFetch();
     try {
       const sc = await callTool('ui_byok_env');
+      if (openSeq !== drawerOpenSeq) return;
       if (sc) state.byokEnv = { ...state.byokEnv, ...sc };
-    } catch {}
+    } catch {
+      if (openSeq !== drawerOpenSeq) return;
+    }
     $('apiTagLang').value = activeLang();
     $('apiKeyInput').value = '';
     state.apiTagMode = state.tagMode === 'precision' ? 'precision' : 'fast';
     const apiHintEl = $('apiContextHint');
-    if (apiHintEl && !apiHintEl.value.trim()) {
-      apiHintEl.value = ($('tagContextHint')?.value || '').trim();
+    if (apiHintEl) {
+      apiHintEl.value = state.tagMode === 'precision' ? cleanHintText($('tagContextHint')?.value || '') : '';
     }
     rebuildApiKeySourceOptions();
     if (!$('apiBaseUrl').value.trim()) $('apiBaseUrl').value = PROTOCOL_DEFAULTS[state.apiProtocol];
@@ -275,6 +299,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   }
 
   function closeApiDrawer() {
+    drawerOpenSeq++;
     invalidateModelFetch();
     $('apiKeyInput').value = '';
     const apiHintEl = $('apiContextHint');
@@ -283,22 +308,31 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     setDrawerOpen('apiDrawer', false);
   }
 
-  function buildByokCliSnippet() {
+  function buildByokCliSnippet({ platform } = {}) {
     const { proto, keySource, envKeyName, tagMode, baseUrl, model, lang, contextHint } = getByokForm();
     const m = model || '<your-vision-model>';
+    const isWin = platform ? /^win/i.test(platform) : isWindowsClient();
+    const q = isWin ? psQuote : shQuote;
     const modeArg = tagMode === 'precision' ? ' --mode precision' : '';
-    const hintArg = contextHint ? ` --context-hint ${shQuote(contextHint)}` : '';
+    const hintArg = contextHint ? ` --context-hint ${q(contextHint)}` : '';
     if (keySource === 'none') {
-      return `node dist/cli.mjs auto-tag --provider openai --no-key --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}${modeArg}${hintArg}`;
+      return `node dist/cli.mjs auto-tag --provider openai --no-key --base-url ${q(baseUrl)} --model ${q(m)} --lang ${q(lang)}${modeArg}${hintArg}`;
     }
     if (keySource === 'env' && envKeyName) {
-      return `node dist/cli.mjs auto-tag --provider ${shQuote(proto)} --env-key ${shQuote(envKeyName)} --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}${modeArg}${hintArg}`;
+      return `node dist/cli.mjs auto-tag --provider ${q(proto)} --env-key ${q(envKeyName)} --base-url ${q(baseUrl)} --model ${q(m)} --lang ${q(lang)}${modeArg}${hintArg}`;
     }
     if (proto === 'gemini') {
-      const basePrefix = baseUrl !== PROTOCOL_DEFAULTS.gemini ? `GEMINI_BASE_URL=${shQuote(baseUrl)} ` : '';
-      return `${basePrefix}GEMINI_API_KEY=<your_key> node dist/cli.mjs auto-tag --provider gemini --model ${shQuote(m)} --lang ${shQuote(lang)}${modeArg}${hintArg}`;
+      const baseArg = baseUrl !== PROTOCOL_DEFAULTS.gemini ? ` --base-url ${q(baseUrl)}` : '';
+      if (isWin) {
+        return `$env:GEMINI_API_KEY='<your_key>'; node dist/cli.mjs auto-tag --provider gemini${baseArg} --model ${q(m)} --lang ${q(lang)}${modeArg}${hintArg}`;
+      }
+      const basePrefix = baseUrl !== PROTOCOL_DEFAULTS.gemini ? `GEMINI_BASE_URL=${q(baseUrl)} ` : '';
+      return `${basePrefix}GEMINI_API_KEY=<your_key> node dist/cli.mjs auto-tag --provider gemini --model ${q(m)} --lang ${q(lang)}${modeArg}${hintArg}`;
     }
-    return `OPENAI_API_KEY=<your_key> OPENAI_BASE_URL=${shQuote(baseUrl)} node dist/cli.mjs auto-tag --provider openai --model ${shQuote(m)} --lang ${shQuote(lang)}${modeArg}${hintArg}`;
+    if (isWin) {
+      return `$env:OPENAI_API_KEY='<your_key>'; node dist/cli.mjs auto-tag --provider openai --base-url ${q(baseUrl)} --model ${q(m)} --lang ${q(lang)}${modeArg}${hintArg}`;
+    }
+    return `OPENAI_API_KEY=<your_key> OPENAI_BASE_URL=${q(baseUrl)} node dist/cli.mjs auto-tag --provider openai --model ${q(m)} --lang ${q(lang)}${modeArg}${hintArg}`;
   }
 
   async function runExternalApiTagging() {
@@ -315,6 +349,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     setApiError();
     state.apiRunning = true;
     state.apiAbort = false;
+    setByokControlsLocked(true);
     $('btnApiRun').disabled = true;
     $('btnApiRun').textContent = L.btnApiRunning;
     $('btnApiStop').classList.remove('hidden');
@@ -399,6 +434,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
       state.apiRunning = false;
       state.apiAbort = false;
       state.apiAbortController = null;
+      setByokControlsLocked(false);
       $('btnApiRun').disabled = false;
       const curL = t();
       $('btnApiRun').textContent = state.apiTagMode === 'precision' ? curL.btnApiRunPrecision : curL.btnApiRun;

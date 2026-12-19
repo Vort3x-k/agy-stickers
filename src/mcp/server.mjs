@@ -51,7 +51,11 @@ import {
   sanitizeErrorSnippet,
 } from '../core/vlm.mjs';
 import { APP_VERSION } from '../core/version.mjs';
-import { isMainEntry } from '../core/runtime.mjs';
+import { isMainEntry, samePath } from '../core/runtime.mjs';
+
+const BATCH_TEMP_FILE_RE = /^tag_(?:batch|hero)_[a-z0-9_]+\.png$/i;
+const BATCH_SHEET_FILE_RE = /^tag_batch_[a-z0-9_]+\.png$/i;
+const BATCH_SHEET_STAMP_RE = /^tag_batch_(\d+_[a-f0-9]{6})\.png$/i;
 
 export const APP_URI = 'ui://agy-stickers/studio.html';
 export const APP_MIME = 'text/html;profile=mcp-app';
@@ -313,10 +317,35 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
     try {
       const now = Date.now();
       for (const name of fs.readdirSync(store.batchesDir)) {
+        if (!BATCH_TEMP_FILE_RE.test(name)) continue;
         const fp = path.join(store.batchesDir, name);
-        if (now - fs.statSync(fp).mtimeMs > 24 * 60 * 60 * 1000) fs.unlinkSync(fp);
+        try {
+          const st = fs.lstatSync(fp);
+          if (st.isFile() && now - st.mtimeMs > 24 * 60 * 60 * 1000) fs.unlinkSync(fp);
+        } catch {}
       }
     } catch {}
+  }
+
+  function isDirectBatchTempFile(absTarget, pattern = BATCH_TEMP_FILE_RE) {
+    if (!samePath(path.dirname(absTarget), store.batchesDir)) return false;
+    if (!pattern.test(path.basename(absTarget))) return false;
+    try {
+      return fs.lstatSync(absTarget).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  function safeUnlinkInBatches(targetPath, pattern = BATCH_TEMP_FILE_RE) {
+    const absTarget = path.resolve(String(targetPath || ''));
+    if (!isDirectBatchTempFile(absTarget, pattern)) return false;
+    try {
+      fs.unlinkSync(absTarget);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function resolveEffectiveLang(explicit) {
@@ -534,7 +563,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
       case 'prepare_tag_batch': {
         cleanupOldBatches();
-        const size = Math.max(1, Math.min(16, Number(args.batch_size) || 16));
+        const rawSize = Number(args.batch_size);
+        const size = Number.isFinite(rawSize) && rawSize >= 1 ? Math.max(1, Math.min(16, Math.floor(rawSize))) : 16;
         const targetLang = resolveEffectiveLang(args.lang);
         const tagMode = normalizeTagMode(args.mode);
         const isPrecision = tagMode === 'precision';
@@ -563,24 +593,27 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         const heroPaths = [];
         if (isPrecision) {
           for (const it of sheetItems) {
-            if (it.decoded?.animated && it.heroFrame) {
-              const heroPng = encodeFrameToPng(it.heroFrame, { maxEdge: 1024 });
-              if (heroPng) {
-                const heroPath = path.join(store.batchesDir, `tag_hero_${batchStamp}_c${it.cellNumber}.png`);
-                fs.writeFileSync(heroPath, heroPng);
-                it.zoomPath = heroPath;
-                heroPaths.push(heroPath);
-                continue;
-              }
+            if ((it.decoded?.animated || it.decoded?.ext === 'gif') && it.heroFrame) {
+              try {
+                const heroPng = encodeFrameToPng(it.heroFrame, { maxEdge: 1024 });
+                if (heroPng) {
+                  const heroPath = path.join(store.batchesDir, `tag_hero_${batchStamp}_c${it.cellNumber}.png`);
+                  fs.writeFileSync(heroPath, heroPng);
+                  it.zoomPath = heroPath;
+                  heroPaths.push(heroPath);
+                  continue;
+                }
+              } catch {}
             }
             it.zoomPath = it.mediaPath;
           }
           if (sheetPath && heroPaths.length > 0) {
-            if (batchHeroArtifacts.size >= 64) {
+            const artifactKey = path.basename(sheetPath).toLowerCase();
+            if (batchHeroArtifacts.size >= 64 && !batchHeroArtifacts.has(artifactKey)) {
               const firstKey = batchHeroArtifacts.keys().next().value;
               if (firstKey !== undefined) batchHeroArtifacts.delete(firstKey);
             }
-            batchHeroArtifacts.set(path.resolve(sheetPath), heroPaths);
+            batchHeroArtifacts.set(artifactKey, heroPaths);
           }
         }
 
@@ -633,8 +666,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
             allowed_categories: allowedCategoriesForPrompt(targetLang),
             next_step:
               targetLang === 'zh'
-                ? `请先用 read_file 查看 contact_sheet_path（推荐轻量视觉档位，兼顾准度与配额）。粉色「GIF 1>2>3」/「GIF 1>2」格内金色边框大图（上方或左侧）是相邻 F1>F2>F3 连帧的高清主帧放大，整格同属 1 张动图禁数成多物体，兼读大主帧五官细节与连帧动作/字幕演变。认人/认角色优先：画面出现可辨识的真实人物（明星/歌手/爱豆/主播/选手）、动漫或游戏角色、虚拟主播、影视剧名场面或热梗原型时，务必识别并将准确姓名/角色名/作品名写入 name 或 keywords（即使画面已有台词字幕或已认出剧名，也绝不只抄字，必补具体人物/角色名与出处）；真人选手/爱豆/影视配角撞脸时，若无法同时确认脸部特征与队服/剧集/台词证据，宁可只写战队或作品名+外貌动作，严禁把同队或撞脸人物张冠李戴硬写成另一人，也绝不把虚拟主播误认成其他动漫角色。${modeRuleZh} keywords 对知名热梗务必补入 2~4 个聊天常用接梗台词/触发词。双边界 lore 与安全阀：仅高置信知名梗填选填 lore（≤18字且禁忌前置，普通图必留空）；仇恨极端/种族歧视/地域黑/恶性人身攻击标 risk="high"（自动 manual_only），粉黑反讽/强阴阳或已高度解构的体育恶搞梗标 risk="edgy"（自动 dampen 且 lore 以“禁主动仅接梗；”开头，用户主动抛梗时可接招）。${hintNoteZh}最后调用 apply_tag_batch 一次性保存并清理临时拼图${isPrecision ? '与全部临时高清关键帧' : ''}。`
-                : `Inspect contact_sheet_path with read_file (prefer a lightweight vision tier to balance accuracy and quota). Pink "GIF 1>2>3" / "GIF 1>2" cells show a gold-bordered enlarged Hero keyframe (top or left) beside the chronological F1>F2>F3 strip—all ONE animated sticker (never count multiples); use the Hero frame for crisp faces/text and the strip for motion/caption changes. Identity-first: whenever a cell depicts a recognizable real person (celebrity/idol/streamer/athlete/pro), anime/game character, VTuber, film/TV scene, or known meme, put their accurate name/character/source in name or keywords (do NOT merely copy on-screen captions or stop at only the show name—include the specific character/actor/figure too); when live-action players/idols/actors look similar without matching face + jersey/show/quote proof, prefer team/show + objective appearance rather than misattributing a teammate or lookalike, and NEVER misidentify a VTuber as another anime character. ${modeRuleEn} For known memes, include 2-4 real chat catchphrases/trigger words in keywords. Dual-boundary lore & safety valve: optional lore <=35 chars with boundary FIRST (omit for ordinary memes); mark hate speech/racism/extremist/regional-hate/personal-attack risk="high" (auto manual_only) and fandom irony or widely deconstructed dark/sports parody memes risk="edgy" (auto dampen, start lore with "mirror-only;"). ${hintNoteEn} Save via apply_tag_batch with cleanup_sheet_path.`,
+                ? `请先用 read_file 查看 contact_sheet_path（推荐轻量视觉档位，兼顾准度与配额）。粉色「GIF 1>2>3」/「GIF 1>2」格内金色边框大图（上方或左侧）是相邻 F1>F2>F3 连帧的高清主帧放大，整格同属 1 张动图禁数成多物体，兼读大主帧五官细节与连帧动作/字幕演变。认人/认角色优先：画面出现可辨识的真实人物（明星/歌手/爱豆/主播/选手）、动漫或游戏角色、虚拟主播、影视剧名场面或热梗原型时，务必识别并将准确姓名/角色名/作品名写入 name 或 keywords（即使画面已有台词字幕或已认出剧名，也绝不只抄字，必补具体人物/角色名与出处）；真人选手/爱豆/影视配角撞脸时，若无法同时确认脸部特征与队服/剧集/台词证据，宁可只写战队或作品名+外貌动作，严禁把同队或撞脸人物张冠李戴硬写成另一人，也绝不把虚拟主播误认成其他动漫角色。${modeRuleZh} keywords 对知名热梗务必补入 2~4 个聊天常用接梗台词/触发词。双边界 lore 与安全阀：仅高置信知名梗填选填 lore（≤18字且禁忌前置，普通图必留空）；仇恨极端/种族歧视/地域黑/恶性人身攻击标 risk="high"（自动 manual_only），粉黑反讽/强阴阳或已高度解构的体育恶搞梗标 risk="edgy"（自动 dampen 且 lore 以“禁主动仅接梗；”开头，用户主动抛梗时可接招）。${hintNoteZh}最后调用 apply_tag_batch（传入 cleanup_sheet_path）一次性保存并清理临时拼图${isPrecision ? '与全部临时高清关键帧' : ''}。`
+                : `Inspect contact_sheet_path with read_file (prefer a lightweight vision tier to balance accuracy and quota). Pink "GIF 1>2>3" / "GIF 1>2" cells show a gold-bordered enlarged Hero keyframe (top or left) beside the chronological F1>F2>F3 strip—all ONE animated sticker (never count multiples); use the Hero frame for crisp faces/text and the strip for motion/caption changes. Identity-first: whenever a cell depicts a recognizable real person (celebrity/idol/streamer/athlete/pro), anime/game character, VTuber, film/TV scene, or known meme, put their accurate name/character/source in name or keywords (do NOT merely copy on-screen captions or stop at only the show name—include the specific character/actor/figure too); when live-action players/idols/actors look similar without matching face + jersey/show/quote proof, prefer team/show + objective appearance rather than misattributing a teammate or lookalike, and NEVER misidentify a VTuber as another anime character. ${modeRuleEn} For known memes, include 2-4 real chat catchphrases/trigger words in keywords. Dual-boundary lore & safety valve: optional lore <=35 chars with boundary FIRST (omit for ordinary memes); mark hate speech/racism/extremist/regional-hate/personal-attack risk="high" (auto manual_only) and fandom irony or widely deconstructed dark/sports parody memes risk="edgy" (auto dampen, start lore with "mirror-only;"). ${hintNoteEn} Save via apply_tag_batch with cleanup_sheet_path${isPrecision ? ' to clean up the sheet and all temporary HD Hero PNGs' : ''}.`,
           },
           true,
         );
@@ -646,32 +679,30 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           onlyPending: true,
           expectedUpdatedAt: preparedSnapshots,
         });
-        const safeUnlinkInBatches = (targetPath) => {
-          const absTarget = path.resolve(String(targetPath || ''));
-          const relTarget = path.relative(store.batchesDir, absTarget);
-          if (relTarget && !relTarget.startsWith('..') && !path.isAbsolute(relTarget) && fs.existsSync(absTarget)) {
-            try { fs.unlinkSync(absTarget); } catch {}
-          }
-        };
         if (args.cleanup_sheet_path) {
           const abs = path.resolve(String(args.cleanup_sheet_path));
-          safeUnlinkInBatches(abs);
-          const linkedHeroes = batchHeroArtifacts.get(abs);
-          if (linkedHeroes) {
-            for (const hp of linkedHeroes) safeUnlinkInBatches(hp);
-            batchHeroArtifacts.delete(abs);
-          }
-          // Process-restart fallback: remove any hero PNGs matching the same batch stamp
-          const stampMatch = path.basename(abs).match(/^tag_batch_([a-z0-9_]+)\.png$/i);
-          if (stampMatch && fs.existsSync(store.batchesDir)) {
-            const heroPrefix = `tag_hero_${stampMatch[1]}_`;
-            try {
-              for (const f of fs.readdirSync(store.batchesDir)) {
-                if (f.startsWith(heroPrefix) && f.endsWith('.png')) {
-                  safeUnlinkInBatches(path.join(store.batchesDir, f));
+          const baseName = path.basename(abs);
+          // Only act on direct children of store.batchesDir matching tag_batch_*.png (blocks traversal, junctions, and external-path spoofing)
+          if (samePath(path.dirname(abs), store.batchesDir) && BATCH_SHEET_FILE_RE.test(baseName)) {
+            safeUnlinkInBatches(abs, BATCH_SHEET_FILE_RE);
+            const artifactKey = baseName.toLowerCase();
+            const linkedHeroes = batchHeroArtifacts.get(artifactKey);
+            if (linkedHeroes) {
+              for (const hp of linkedHeroes) safeUnlinkInBatches(hp, BATCH_TEMP_FILE_RE);
+              batchHeroArtifacts.delete(artifactKey);
+            }
+            // Process-restart fallback: require the full timestamp+6hex batch stamp so short prefixes cannot delete sibling batches
+            const stampMatch = baseName.match(BATCH_SHEET_STAMP_RE);
+            if (stampMatch && fs.existsSync(store.batchesDir)) {
+              const heroPrefix = `tag_hero_${stampMatch[1]}_`;
+              try {
+                for (const f of fs.readdirSync(store.batchesDir)) {
+                  if (f.startsWith(heroPrefix) && f.endsWith('.png')) {
+                    safeUnlinkInBatches(path.join(store.batchesDir, f), BATCH_TEMP_FILE_RE);
+                  }
                 }
-              }
-            } catch {}
+              } catch {}
+            }
           }
         }
         const remaining = store.stats().pendingTag;
@@ -679,8 +710,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           batchHeroArtifacts.clear();
           try {
             for (const f of fs.readdirSync(store.batchesDir)) {
-              if (/^tag_(?:batch|hero)_[a-z0-9_]+\.png$/i.test(f)) {
-                try { fs.unlinkSync(path.join(store.batchesDir, f)); } catch {}
+              if (BATCH_TEMP_FILE_RE.test(f)) {
+                safeUnlinkInBatches(path.join(store.batchesDir, f), BATCH_TEMP_FILE_RE);
               }
             }
           } catch {}

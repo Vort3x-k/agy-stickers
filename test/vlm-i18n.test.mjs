@@ -862,6 +862,97 @@ test('BYOK precision mode defaults to 8-in-1 larger HD cells (480px) and Gemini 
     const sheetPng = PNG.sync.read(Buffer.from(imgB64, 'base64'));
     // 4 cols × 480px cell + 5 × 16px pad = 2000px (vs 1680px in fast 400px mode)
     assert.equal(sheetPng.width, 2000);
+
+    // Batch-size integer & invalid boundary normalization
+    assert.equal(resolveByokConfig({ provider: 'gemini', apiKey: 'k', model: 'm', mode: 'precision', batchSize: 3.7 }).batchSize, 3);
+    assert.equal(resolveByokConfig({ provider: 'gemini', apiKey: 'k', model: 'm', mode: 'precision', batchSize: 0 }).batchSize, 8);
+    assert.equal(resolveByokConfig({ provider: 'gemini', apiKey: 'k', model: 'm', mode: 'precision', batchSize: -5 }).batchSize, 8);
+    assert.equal(resolveByokConfig({ provider: 'gemini', apiKey: 'k', model: 'm', mode: 'precision', batchSize: true }).batchSize, 8);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Gemini precision MEDIUM 400 degrades to LOW without poisoning Fast mode, and CLI auto-tag rejects invalid --mode / --batch-size', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-med-low-'));
+  try {
+    const store = new StickerStore(tmp);
+    const [s1, s2] = store.addStickersBatch([
+      { name: 'm1', buffer: makePng([180, 40, 40]), pendingTag: true },
+      { name: 'm2', buffer: makePng([40, 180, 40]), pendingTag: true },
+    ]).added;
+
+    const sentLevels = [];
+    const mockFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const lvl = body.generationConfig?.thinkingConfig?.thinkingLevel ?? null;
+      sentLevels.push(lvl);
+      if (lvl === 'MEDIUM') {
+        return { ok: false, status: 400, async text() { return 'Invalid thinkingLevel: MEDIUM is not supported on this model'; } };
+      }
+      const promptText = body.contents[0].parts[0].text;
+      const ids = Array.from(promptText.matchAll(/id="(stk_[a-f0-9]+)"/g), (m) => m[1]);
+      return {
+        ok: true,
+        async text() {
+          return JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: JSON.stringify(ids.map((id) => ({ id, name: `OK_${id.slice(-4)}`, category: 'Daily', keywords: 'ok test' }))) },
+                  ],
+                },
+              },
+            ],
+            usageMetadata: { promptTokenCount: 500, candidatesTokenCount: 60, totalTokenCount: 560 },
+          });
+        },
+      };
+    };
+
+    // 1. Precision batch on LOW/HIGH-only model tries MEDIUM -> 400 -> degrades gracefully to LOW (NOT dropping thinkingConfig)
+    const r1 = await runByokTagBatch(store, {
+      provider: 'gemini',
+      apiKey: 'example-key',
+      baseUrl: 'https://med-fallback.example/v1beta',
+      model: 'gemini-3-pro-only-low-high',
+      mode: 'precision',
+      batchSize: 1,
+      lang: 'en',
+      fetchImpl: mockFetch,
+    });
+    assert.equal(r1.updated, 1);
+    assert.deepEqual(sentLevels, ['MEDIUM', 'LOW']);
+
+    // 2. Subsequent Fast batch on the SAME model MUST still send thinkingLevel: LOW (cache not poisoned!)
+    const r2 = await runByokTagBatch(store, {
+      provider: 'gemini',
+      apiKey: 'example-key',
+      baseUrl: 'https://med-fallback.example/v1beta',
+      model: 'gemini-3-pro-only-low-high',
+      mode: 'fast',
+      batchSize: 1,
+      lang: 'en',
+      fetchImpl: mockFetch,
+    });
+    assert.equal(r2.updated, 1);
+    assert.deepEqual(sentLevels, ['MEDIUM', 'LOW', 'LOW']);
+
+    // 3. CLI auto-tag rejects typo --mode and missing/non-integer --batch-size instead of silently burning 16x tokens
+    const cliPath = path.join(ROOT, 'src', 'cli.mjs');
+    assert.throws(
+      () => execFileSync(process.execPath, [cliPath, 'auto-tag', '--data-dir', tmp, '--mode', 'precison'], { stdio: 'pipe' }),
+      /Invalid --mode value/,
+    );
+    assert.throws(
+      () => execFileSync(process.execPath, [cliPath, 'auto-tag', '--data-dir', tmp, '--batch-size'], { stdio: 'pipe' }),
+      /Invalid --batch-size value/,
+    );
+    assert.throws(
+      () => execFileSync(process.execPath, [cliPath, 'auto-tag', '--data-dir', tmp, '--batch-size', '2.5'], { stdio: 'pipe' }),
+      /Invalid --batch-size value/,
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -103,6 +103,15 @@ async function refreshLibrary({ silent = false } = {}) {
 const byokDrawer = createByokDrawer({ callTool, refreshLibrary, closeMenus });
 const dropUploader = createDropUploader({ callTool, refreshLibrary });
 
+function clearAutoTagCopyState() {
+  clearTimeout(state.autoTagPulseTimer);
+  state.autoTagPulseTimer = null;
+  const autoBtn = $('btnAutoTag');
+  if (autoBtn) autoBtn.classList.remove('is-copied');
+  const guide = $('autoTagGuide');
+  if (guide) guide.classList.add('hidden');
+}
+
 function syncTagModeUi() {
   const L = t();
   const pending = state.stats.pendingTag || 0;
@@ -112,7 +121,9 @@ function syncTagModeUi() {
   const grp = $('tagModeGroup');
   if (grp) {
     for (const b of grp.querySelectorAll('.tag-mode-btn')) {
-      b.classList.toggle('active', b.dataset.tagMode === (isPrec ? 'precision' : 'fast'));
+      const active = b.dataset.tagMode === (isPrec ? 'precision' : 'fast');
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
   }
   const panel = $('tagPrecisionPanel');
@@ -341,7 +352,7 @@ function renderAll() {
     banner.classList.remove('hidden');
   } else {
     banner.classList.add('hidden');
-    $('autoTagGuide').classList.add('hidden');
+    clearAutoTagCopyState();
     state.tagMode = 'fast';
     const hintInput = $('tagContextHint');
     if (hintInput) hintInput.value = '';
@@ -813,7 +824,7 @@ function bindEvents() {
   $('btnApiStop').onclick = byokDrawer.abortActiveApiTagging;
   $('btnApiAskAgent').onclick = () => {
     const L = t();
-    const hint = ($('apiContextHint')?.value || $('tagContextHint')?.value || '').trim();
+    const hint = ($('apiContextHint')?.value || '').trim();
     const mode = state.apiTagMode || 'fast';
     byokDrawer.closeApiDrawer();
     sendOrCopyPrompt(L.askAgentPrompt(state.stats.pendingTag || 1, hint, mode), {
@@ -883,11 +894,17 @@ function bindEvents() {
 
   for (const b of $('tagModeGroup').querySelectorAll('.tag-mode-btn')) {
     b.onclick = () => {
-      state.tagMode = b.dataset.tagMode === 'precision' ? 'precision' : 'fast';
+      const next = b.dataset.tagMode === 'precision' ? 'precision' : 'fast';
+      if (state.tagMode !== next) clearAutoTagCopyState();
+      state.tagMode = next;
       syncTagModeUi();
       if (state.tagMode === 'precision') $('tagContextHint')?.focus();
     };
   }
+  $('tagContextHint')?.addEventListener('input', () => {
+    clearAutoTagCopyState();
+    syncTagModeUi();
+  });
 
   function pulseAutoTagButton(label) {
     const btn = $('btnAutoTag');

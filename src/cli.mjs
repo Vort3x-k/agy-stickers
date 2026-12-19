@@ -66,7 +66,7 @@ Usage:
   node dist/cli.mjs import-folder <folder> [--data-dir <dir>]
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
-  node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--mode fast|precision] [--lang en|zh] [--context-hint "<hint>"]
+  node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--mode fast|precision] [--batch-size <1-16>] [--lang en|zh] [--context-hint "<hint>"]
   node dist/cli.mjs doctor [--repair] [--data-dir <dir>]
   node dist/cli.mjs stats [--data-dir <dir>]
 `,
@@ -122,7 +122,7 @@ Usage:
   node dist/cli.mjs import-folder <folder> [--data-dir <dir>]
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
-  node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--mode fast|precision] [--lang en|zh] [--context-hint "<hint>"]
+  node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--mode fast|precision] [--batch-size <1-16>] [--lang en|zh] [--context-hint "<hint>"]
   node dist/cli.mjs doctor [--repair] [--data-dir <dir>]
   node dist/cli.mjs stats [--data-dir <dir>]
 `,
@@ -743,6 +743,29 @@ async function main() {
   }
   if (cmd === 'export-pack') return printJson(exportStickerPack(store, { outPath: flags.out }));
   if (cmd === 'auto-tag') {
+    let tagMode = 'fast';
+    if (flags.mode !== undefined) {
+      if (typeof flags.mode !== 'string') {
+        throw new Error('Missing value for --mode. Expected "fast" or "precision".');
+      }
+      const normMode = flags.mode.trim().toLowerCase();
+      if (normMode !== 'fast' && normMode !== 'precision') {
+        throw new Error(`Invalid --mode value: "${flags.mode}". Expected "fast" or "precision".`);
+      }
+      tagMode = normMode;
+    }
+    let explicitBatchSize;
+    if (flags['batch-size'] !== undefined) {
+      const rawBatch = flags['batch-size'];
+      if (typeof rawBatch !== 'string' || !/^\d+$/.test(rawBatch.trim())) {
+        throw new Error(`Invalid --batch-size value: "${rawBatch}". Expected an integer from 1 to 16.`);
+      }
+      const parsedBatch = Number(rawBatch.trim());
+      if (parsedBatch < 1 || parsedBatch > 16) {
+        throw new Error(`Invalid --batch-size value: "${rawBatch}". Expected an integer from 1 to 16.`);
+      }
+      explicitBatchSize = parsedBatch;
+    }
     const res = await runByokAutoTag(store, {
       provider: flags.provider || (flags['env-key'] ? '' : 'gemini'),
       keySource: flags['env-key'] ? 'env' : parseBoolFlag(flags['no-key'], 'no-key') ? 'none' : 'auto',
@@ -751,8 +774,8 @@ async function main() {
       baseUrl: flags['base-url'],
       model: flags.model,
       lang: detectSystemLang(lang),
-      mode: typeof flags.mode === 'string' ? flags.mode : 'fast',
-      ...(flags['batch-size'] !== undefined ? { batchSize: Number(flags['batch-size']) } : {}),
+      mode: tagMode,
+      ...(explicitBatchSize !== undefined ? { batchSize: explicitBatchSize } : {}),
       contextHint: typeof flags['context-hint'] === 'string' ? flags['context-hint'] : '',
       onProgress: (info) => console.log(T.batchProgress(info)),
     });
