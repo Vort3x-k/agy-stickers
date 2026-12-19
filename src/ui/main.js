@@ -68,11 +68,12 @@ async function refreshLibrary({ silent = false } = {}) {
   try {
     const sc = await callTool('ui_list');
     if (!sc) return false;
-    const nextSig = `${sc.updatedAt || ''}|${(sc.stickers || []).length}|${sc.stats?.pendingTag || 0}|${sc.stats?.annotated || 0}|${sc.prefs?.lang || ''}`;
+    const nextSig = `${sc.updatedAt || ''}|${(sc.stickers || []).length}|${sc.stats?.pendingTag || 0}|${sc.stats?.annotated || 0}|${sc.prefs?.lang || ''}|${sc.prefs?.aiCooldownLevel || ''}|${sc.usageSummary?.coolingCount || 0}|${sc.usageSummary?.mutedCount || 0}|${sc.usageSummary?.globalTau || 0}|${sc.usageSummary?.coolingSig || ''}`;
     if (silent && nextSig === lastSyncSig) return false;
     lastSyncSig = nextSig;
     state.stickers = sc.stickers || [];
     state.stats = sc.stats || state.stats;
+    if (sc.usageSummary) state.usageSummary = { ...state.usageSummary, ...sc.usageSummary };
     state.categories = sc.categories || [];
     if (sc.systemLang) state.systemLang = sc.systemLang;
     if (Array.isArray(sc.categoryMap)) {
@@ -113,12 +114,15 @@ function applyStaticLocaleText() {
 
   for (const b of $('surfacePicker').querySelectorAll('.menu-opt')) b.textContent = L.surfaces[b.dataset.surface] || b.dataset.surface;
   for (const b of $('densityPicker').querySelectorAll('.menu-opt')) b.textContent = L.densities[b.dataset.density] || b.dataset.density;
+  for (const b of $('cooldownLevelPicker').querySelectorAll('.menu-opt')) b.textContent = L.cooldownLevels[b.dataset.cooldown] || b.dataset.cooldown;
+  for (const b of $('aiPolicyGroup').querySelectorAll('.policy-btn')) b.textContent = L.aiPolicies[b.dataset.policy] || b.dataset.policy;
   for (const b of $('clickModeGroup').querySelectorAll('.seg-btn')) b.textContent = L.clickModes[b.dataset.mode] || b.dataset.mode;
 
   const pending = state.stats.pendingTag || 0;
   $('tagBannerSub').textContent = L.tagBannerSub(pending);
   $('autoTagGuideTitle').textContent = L.guideTitle(pending);
   $('btnApiRun').textContent = state.apiRunning ? L.btnApiRunning : L.btnApiRun;
+  if (state.editingId) syncDrawerCooldownDom(state.stickers.find((x) => x.id === state.editingId));
   byokDrawer.rebuildApiKeySourceOptions();
   byokDrawer.updateApiDrawerUi();
 }
@@ -129,6 +133,7 @@ function applyPrefsToDom() {
   for (const [groupId, attr, val] of [
     ['surfacePicker', 'surface', state.prefs.surface],
     ['densityPicker', 'density', state.prefs.density],
+    ['cooldownLevelPicker', 'cooldown', state.prefs.aiCooldownLevel || 'balanced'],
     ['clickModeGroup', 'mode', state.prefs.clickMode],
   ]) {
     for (const b of $(groupId).querySelectorAll('button')) b.classList.toggle('active', b.dataset[attr] === val);
@@ -140,7 +145,10 @@ async function persistPrefs(partial) {
   state.prefs = { ...state.prefs, ...partial };
   applyPrefsToDom();
   renderAll();
-  try { await callTool('ui_save_prefs', partial); } catch {}
+  try {
+    await callTool('ui_save_prefs', partial);
+    if (partial.aiCooldownLevel) await refreshLibrary({ silent: true });
+  } catch {}
 }
 
 function filteredStickers() {
@@ -521,6 +529,25 @@ function rollRandomSticker() {
   tick();
 }
 
+function syncDrawerPolicyDom(policy) {
+  state.editingPolicy = policy || 'normal';
+  for (const b of $('aiPolicyGroup').querySelectorAll('.policy-btn')) {
+    b.classList.toggle('active', b.dataset.policy === state.editingPolicy);
+  }
+}
+
+function syncDrawerCooldownDom(s) {
+  const wrap = $('drawerCooldownWrap');
+  const cd = s?.cooldown;
+  if (cd && (cd.cooling || cd.muted)) {
+    const L = t();
+    $('drawerCooldownText').textContent = cd.muted ? L.cooldownMuted : L.cooldownCooling;
+    wrap.classList.remove('hidden');
+  } else {
+    wrap.classList.add('hidden');
+  }
+}
+
 function openDrawer(id) {
   const s = state.stickers.find((item) => item.id === id);
   if (!s) return;
@@ -535,6 +562,8 @@ function openDrawer(id) {
   $('editName').value = s.name;
   catSel.value = catVal;
   $('editKeywords').value = s.keywords || '';
+  syncDrawerPolicyDom(s.aiPolicy || 'normal');
+  syncDrawerCooldownDom(s);
 
   const pendingLeft = state.stickers.filter((x) => x.pendingTag).length;
   $('txtDrawerTitle').textContent = state.manualQueueMode && pendingLeft > 0 ? L.drawerManualTitle(pendingLeft) : L.drawerTitle;
@@ -564,15 +593,32 @@ async function saveDrawer(goNext = false) {
   if (!state.editingId) return;
   const L = t();
   const curId = state.editingId;
+  const cur = state.stickers.find((s) => s.id === curId);
   const curIdx = state.renderedItems.findIndex((s) => s.id === curId);
   const fallbackNext = curIdx >= 0 && curIdx + 1 < state.renderedItems.length ? state.renderedItems[curIdx + 1] : null;
+  const nextName = $('editName').value.trim();
+  const nextCat = $('editCat').value;
+  const nextKw = $('editKeywords').value.trim();
+  const nextPolicy = state.editingPolicy || 'normal';
+  const metaChanged =
+    !cur ||
+    nextName !== cur.name ||
+    nextCat !== (cur.category || '日常反应') ||
+    nextKw !== (cur.keywords || '');
+  const policyChanged = !cur || nextPolicy !== (cur.aiPolicy || 'normal');
   try {
-    await callTool('ui_update', {
-      id: curId,
-      new_name: $('editName').value.trim(),
-      category: $('editCat').value,
-      keywords: $('editKeywords').value.trim(),
-    });
+    await callTool(
+      'ui_update',
+      policyChanged && !metaChanged
+        ? { id: curId, ai_policy: nextPolicy }
+        : {
+            id: curId,
+            new_name: nextName,
+            category: nextCat,
+            keywords: nextKw,
+            ai_policy: nextPolicy,
+          },
+    );
     showToast(L.toastSaved);
     await refreshLibrary();
     if (goNext) {
@@ -647,9 +693,40 @@ function bindEvents() {
     ['clickModeGroup', 'clickMode', 'mode'],
     ['surfacePicker', 'surface', 'surface'],
     ['densityPicker', 'density', 'density'],
+    ['cooldownLevelPicker', 'aiCooldownLevel', 'cooldown'],
   ]) {
     for (const b of $(groupId).querySelectorAll('button')) b.onclick = () => persistPrefs({ [prefKey]: b.dataset[attr] });
   }
+  for (const b of $('aiPolicyGroup').querySelectorAll('.policy-btn')) {
+    b.onclick = () => syncDrawerPolicyDom(b.dataset.policy);
+  }
+  $('btnResetCooldown').onclick = async () => {
+    const targetId = state.editingId;
+    if (!targetId) return;
+    try {
+      await callTool('ui_cooldown_reset', { id: targetId });
+      await refreshLibrary();
+      if (state.editingId) {
+        syncDrawerCooldownDom(state.stickers.find((x) => x.id === state.editingId));
+      }
+      showToast(t().toastResetOneCooldown, 2000);
+    } catch (err) {
+      showToast(t().toastSaveFail(err.message), 2800);
+    }
+  };
+  $('btnResetAllCooldowns').onclick = async () => {
+    try {
+      await callTool('ui_cooldown_reset', { clearAll: true });
+      await refreshLibrary();
+      if (state.editingId) {
+        syncDrawerCooldownDom(state.stickers.find((x) => x.id === state.editingId));
+      }
+      closeMenus();
+      showToast(t().toastResetAllCooldowns, 2200);
+    } catch (err) {
+      showToast(t().toastSaveFail(err.message), 2800);
+    }
+  };
 
   $('btnRefresh').onclick = async () => {
     await refreshLibrary({ silent: false });

@@ -1,4 +1,5 @@
 import { categoryLabel, normalizeCategoryKey } from './i18n.mjs';
+import { computeStickerFatigue, isEligibleForAi, normalizeAiPolicy, normalizeCooldownLevel } from './usage.mjs';
 
 const INDEX_CACHE = new WeakMap();
 const PURE_ASCII_RE = /^[a-z0-9]+$/;
@@ -95,6 +96,7 @@ function getSearchIndex(stickers) {
   const categories = {};
   let pendingCount = 0;
   let taggedCount = 0;
+  let eligibleCount = 0;
 
   for (let i = 0; i < n; i++) {
     const s = stickers[i];
@@ -105,6 +107,8 @@ function getSearchIndex(stickers) {
     const kwL = (s.keywords || '').toLowerCase();
     const combined = `${nameL} ${catL} ${kwL}`;
     const isPending = Boolean(s.pendingTag);
+    const policy = normalizeAiPolicy(s.aiPolicy);
+    if (isEligibleForAi(s)) eligibleCount++;
     if (isPending) {
       pendingCount++;
     } else {
@@ -122,7 +126,7 @@ function getSearchIndex(stickers) {
       kwL,
       combined,
       isPending,
-      boost: (s.annotated ? 15 : 0) + (s.pinned ? 12 : 0) + Math.min(8, s.useCount || 0),
+      boost: (s.annotated ? 15 : 0) + (s.pinned && policy !== 'dampen' ? 12 : 0) + Math.min(8, s.useCount || 0),
     };
 
     const bgs = extractBigrams(combined);
@@ -157,7 +161,7 @@ function getSearchIndex(stickers) {
       return (b.sticker.useCount || 0) - (a.sticker.useCount || 0);
     });
 
-  idx = { len: n, taggedCount, termDf, rows, bigramPostings, asciiWordPostings, categories, pendingCount, defaultOrder };
+  idx = { len: n, taggedCount, eligibleCount, termDf, rows, bigramPostings, asciiWordPostings, categories, pendingCount, defaultOrder };
   INDEX_CACHE.set(stickers, idx);
   return idx;
 }
@@ -187,13 +191,28 @@ function compactSticker(s, formatReply = null) {
   if (s.annotated) out.annotated = true;
   if (s.pinned) out.pinned = true;
   if (s.pendingTag) out.pendingTag = true;
+  const policy = normalizeAiPolicy(s.aiPolicy);
+  if (policy !== 'normal') out.aiPolicy = policy;
   if (formatReply) out.reply = formatReply(s);
   return out;
 }
 
 export function searchStickers(
   stickers,
-  { query = '', category = '', limit = 15, includePending = false, formatReply = null, recentIds = null } = {},
+  {
+    query = '',
+    category = '',
+    limit = 15,
+    includePending = false,
+    formatReply = null,
+    recentIds = null,
+    usageState = null,
+    excludeIds = null,
+    excludeManualOnly = false,
+    convId = '',
+    prefs = null,
+    nowMs = Date.now(),
+  } = {},
 ) {
   const cap = Math.max(1, Math.min(30, Number(limit) || 15));
   const index = getSearchIndex(stickers);
@@ -208,11 +227,49 @@ export function searchStickers(
       : Array.isArray(recentIds) && recentIds.length > 0
         ? new Set(recentIds)
         : null;
+  const excludeSet =
+    excludeIds instanceof Set
+      ? excludeIds
+      : Array.isArray(excludeIds) && excludeIds.length > 0
+        ? new Set(excludeIds)
+        : null;
+  const hasUsage = Boolean(usageState && typeof usageState === 'object' && !Array.isArray(usageState));
+  const poolSize = Math.max(1, index.eligibleCount);
+  const cooldownLevel = hasUsage ? normalizeCooldownLevel(prefs?.aiCooldownLevel) : 'balanced';
+  const convSentList = hasUsage && convId ? usageState.sessions?.[convId]?.aiSentInConv : null;
+  const convSentSet = Array.isArray(convSentList) && convSentList.length > 0 ? new Set(convSentList) : null;
+
+  const isExcludedRow = (r) => {
+    if (excludeManualOnly && normalizeAiPolicy(r.sticker.aiPolicy) === 'manual_only') return true;
+    if (excludeSet && excludeSet.has(r.sticker.id)) return true;
+    return false;
+  };
+
+  const applyUsageWeight = (r, baseScore) => {
+    const fatigue = computeStickerFatigue(r.sticker.id, usageState, {
+      poolSize,
+      cooldownLevel,
+      convSentSet,
+      nowMs,
+    });
+    let mult = Math.exp(-0.40 * fatigue);
+    const policy = normalizeAiPolicy(r.sticker.aiPolicy);
+    if (policy === 'boost') mult *= 1.12;
+    else if (policy === 'dampen') mult *= 0.65;
+    return baseScore * mult;
+  };
 
   if (!q) {
     let pool = includePending ? index.rows : index.defaultOrder;
-    if (catFilter) {
-      pool = pool.filter(matchesCat);
+    if (catFilter || excludeManualOnly || excludeSet) {
+      pool = pool.filter((r) => (!catFilter || matchesCat(r)) && !isExcludedRow(r));
+    }
+    if (hasUsage) {
+      pool = [...pool].sort((a, b) => {
+        const sa = applyUsageWeight(a, 100 + a.boost);
+        const sb = applyUsageWeight(b, 100 + b.boost);
+        return sb !== sa ? sb - sa : a.idx - b.idx;
+      });
     }
     const top = pool.slice(0, cap).map((r) => compactSticker(r.sticker, formatReply));
     return {
@@ -287,7 +344,9 @@ export function searchStickers(
   const scored = [];
   const pushScored = (r, score) => {
     let total = score + r.boost;
-    if (recentSet) {
+    if (hasUsage) {
+      total = applyUsageWeight(r, total);
+    } else if (recentSet) {
       if (recentSet.has(r.sticker.id)) total *= 0.45;
       else if ((r.sticker.useCount || 0) === 0) total *= 1.08;
     }
@@ -297,6 +356,7 @@ export function searchStickers(
   const evaluateExactRow = (r) => {
     if (!includePending && r.isPending) return;
     if (catFilter && !matchesCat(r)) return;
+    if (isExcludedRow(r)) return;
 
     let score = 0;
     if (singleSameTerm) {
@@ -357,6 +417,7 @@ export function searchStickers(
         const r = index.rows[rowIdx];
         if (!includePending && r.isPending) continue;
         if (catFilter && !matchesCat(r)) continue;
+        if (isExcludedRow(r)) continue;
         pushScored(r, overlap * 6);
       }
     }

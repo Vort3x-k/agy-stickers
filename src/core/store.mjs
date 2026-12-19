@@ -3,7 +3,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { atomicWriteFileSync, withFileLockSync } from './fs-lock.mjs';
 import { detectSystemLang, normalizeCategoryKey, normalizeLang } from './i18n.mjs';
+import {
+  inspectUsageStateFile,
+  isValidAiPolicy,
+  normalizeAiPolicy,
+  normalizeCooldownLevel,
+  pruneUsageOrphans,
+} from './usage.mjs';
+
+export { atomicWriteFileSync, withFileLockSync };
 
 export const SCHEMA_VERSION = 1;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MiB per sticker
@@ -29,6 +39,7 @@ const DEFAULT_PREFS = Object.freeze({
   clickMode: 'attach',
   lang: 'auto',
   autoTagGuided: false,
+  aiCooldownLevel: 'balanced',
 });
 
 const MIME_BY_EXT = {
@@ -96,86 +107,6 @@ export function sha256Hex(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-export function atomicWriteFileSync(filePath, data) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
-  fs.writeFileSync(tmpPath, data);
-  let lastErr = null;
-  for (let attempt = 0; attempt < 10; attempt++) {
-    try {
-      fs.renameSync(tmpPath, filePath);
-      lastErr = null;
-      break;
-    } catch (err) {
-      lastErr = err;
-      if (err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) {
-        sleepSync(35 * (attempt + 1));
-        continue;
-      }
-      break;
-    }
-  }
-  if (lastErr) {
-    try { fs.unlinkSync(tmpPath); } catch {}
-    throw lastErr;
-  }
-}
-
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err?.code === 'EPERM';
-  }
-}
-
-export function withFileLockSync(lockPath, fn, { timeoutMs = 8000 } = {}) {
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-  const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-  let fd = null;
-  const deadline = Date.now() + timeoutMs;
-  while (fd === null) {
-    try {
-      fd = fs.openSync(lockPath, 'wx');
-      fs.writeSync(fd, `${process.pid}\n${Date.now()}\n${token}\n`);
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err;
-      try {
-        const st = fs.statSync(lockPath);
-        const ageMs = Date.now() - st.mtimeMs;
-        let ownerPid = 0;
-        try {
-          ownerPid = Number.parseInt(fs.readFileSync(lockPath, 'utf8').split(/\r?\n/, 1)[0], 10);
-        } catch {}
-        const hasValidPid = Number.isInteger(ownerPid) && ownerPid > 0;
-        const ownerAlive = hasValidPid && isPidAlive(ownerPid);
-        const staleDeadLock = hasValidPid && !ownerAlive && ageMs > 250;
-        const staleCorruptLock = !hasValidPid && ageMs > 15000;
-        if (staleDeadLock || staleCorruptLock || (!ownerAlive && ageMs > 120000)) {
-          fs.unlinkSync(lockPath);
-          continue;
-        }
-      } catch {}
-      if (Date.now() > deadline) throw new Error('Library lock timed out; please retry');
-      sleepSync(25);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    try { fs.closeSync(fd); } catch {}
-    try {
-      if (fs.readFileSync(lockPath, 'utf8').includes(token)) fs.unlinkSync(lockPath);
-    } catch {}
-  }
-}
-
 function allocateUniqueNameFromLookup(hasLower, baseName) {
   const candidate = sanitizeName(baseName);
   if (!hasLower(candidate.toLowerCase())) return candidate;
@@ -229,6 +160,7 @@ export class StickerStore {
       const next = { ...DEFAULT_PREFS, ...(doc.prefs || {}), ...partial };
       if (partial.lang !== undefined) next.lang = normalizeLang(partial.lang);
       if (partial.autoTagGuided !== undefined) next.autoTagGuided = Boolean(partial.autoTagGuided);
+      if (partial.aiCooldownLevel !== undefined) next.aiCooldownLevel = normalizeCooldownLevel(partial.aiCooldownLevel);
       doc.prefs = next;
       this._writeIndex(doc);
       return doc.prefs;
@@ -361,7 +293,7 @@ export class StickerStore {
   }
 
   mediaUriFor(sticker) {
-    return pathToFileURL(this.mediaPathFor(sticker)).href;
+    return pathToFileURL(this.mediaPathFor(sticker)).href.replace(/\(/g, '%28').replace(/\)/g, '%29');
   }
 
   formatReply(sticker) {
@@ -457,6 +389,7 @@ export class StickerStore {
       annotated: Boolean(sticker.annotated),
       pendingTag: Boolean(sticker.pendingTag),
       pinned: Boolean(sticker.pinned),
+      aiPolicy: normalizeAiPolicy(sticker.aiPolicy),
       useCount: Number(sticker.useCount || 0),
       token: `:${sticker.name}:`,
       original: uri,
@@ -603,13 +536,17 @@ export class StickerStore {
     return stickers.find((s) => s.id === key) || stickers.find((s) => s.name === key) || null;
   }
 
-  updateSticker(identifier, { newName, category, keywords, annotated = true, pendingTag } = {}) {
+  updateSticker(identifier, { newName, category, keywords, annotated, pendingTag, aiPolicy } = {}) {
     return withFileLockSync(this.lockPath, () => {
       const doc = this.readIndex({ fresh: true });
       const key = cleanKey(identifier);
       const cur = this._findByKey(doc.stickers, key);
       if (!cur) throw new Error(`Sticker not found: "${key}"`);
       const oldName = cur.name;
+
+      if (aiPolicy !== undefined && !isValidAiPolicy(aiPolicy)) {
+        throw new Error(`Invalid aiPolicy: "${aiPolicy}"`);
+      }
 
       let targetName = cur.name;
       if (newName !== undefined && String(newName).trim()) {
@@ -622,13 +559,20 @@ export class StickerStore {
         }
       }
 
+      const hasMetaEdit = newName !== undefined || category !== undefined || keywords !== undefined;
       const targetKw = keywords !== undefined ? sanitizeKeywords(keywords) : cur.keywords;
       cur.name = targetName;
       cur.category = category !== undefined ? normalizeCategoryKey(category) : cur.category;
       cur.keywords = targetKw;
-      if (annotated !== undefined) cur.annotated = Boolean(annotated);
+      if (aiPolicy !== undefined) {
+        const normPolicy = normalizeAiPolicy(aiPolicy);
+        if (normPolicy === 'normal') delete cur.aiPolicy;
+        else cur.aiPolicy = normPolicy;
+      }
+      const effectiveAnnotated = annotated !== undefined ? Boolean(annotated) : hasMetaEdit ? true : undefined;
+      if (effectiveAnnotated !== undefined) cur.annotated = effectiveAnnotated;
       if (pendingTag !== undefined) cur.pendingTag = Boolean(pendingTag);
-      else if (targetKw.length > 0 || annotated === true) cur.pendingTag = false;
+      else if (hasMetaEdit && (targetKw.length > 0 || effectiveAnnotated === true)) cur.pendingTag = false;
       cur.updatedAt = new Date().toISOString();
 
       this._writeIndex(doc);
@@ -755,6 +699,7 @@ export class StickerStore {
       const [removed] = doc.stickers.splice(idx, 1);
       this._writeIndex(doc);
       this._cleanupOrphanMedia(doc.stickers, [removed]);
+      pruneUsageOrphans(this.dataDir, new Set(doc.stickers.map((s) => s.id)));
       return removed;
     });
   }
@@ -780,6 +725,7 @@ export class StickerStore {
       doc.stickers = kept;
       this._writeIndex(doc);
       this._cleanupOrphanMedia(kept, removed);
+      pruneUsageOrphans(this.dataDir, new Set(kept.map((s) => s.id)));
       return { deletedCount: removed.length, deletedIds: removed.map((r) => r.id) };
     });
   }
@@ -803,8 +749,10 @@ export class StickerStore {
       const hasMediaDir = fs.existsSync(this.mediaDir);
       const hasFps = fs.existsSync(this.fingerprintsPath);
       const hasBatchesDir = fs.existsSync(this.batchesDir);
+      const usageInfo = inspectUsageStateFile(this.dataDir);
+      const hasUsage = usageInfo.exists;
 
-      if (!hasIndex && !hasMediaDir && !hasFps && !hasBatchesDir) {
+      if (!hasIndex && !hasMediaDir && !hasFps && !hasBatchesDir && !hasUsage) {
         return {
           empty: true,
           doc: null,
@@ -812,6 +760,7 @@ export class StickerStore {
           corruptedIndex: false,
           missingIndexWithMedia: false,
           corruptedFingerprints: false,
+          corruptedUsageState: false,
           stickers: [],
           keptStickers: [],
           fps: {},
@@ -819,10 +768,12 @@ export class StickerStore {
             corruptedIndex: false,
             missingIndexWithMedia: false,
             corruptedFingerprints: false,
+            corruptedUsageState: false,
             missingMedia: [],
             orphanMedia: [],
             staleFingerprints: [],
             bloatedFingerprints: [],
+            staleUsageItems: [],
             duplicateNames: [],
             duplicateIds: [],
             invalidNames: [],
@@ -986,15 +937,24 @@ export class StickerStore {
         }
       }
 
+      const corruptedUsageState = hasUsage && usageInfo.corrupted;
+      const validUsageIds = new Set(keptStickers.map((s) => s.id));
+      const staleUsageItems =
+        corruptedIndex || missingIndexWithMedia || !hasUsage || corruptedUsageState
+          ? []
+          : Object.keys(usageInfo.state.items || {}).filter((id) => !validUsageIds.has(id));
+
       const issues = {
         corruptedIndex,
         missingIndexWithMedia,
         corruptedFingerprints,
+        corruptedUsageState,
         missingMedia,
         extMismatches,
         orphanMedia,
         staleFingerprints,
         bloatedFingerprints,
+        staleUsageItems,
         duplicateNames,
         duplicateIds,
         invalidNames,
@@ -1004,11 +964,13 @@ export class StickerStore {
         (corruptedIndex ? 1 : 0) +
         (missingIndexWithMedia ? 1 : 0) +
         (corruptedFingerprints ? 1 : 0) +
+        (corruptedUsageState ? 1 : 0) +
         missingMedia.length +
         extMismatches.length +
         orphanMedia.length +
         staleFingerprints.length +
         bloatedFingerprints.length +
+        staleUsageItems.length +
         duplicateNames.length +
         duplicateIds.length +
         invalidNames.length +
@@ -1021,6 +983,7 @@ export class StickerStore {
         corruptedIndex,
         missingIndexWithMedia,
         corruptedFingerprints,
+        corruptedUsageState,
         stickers,
         keptStickers,
         fps,
@@ -1037,6 +1000,8 @@ export class StickerStore {
         prunedFingerprints: 0,
         compactedFingerprints: 0,
         resetCorruptedFingerprints: 0,
+        prunedUsageItems: 0,
+        resetCorruptedUsageState: 0,
         fixedMetadata: 0,
         cleanedBatches: 0,
       };
@@ -1171,6 +1136,22 @@ export class StickerStore {
             this.writeFingerprints(fps);
             repairedCounts.prunedFingerprints = issues.staleFingerprints.length;
             repairedCounts.compactedFingerprints = issues.bloatedFingerprints.length;
+            didRepair = true;
+          }
+        }
+
+        if (issues.corruptedUsageState || (!corruptedIndex && !missingIndexWithMedia && issues.staleUsageItems.length > 0)) {
+          const validIdsNow =
+            corruptedIndex || missingIndexWithMedia
+              ? null
+              : new Set((doc ? doc.stickers : keptStickers).map((s) => s.id));
+          const usageFix = pruneUsageOrphans(this.dataDir, validIdsNow);
+          if (usageFix.resetCorrupted) {
+            repairedCounts.resetCorruptedUsageState = 1;
+            didRepair = true;
+          }
+          if (usageFix.pruned > 0) {
+            repairedCounts.prunedUsageItems = usageFix.pruned;
             didRepair = true;
           }
         }

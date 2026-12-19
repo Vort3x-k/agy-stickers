@@ -45,7 +45,7 @@
         <button id="btnRandom" class="icon-pill" title="Random">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>
         </button>
-        <button id="btnThemeMenu" class="icon-pill" title="Appearance">
+        <button id="btnThemeMenu" class="icon-pill" title="Appearance, grid density &amp; AI rotation pace">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18v-5a4 4 0 0 1 0-8V3Z" fill="currentColor" fill-opacity="0.18"/></svg>
         </button>
         <button id="btnPackMenu" class="icon-pill" title="Packs">
@@ -73,6 +73,16 @@
           <button data-density="compact" class="menu-opt">Compact</button>
           <button data-density="cozy" class="menu-opt">Cozy</button>
           <button data-density="large" class="menu-opt">Large</button>
+        </div>
+        <div class="menu-sep" style="margin-top:10px;"></div>
+        <div class="menu-label-row">
+          <div id="lblAiRhythm" class="menu-label" style="margin-bottom:0;">AI Rotation Pace</div>
+          <button id="btnResetAllCooldowns" class="link-btn menu-link" type="button">Reset All</button>
+        </div>
+        <div id="cooldownLevelPicker" class="menu-grid cols-3" style="margin-top:6px;">
+          <button data-cooldown="relaxed" class="menu-opt">Relaxed</button>
+          <button data-cooldown="balanced" class="menu-opt">Balanced</button>
+          <button data-cooldown="strict" class="menu-opt">Strict</button>
         </div>
       </div>
 
@@ -239,6 +249,21 @@
               <button id="btnClearKw" class="link-btn" type="button"></button>
             </div>
             <textarea id="editKeywords" rows="3" maxlength="500"></textarea>
+          </div>
+          <div class="field">
+            <div class="field-head">
+              <label id="lblEditAiPolicy"></label>
+              <span id="drawerCooldownWrap" class="cooldown-hint hidden">
+                <span id="drawerCooldownText"></span>
+                <button id="btnResetCooldown" class="link-btn" type="button"></button>
+              </span>
+            </div>
+            <div id="aiPolicyGroup" class="policy-row" role="group" aria-labelledby="lblEditAiPolicy">
+              <button type="button" class="policy-btn" data-policy="boost"></button>
+              <button type="button" class="policy-btn active" data-policy="normal"></button>
+              <button type="button" class="policy-btn" data-policy="dampen"></button>
+              <button type="button" class="policy-btn" data-policy="manual_only"></button>
+            </div>
           </div>
         </div>
 

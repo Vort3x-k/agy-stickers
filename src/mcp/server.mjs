@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -7,6 +8,7 @@ import {
   allowedCategoriesForPrompt,
   detectSystemLang,
   getStandardByokEnvStatus,
+  normalizeCategoryKey,
 } from '../core/i18n.mjs';
 import {
   DEFAULT_CATEGORIES,
@@ -14,8 +16,24 @@ import {
   MAX_PACK_BYTES,
   StickerStore,
   resolveDataDir,
+  sanitizeKeywords,
+  sanitizeName,
 } from '../core/store.mjs';
 import { searchStickers } from '../core/search.mjs';
+import {
+  AI_POLICIES,
+  COOLDOWN_ACTIONS,
+  applyCooldownActionInState,
+  isEligibleForAi,
+  isValidAiPolicy,
+  isValidCooldownAction,
+  normalizeAiPolicy,
+  normalizeCooldownLevel,
+  readUsageState,
+  resetAllCooldownsInState,
+  summarizeStickerCooldown,
+  updateUsageState,
+} from '../core/usage.mjs';
 import { buildContactSheet, inspectImage } from '../core/media.mjs';
 import {
   buildDedupIndexFromStore,
@@ -129,14 +147,29 @@ export const TOOLS = [
   ),
   makeTool(
     'update_sticker',
-    'Rename, recategorize, or refine meaning/keywords for a sticker (marks it human-annotated with priority search boost).',
+    'Rename, recategorize, refine meaning/keywords, set AI frequency policy (boost/normal/dampen/manual_only), or adjust runtime cooldown (ban_temp_7d/cooldown_now/reset) for one or more stickers.',
     {
-      name: P_STR('Existing sticker name or ID'),
-      new_name: P_STR('Optional new short cue name'),
+      name: P_STR('Existing sticker name or ID (omit when using names[])'),
+      names: {
+        type: 'array',
+        items: P_STR(),
+        description: 'Optional batch sticker names or IDs (when applying ai_policy or cooldown_action to multiple stickers)',
+      },
+      new_name: P_STR('Optional new short cue name (single sticker only)'),
       category: P_STR('Optional new mood category (EN or ZH)'),
       keywords: P_STR('Optional updated meaning & chat trigger keywords'),
+      ai_policy: {
+        type: 'string',
+        enum: [...AI_POLICIES],
+        description: 'Optional AI auto-reply frequency policy: boost, normal, dampen, or manual_only',
+      },
+      cooldown_action: {
+        type: 'string',
+        enum: [...COOLDOWN_ACTIONS],
+        description: 'Optional runtime cooldown action (ban_temp_7d, cooldown_now, reset; writes usage-state.json only)',
+      },
     },
-    ['name'],
+    [],
   ),
   makeTool(
     'collect_sticker',
@@ -226,13 +259,14 @@ export const TOOLS = [
     ['files'],
     APP_ONLY,
   ),
-  makeTool('ui_update', 'Save inline annotation edits from Studio.', { id: P_STR(), new_name: P_STR(), category: P_STR(), keywords: P_STR() }, ['id'], APP_ONLY),
+  makeTool('ui_update', 'Save inline annotation edits and AI frequency policy from Studio.', { id: P_STR(), new_name: P_STR(), category: P_STR(), keywords: P_STR(), ai_policy: P_STR() }, ['id'], APP_ONLY),
   makeTool('ui_delete', 'Delete a sticker from Studio.', { id: P_STR() }, ['id'], APP_ONLY),
   makeTool('ui_delete_batch', 'Batch-delete selected stickers or clear the entire library.', { ids: { type: 'array', items: P_STR() }, clearAll: P_BOOL() }, [], APP_ONLY),
   makeTool('ui_import_zip', 'Import a ZIP pack selected inside Studio.', { data: P_STR() }, ['data'], APP_ONLY),
   makeTool('ui_export_zip', 'Export a portable ZIP pack from Studio.', {}, [], APP_ONLY),
   makeTool('ui_toggle_pin', 'Pin or unpin a favorite sticker in Studio.', { id: P_STR() }, ['id'], APP_ONLY),
-  makeTool('ui_save_prefs', 'Persist Studio preferences (never stores API keys).', { surface: P_STR(), density: P_STR(), clickMode: P_STR(), lang: P_STR(), autoTagGuided: P_BOOL() }, [], APP_ONLY),
+  makeTool('ui_save_prefs', 'Persist Studio preferences (never stores API keys).', { surface: P_STR(), density: P_STR(), clickMode: P_STR(), lang: P_STR(), autoTagGuided: P_BOOL(), aiCooldownLevel: P_STR() }, [], APP_ONLY),
+  makeTool('ui_cooldown_reset', 'Reset runtime cooldown for one sticker or all stickers (usage-state.json only).', { id: P_STR(), clearAll: P_BOOL() }, [], APP_ONLY),
   makeTool('ui_load_demo_pack', 'Load 4 bundled original CC0 demo stickers.', { lang: P_STR() }, [], APP_ONLY),
   makeTool('ui_byok_env', 'Inspect allowlisted standard Vision API env vars in memory (names only).', {}, [], APP_ONLY),
   makeTool('ui_byok_models', 'Fetch live multimodal vision model IDs via GET /models.', BYOK_BASE_PROPS, ['provider'], APP_ONLY),
@@ -291,43 +325,147 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
       }
 
       case 'pick_sticker': {
+        const usageState = readUsageState(store.dataDir);
         const result = searchStickers(store.listAll(), {
           query: args.query,
           category: args.category,
           limit: Math.max(1, Math.min(10, Number(args.limit) || 5)),
           includePending: false,
           formatReply: (s) => store.formatReply(s),
+          usageState,
+          prefs: store.getPrefs(),
+          excludeManualOnly: true,
         });
-        if (result.stickers?.[0]) store.recordUsage(result.stickers[0].id, { defer: true });
         return jsonRes(result);
       }
 
-      case 'search_stickers':
-        return jsonRes(
-          searchStickers(store.listAll(), {
-            query: args.query,
-            category: args.category,
-            limit: args.limit,
-            includePending: Boolean(args.include_pending),
-            formatReply: (s) => store.formatReply(s),
-          }),
-        );
+      case 'search_stickers': {
+        const usageState = readUsageState(store.dataDir);
+        const result = searchStickers(store.listAll(), {
+          query: args.query,
+          category: args.category,
+          limit: args.limit,
+          includePending: Boolean(args.include_pending),
+          formatReply: (s) => (normalizeAiPolicy(s.aiPolicy) === 'manual_only' ? undefined : store.formatReply(s)),
+          usageState,
+          prefs: store.getPrefs(),
+        });
+        for (const item of result.stickers) {
+          if (item.reply === undefined) delete item.reply;
+        }
+        return jsonRes(result);
+      }
 
       case 'get_sticker': {
         const rec = store.getById(args.name) || store.getByName(args.name);
         if (!rec) throw new Error(`Sticker not found in library: "${args.name}"`);
-        store.recordUsage(rec.id, { defer: true });
-        return jsonRes(store.toPublicDetail(rec));
+        const detail = store.toPublicDetail(rec);
+        if (normalizeAiPolicy(rec.aiPolicy) === 'manual_only') {
+          delete detail.reply;
+        }
+        return jsonRes(detail);
       }
 
       case 'update_sticker': {
-        const { oldName, sticker } = store.updateSticker(args.name, {
-          newName: args.new_name,
-          category: args.category,
-          keywords: args.keywords,
-          annotated: true,
-        });
-        return jsonRes({ updated: true, old_name: oldName, ...store.toPublicDetail(sticker) }, true);
+        if (args.names !== undefined && !Array.isArray(args.names)) {
+          throw new Error('names must be an array');
+        }
+        const rawTargets = [];
+        if (typeof args.name === 'string' && args.name.trim()) rawTargets.push(args.name.trim());
+        if (Array.isArray(args.names)) {
+          for (const n of args.names) {
+            if (typeof n === 'string' && n.trim()) rawTargets.push(n.trim());
+          }
+        }
+        if (rawTargets.length === 0) throw new Error('Provide either "name" or a non-empty "names" array');
+        if (args.ai_policy !== undefined && !isValidAiPolicy(args.ai_policy)) {
+          throw new Error(`Invalid ai_policy: "${args.ai_policy}"`);
+        }
+        if (args.cooldown_action !== undefined && !isValidCooldownAction(args.cooldown_action)) {
+          throw new Error(`Invalid cooldown_action: "${args.cooldown_action}"`);
+        }
+
+        const hasMetaEdit = args.new_name !== undefined || args.category !== undefined || args.keywords !== undefined;
+        const hasLibraryEdit = hasMetaEdit || args.ai_policy !== undefined;
+        if (!hasLibraryEdit && args.cooldown_action === undefined) {
+          throw new Error('Provide at least one field to update');
+        }
+
+        const resolved = [];
+        const seenIds = new Set();
+        for (const key of rawTargets) {
+          const rec = store.getById(key) || store.getByName(key);
+          if (!rec) throw new Error(`Sticker not found: "${key}"`);
+          if (!seenIds.has(rec.id)) {
+            seenIds.add(rec.id);
+            resolved.push(rec);
+          }
+        }
+
+        if (hasLibraryEdit && resolved.length > 1 && args.new_name !== undefined) {
+          throw new Error('Cannot apply new_name to multiple stickers at once');
+        }
+
+        const toLlmPublicDetail = (rec) => {
+          const detail = store.toPublicDetail(rec);
+          if (normalizeAiPolicy(rec.aiPolicy) === 'manual_only') delete detail.reply;
+          return detail;
+        };
+
+        const updatedDetails = [];
+        let firstOldName = resolved[0].name;
+        if (hasLibraryEdit) {
+          for (let i = 0; i < resolved.length; i++) {
+            const { oldName, sticker } = store.updateSticker(resolved[i].id, {
+              newName: args.new_name,
+              category: args.category,
+              keywords: args.keywords,
+              aiPolicy: args.ai_policy,
+              annotated: hasMetaEdit ? true : undefined,
+            });
+            if (i === 0) firstOldName = oldName;
+            updatedDetails.push(toLlmPublicDetail(sticker));
+          }
+        } else {
+          for (const rec of resolved) updatedDetails.push(toLlmPublicDetail(rec));
+        }
+
+        const targetIds = updatedDetails.map((s) => s.id);
+        let usageAfter = null;
+        if (args.cooldown_action !== undefined) {
+          const poolSize = Math.max(1, store.listAll().filter(isEligibleForAi).length);
+          const upd = updateUsageState(
+            store.dataDir,
+            (st) => {
+              applyCooldownActionInState(st, targetIds, args.cooldown_action, { poolSize });
+            },
+            { timeoutMs: 2000, failOpen: false },
+          );
+          if (!upd.saved) throw new Error('Cooldown state lock busy; please retry');
+          usageAfter = upd.state;
+        }
+
+        if (updatedDetails.length === 1 && !(Array.isArray(args.names) && args.names.length > 0)) {
+          const extra = {};
+          if (args.cooldown_action !== undefined) {
+            extra.cooldown_action = args.cooldown_action;
+            extra.cooldown = summarizeStickerCooldown(updatedDetails[0].id, usageAfter, {
+              poolSize: Math.max(1, store.listAll().filter(isEligibleForAi).length),
+              cooldownLevel: normalizeCooldownLevel(store.getPrefs().aiCooldownLevel),
+            });
+          }
+          return jsonRes({ updated: true, old_name: firstOldName, ...updatedDetails[0], ...extra }, true);
+        }
+
+        return jsonRes(
+          {
+            updated: true,
+            count: updatedDetails.length,
+            stickers: updatedDetails,
+            ...(args.cooldown_action !== undefined ? { cooldown_action: args.cooldown_action } : {}),
+          },
+          true,
+        );
       }
 
       case 'collect_sticker': {
@@ -455,12 +593,37 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
       // ── App-only UI handlers ──
       case 'ui_list': {
         const allRaw = store.listAll();
-        const stickers = allRaw.map((s) => store.toPublicDetail(s));
+        const prefs = store.getPrefs();
+        const usageState = readUsageState(store.dataDir);
+        const poolSize = Math.max(1, allRaw.filter(isEligibleForAi).length);
+        const cooldownLevel = normalizeCooldownLevel(prefs.aiCooldownLevel);
+        let coolingCount = 0;
+        let mutedCount = 0;
+        const coolingTokens = [];
+        const stickers = allRaw.map((s) => {
+          const detail = store.toPublicDetail(s);
+          const cd = summarizeStickerCooldown(s.id, usageState, { poolSize, cooldownLevel });
+          if (cd.cooling) coolingCount++;
+          if (cd.muted) mutedCount++;
+          if (cd.cooling || cd.muted) coolingTokens.push(`${s.id}:${cd.muted ? 1 : 0}`);
+          detail.cooldown = cd;
+          return detail;
+        });
+        const coolingSig =
+          coolingTokens.length > 0
+            ? crypto.createHash('sha256').update(coolingTokens.sort().join('|')).digest('hex').slice(0, 8)
+            : '';
         return okRes(
           {
             stickers,
             stats: store.stats(),
-            prefs: store.getPrefs(),
+            prefs,
+            usageSummary: {
+              coolingCount,
+              mutedCount,
+              globalTau: Number(usageState.globalTau) || 0,
+              coolingSig,
+            },
             updatedAt: store.readIndex().updatedAt || '',
             systemLang: detectSystemLang(),
             categories: Array.from(new Set([...DEFAULT_CATEGORIES, ...allRaw.map((s) => s.category).filter(Boolean)])),
@@ -483,8 +646,30 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
             ...(args.clickMode ? { clickMode: args.clickMode } : {}),
             ...(args.lang ? { lang: args.lang } : {}),
             ...(args.autoTagGuided !== undefined ? { autoTagGuided: Boolean(args.autoTagGuided) } : {}),
+            ...(args.aiCooldownLevel ? { aiCooldownLevel: args.aiCooldownLevel } : {}),
           }),
         });
+
+      case 'ui_cooldown_reset': {
+        if (args.clearAll === true) {
+          const upd = updateUsageState(
+            store.dataDir,
+            (st) => resetAllCooldownsInState(st),
+            { timeoutMs: 2000, failOpen: false },
+          );
+          if (!upd.saved) throw new Error('Cooldown state lock busy; please retry');
+          return okRes({ resetAll: true });
+        }
+        const rec = store.getById(args.id) || store.getByName(args.id);
+        if (!rec) throw new Error('Sticker not found');
+        const upd = updateUsageState(
+          store.dataDir,
+          (st) => applyCooldownActionInState(st, [rec.id], 'reset'),
+          { timeoutMs: 2000, failOpen: false },
+        );
+        if (!upd.saved) throw new Error('Cooldown state lock busy; please retry');
+        return okRes({ resetId: rec.id });
+      }
 
       case 'ui_media': {
         const rec = store.getById(args.id) || store.getByName(args.id);
@@ -542,12 +727,38 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
       }
 
       case 'ui_update': {
-        const { sticker } = store.updateSticker(args.id, {
-          newName: args.new_name,
-          category: args.category,
-          keywords: args.keywords,
-          annotated: true,
-        });
+        const cur = store.getById(args.id) || store.getByName(args.id);
+        if (!cur) throw new Error(`Sticker not found: "${args.id}"`);
+        const nameChanged =
+          args.new_name !== undefined &&
+          (String(args.new_name).trim() ? sanitizeName(args.new_name) !== cur.name : false);
+        const catChanged =
+          args.category !== undefined &&
+          normalizeCategoryKey(args.category) !== normalizeCategoryKey(cur.category || '日常反应');
+        const kwChanged =
+          args.keywords !== undefined &&
+          sanitizeKeywords(args.keywords) !== sanitizeKeywords(cur.keywords || '');
+        const metaDiff = nameChanged || catChanged || kwChanged;
+        const hasAnyMetaArg =
+          args.new_name !== undefined || args.category !== undefined || args.keywords !== undefined;
+        const policyChanged =
+          args.ai_policy !== undefined &&
+          normalizeAiPolicy(args.ai_policy) !== normalizeAiPolicy(cur.aiPolicy);
+        const hasMetaEdit = hasAnyMetaArg && (metaDiff || !policyChanged);
+        const { sticker } = store.updateSticker(
+          cur.id,
+          hasMetaEdit
+            ? {
+                newName: args.new_name,
+                category: args.category,
+                keywords: args.keywords,
+                aiPolicy: args.ai_policy,
+                annotated: true,
+              }
+            : {
+                aiPolicy: args.ai_policy,
+              },
+        );
         return okRes({ sticker: store.toPublicDetail(sticker), stats: store.stats() });
       }
 
