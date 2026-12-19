@@ -9,14 +9,14 @@
   </p>
   <p>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=Download%20Latest" alt="Download Latest Release" /></a>
-    <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+    <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=5-way%20CI" alt="5-way Cross-Platform CI Status" /></a>
+    <img src="https://img.shields.io/badge/Tests-62%20passing-10B981?style=flat-square" alt="62 Automated Tests" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Node.js-20%2B-10B981?style=flat-square" alt="Node.js 20+" />
-    <img src="https://img.shields.io/badge/Runtime-Pure%20JS-38BDF8?style=flat-square" alt="Pure JS" />
+    <img src="https://img.shields.io/badge/Node.js-20%2B-38BDF8?style=flat-square" alt="Node.js 20+" />
     <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="Local Only" />
   </p>
   <p>
-    <a href="#why-this-exists">Why This Exists</a> ·
+    <a href="#agy-stickers">Overview</a> ·
     <a href="#30-second-quick-start"><strong>30-Second Install</strong></a> ·
     <a href="#see-it-in-action">Showcase</a> ·
     <a href="#import--tag-your-own-memes">Import &amp; Tag</a> ·
@@ -25,11 +25,11 @@
   </p>
 </div>
 
-## Why This Exists
+# AGY Stickers
 
-Many developers now spend more hours every day chatting with AI Agents than messaging friends, where reaction memes and GIFs naturally carry tone and humor. Dropping raw meme images into chat burns multimodal tokens fast, while writing scripts and paying for external vision APIs just to label a folder of personal memes is a hassle.
+**AGY Stickers** brings **bidirectional meme & GIF chat** to **Google Antigravity** using your own local collection (MIT, pure Node.js `20+`, 100% local). **AI replies with your personal memes automatically** via a silent hook at **0 image tokens and 0 tool cards**, while **you fire back full-speed animated GIFs** through an optional `Alt+E` popup picker or WeChat-style EN/ZH semantic type-to-suggest.
 
-**AGY Stickers** is a local-first personal meme & GIF picker and MCP App (MIT, pure Node.js `20+`, zero cloud uploads) for **Google Antigravity**. Drop in your own folder of memes and animated GIFs — **4-stage pixel dedup** + **16-in-1 no-key filmstrip vision tagging** (~118 input tokens/sticker), **0-image-token** silent hook replies, plus an optional **`Alt+E` popup sticker picker**, **inline semantic type-to-suggest autocomplete**, and **full-speed animated GIF chat bubbles**.
+Drop in a local meme folder for **4-stage pixel dedup** and **16-in-1 no-key vision tagging** (16 images packed into one 4×4 PNG, `~66.5` image / `~118.5` input tokens per sticker; plus BYOK, local Ollama, manual queue, and 4 built-in CC0 demo stickers). Ships with a **zero-modification official core plugin** decoupled from optional desktop bubbles (**zero-patch Sidecar + CDP** or **SHA-256 reversible ASAR**), `doctor --repair`, **62 tests across 5-way Win/Mac/Linux CI**, and live EN/ZH switching.
 
 ## 30-Second Quick Start
 
@@ -90,9 +90,9 @@ With the optional Desktop UI enhancement enabled, typing keywords opens an inlin
   <img src="https://github.com/user-attachments/assets/437460fb-f3b3-442e-86d8-9ce6c217d88d" alt="WeChat-style inline sticker suggestions and zero-image-token instant replies demo" width="92%" />
 </p>
 
-### Key Innovation: Zero-Key 16-in-1 & 2×2 Filmstrip Vision Tagging (12×–16× Cheaper)
+### Key Innovation: Zero-Key 16-in-1 & 2×2 Filmstrip Vision Tagging (16× Fewer Image Tokens)
 
-Drop in an unnamed folder of memes and the pure-JS contact-sheet builder packs up to 16 images onto one numbered 4×4 PNG (`1,064` image tokens total) for Antigravity's built-in vision to tag in one pass. Animated GIFs sample 4 sharp dwell-weighted keyframes into a `2×2` cinema quad (`GIF 1>2>3>4`) so fast motion isn't misread — with zero external API keys required:
+Drop in an unnamed folder of memes and the pure-JS contact-sheet builder packs up to 16 images onto one numbered 4×4 PNG (`1,064` image tokens total, or `~66.5` image / `~118.5` input tokens per sticker; see [234-meme vision benchmark](./docs/vision-benchmark.md)) for Antigravity's built-in vision to tag in one pass. Animated GIFs sample 4 sharp dwell-weighted keyframes into a `2×2` cinema quad (`GIF 1>2>3>4`) so fast motion isn't misread, with no external API keys required:
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/471c24e2-a133-4bc4-bfc1-8cd54ee9f9e0" alt="Zero-API-key 16-in-1 and 2x2 filmstrip vision tagging demo" width="92%" />
@@ -156,16 +156,16 @@ OPENAI_API_KEY=your_key OPENAI_BASE_URL=https://api.example.com/v1 \
 
 # Option C: Explicitly choose a local env key or keyless local Ollama
 node dist/cli.mjs auto-tag --env-key DEEPSEEK_API_KEY --model <your-vision-model> --lang en
-node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang en
+node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang en
 ```
 
 </details>
 
 ## Privacy, Tested Scope & Limitations
 
-- **Local-only storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay strictly under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry and no cloud uploads. Optional BYOK APIs strictly read allowlisted environment variables or use memory-only session keys — never scanning arbitrary disk files and never persisting keys into `library.json` or exported packs.
+- **Local storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry (images only go to the vision model you choose when you run AI tagging, or stay fully local with Ollama / manual mode). Optional BYOK APIs strictly read allowlisted environment variables or use memory-only session keys — never scanning arbitrary disk files and never persisting keys into `library.json` or exported packs.
 - **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~160 KB) never touches client files and spawns zero background daemons. Only when you explicitly opt in to the optional Desktop UI enhancement do you choose between the reversible `app.asar` patch (with `mainFrame` loopback IPC validation and SHA-256 block hashes) or the zero-patch `Sidecar + CDP` channel (random loopback port, 24-byte per-launch token, isolated CDP execution world, exact bound `Origin` allowlist).
-- **Tested environment & scope**: The `v1.2.0` core plugin, `doctor` repair, modular Studio UI, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested end-to-end on **Windows 11 + Antigravity `2.41.3` + Node.js `v22`**. GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering all 62 automated tests and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting is verified via mocked CDP isolated-world tests, and macOS `ElectronAsarIntegrity` handling is verified via `Info.plist` detection unit tests; live multi-OS verification for both is pending.
+- **Tested environment & scope**: The `v1.2` core plugin, `doctor` repair, modular Studio UI, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested end-to-end on **Windows 11 + Antigravity `2.41.3` + Node.js `v22`**. GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering all 62 automated tests and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting is verified via mocked CDP isolated-world tests, and macOS `ElectronAsarIntegrity` handling is verified via `Info.plist` detection unit tests; live multi-OS verification for both is pending.
 - **macOS ASAR integrity fuse & client upgrades**: If macOS Antigravity enables `ElectronAsarIntegrity` in `Info.plist`, the installer skips `app.asar` patching so the app stays launchable, and offers the zero-patch `Sidecar + CDP` channel (launched with `--remote-debugging-port=9222`) or pure core mode. If an Antigravity update overwrites `app.asar` while ASAR desktop mode is enabled, re-run `install.bat` or `./install.sh` to re-attach it.
 - **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK mode batches up to 8 WebP images per call so none are skipped.
 

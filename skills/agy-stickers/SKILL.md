@@ -1,6 +1,6 @@
 ---
 name: agy-stickers
-description: "Manage a local personal meme & sticker library for Google Antigravity (AGY Stickers): Alt+E popup picker, inline type-to-suggest autocomplete, full-speed animated GIF bubbles, zero-image-token instant replies, 4-stage pixel dedup, interactive bilingual Studio, ZIP packs, and 3-mode vision tagging (built-in 4x4 filmstrip, zero-disk BYOK, or pure manual)."
+description: "Bidirectional local meme & GIF chat MCP App (EN/ZH) for Google Antigravity (AGY Stickers): AI auto-replies with your memes (0 image tokens, 0 tool cards) while you send full-speed GIFs via Alt+E picker or semantic type-to-suggest; folder drag-drop, 4-stage pixel dedup, 4 CC0 demos, 3-mode vision tagging (16-in-1 4x4 PNG contact sheet, zero-disk BYOK, manual), zero-patch core / Sidecar+CDP / reversible ASAR, and doctor --repair."
 metadata:
   display-name: "AGY Stickers — Personal Meme Studio & Vision Tagging"
 ---
@@ -45,7 +45,7 @@ For users who want to preserve Antigravity quota or use low-cost external VLMs (
 - **Via CLI**:
   - Gemini: `GEMINI_API_KEY=... node dist/cli.mjs auto-tag --provider gemini --model <your-vision-model> --lang en`
   - Explicit env key or OpenAI-compatible: `node dist/cli.mjs auto-tag --env-key OPENROUTER_API_KEY --model <your-vision-model> --lang en`
-  - Keyless local Ollama: `node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang en`
+  - Keyless local Ollama: `node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang en`
 
 ### Mode C · Pure Manual Queue (0 Quota · 0 API · 0 AI)
 Users who want zero AI involvement can click **Manual Queue** in Studio's tagging banner to step strictly through untagged memes inside the inline annotation drawer (`Ctrl+Enter` saves and advances to the next untagged sticker).

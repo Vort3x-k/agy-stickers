@@ -9,14 +9,14 @@
   </p>
   <p>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=%E4%B8%8B%E8%BD%BD%E6%9C%80%E6%96%B0%E7%89%88" alt="下载最新版 Release" /></a>
-    <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+    <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=5-way%20CI" alt="5 路跨平台 CI 状态" /></a>
+    <img src="https://img.shields.io/badge/Tests-62%20passing-10B981?style=flat-square" alt="62 项自动化测试" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Node.js-20%2B-10B981?style=flat-square" alt="Node.js 20+" />
-    <img src="https://img.shields.io/badge/Runtime-Pure%20JS-38BDF8?style=flat-square" alt="Pure JS" />
-    <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="Local Only" />
+    <img src="https://img.shields.io/badge/Node.js-20%2B-38BDF8?style=flat-square" alt="Node.js 20+" />
+    <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="纯本地存储" />
   </p>
   <p>
-    <a href="#为什么做这个插件">为什么做</a> ·
+    <a href="#agy-stickers">简介</a> ·
     <a href="#30-秒快速安装"><strong>30 秒安装</strong></a> ·
     <a href="#实机效果一眼看懂">实机演示</a> ·
     <a href="#导入你的表情包与识图打标">导入与打标</a> ·
@@ -25,11 +25,11 @@
   </p>
 </div>
 
-## 为什么做这个插件
+# AGY Stickers
 
-每天和 AI Agent 聊代码、改方案的时间，常常比和真人聊天还长。微信和抖音里大家早习惯用表情包和沙雕梗图表达情绪，但在 Google Antigravity 里直接传图当附件既狂烧多模态 Token，自己写脚本配视觉 API 给几百张私藏表情打标又费钱又折腾。
+**AGY Stickers** 是专为 **Google Antigravity** 打造的纯本地**双向斗图与个人表情包 MCP App**（MIT 开源，纯 Node.js `20+`）。**AI 会按语境自动用你的私藏表情回复你**（静默 Hook 直出，**0 图片 Token、0 工具调用卡**），**你也可以用 `Alt+E` 弹窗或微信风中英打字语义联想发原速 GIF 回怼**。
 
-**AGY Stickers** 是专为 **Google Antigravity** 打造的纯本地个人表情包 / 梗图斗图插件与 MCP App（MIT 开源，纯 Node.js `20+`，零云端上传）。直接拖入你自己的表情包和动图文件夹：**四级像素去重** + **16 合 1 电影胶片免 Key 识图**（约 118 输入 Token/图）、日常聊天 **0 图片 Token** 静默瞬发，并可一键开启 **`Alt+E` 快捷弹窗选图**、**打字实时语义联想** 与 **原速 GIF 聊天气泡**——所有原图与索引 100% 留在你本机硬盘。
+直接拖入本地表情包文件夹，自动完成**四级像素去重**与 **16 图合一 4×4 PNG 免 Key 识图**（每图约 `66.5` 图片 / `118.5` 输入 Token，另支持 BYOK / 本地 Ollama / 纯手工，内置 4 张原创 CC0 示例开箱即试）。采用**纯官方零改客户端核心**与可选桌面增强解耦设计（支持**零改包 Sidecar + CDP** 或 **SHA-256 可逆 ASAR**），配备 `doctor --repair` 图库自愈、**62 项测试 5 路 Win/Mac/Linux CI** 与中英双语实时切换。
 
 ## 30 秒快速安装
 
@@ -90,9 +90,9 @@ node dist/cli.mjs doctor [--repair]                                      # 图�
   <img src="https://github.com/user-attachments/assets/3ff01194-cd86-4f6e-81fb-6d057aea874c" alt="微信同款打字联想与 0 图片 Token 瞬发斗图演示" width="92%" />
 </p>
 
-### 核心创新：16 合 1 与 2×2 电影胶片免 Key 识图（省 12×–16× Token）
+### 核心创新：16 图合一 4×4 PNG 与 2×2 电影胶片免 Key 识图（省 16× 图片 Token）
 
-把一整包未命名沙雕图拖进来后，纯 JS 拼图器会自动把最多 16 张图拼成一张高清编号接触表 PNG（整张仅耗 `1,064` 图片 Token），交给 Antigravity 内置视觉一次读完并批量起名归类。动态 GIF 会按驻留时长挑出 4 个清晰关键帧排成 `2×2` 电影胶片（`GIF 1>2>3>4`），看清完整动作不误判，省下买外部视觉 API 的麻烦：
+把一整包未命名沙雕图拖进来后，纯 JS 拼图器会自动把最多 16 张图拼成一张高清编号接触表 PNG（整张仅耗 `1,064` 图片 Token，折合每图约 `66.5` 图片 / `118.5` 输入 Token，详见 [234 张真实图库视觉打标实测](./docs/vision-benchmark.md)），交给 Antigravity 内置视觉一次读完并批量起名归类。动态 GIF 会按驻留时长挑出 4 个清晰关键帧排成 `2×2` 电影胶片（`GIF 1>2>3>4`），看清完整动作不误判，省下买外部视觉 API 的麻烦：
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/8dac5637-07ed-4bb6-99f9-c518250490bb" alt="16 合 1 与 2x2 电影胶片免 Key 视觉打标演示" width="92%" />
@@ -156,16 +156,16 @@ OPENAI_API_KEY=your_key OPENAI_BASE_URL=https://api.example.com/v1 \
 
 # 方式 C：显式点名本机已有环境变量，或免 Key 本地 Ollama
 node dist/cli.mjs auto-tag --env-key DEEPSEEK_API_KEY --model <your-vision-model> --lang zh
-node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang zh
+node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.1:11434/v1 --model <ollama-vlm> --lang zh
 ```
 
 </details>
 
 ## 隐私边界与已知限制
 
-所有表情原图、`library.json` 与 `fingerprints.json` 只保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测、无云端上传；外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描磁盘配置文件，也不写入硬盘或导出包。核心插件（`dist/server.mjs` 约 160 KB）零客户端修改、零常驻后台进程；只有当你明确选择开启可选「桌面 UI 增强」时，才会按需启用 ASAR 隔离补丁（含 `mainFrame` 回环 IPC 校验与 SHA-256 块校验，卸载按字节还原）或零改包 Sidecar + CDP 通道（随机回环端口 + 24 字节随机 Token + 隔离执行世界 + 精确 Origin 绑定）。
+所有表情原图、`library.json` 与 `fingerprints.json` 保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测（仅启用 AI 识图时发往你选定的视觉模型，亦可走本地 Ollama 或纯手工零 AI）。外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描磁盘配置文件，也不写入硬盘或导出包。核心插件（`dist/server.mjs` 约 160 KB）零客户端修改、零常驻后台进程；只有当你明确选择开启可选「桌面 UI 增强」时，才会按需启用 ASAR 隔离补丁（含 `mainFrame` 回环 IPC 校验与 SHA-256 块校验，卸载按字节还原）或零改包 Sidecar + CDP 通道（随机回环端口 + 24 字节随机 Token + 隔离执行世界 + 精确 Origin 绑定）。
 
-- **实测环境与覆盖边界**：核心插件、`doctor` 图库自愈、模块化 Studio、ASAR 主框架 IPC 校验与 `v1.2.0` 无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity `2.41.3` + Node.js `v22`** 完成实机验证；GitHub Actions 5 路矩阵（Ubuntu / Windows 覆盖 Node 20 与 22，macOS 覆盖 Node 22）运行全部 62 项自动化测试并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道目前通过模拟 CDP 隔离世界测试验证，macOS 签名场景目前仅覆盖 `Info.plist` `ElectronAsarIntegrity` 标志检测单测，二者均待多端实机补充确认。
+- **实测环境与覆盖边界**：核心插件、`doctor` 图库自愈、模块化 Studio、ASAR 主框架 IPC 校验与 `v1.2` 无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity `2.41.3` + Node.js `v22`** 完成实机验证；GitHub Actions 5 路矩阵（Ubuntu / Windows 覆盖 Node 20 与 22，macOS 覆盖 Node 22）运行全部 62 项自动化测试并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道目前通过模拟 CDP 隔离世界测试验证，macOS 签名场景目前仅覆盖 `Info.plist` `ElectronAsarIntegrity` 标志检测单测，二者均待多端实机补充确认。
 - **macOS 签名校验与客户端升级**：若 macOS 版 Antigravity 启用了 `ElectronAsarIntegrity`，安装向导会自动跳过 `app.asar` 修改防闪退，并提示使用零改包 `Sidecar + CDP`（需附带 `--remote-debugging-port=9222` 启动）或纯核心插件；启用 ASAR 轨道时若客户端大版本更新覆盖了 `app.asar`，重新双击 `install.bat` 或运行 `./install.sh` 即可恢复。
 - **WebP 接触表回退**：纯 JS 图像解码器原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；`WebP` 表情可正常入库与发图，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK 模式自动每 8 张合批发送，不会漏标。
 
