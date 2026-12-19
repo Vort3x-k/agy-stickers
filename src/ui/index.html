@@ -135,6 +135,9 @@
           <button id="btnManualQueue" class="btn btn-soft"></button>
         </div>
       </div>
+      <div class="tag-hint-row">
+        <input id="tagContextHint" class="tag-hint-input" type="text" maxlength="240" autocomplete="off" />
+      </div>
       <div id="autoTagGuide" class="autotag-guide hidden">
         <div class="autotag-guide-copy">
           <strong id="autoTagGuideTitle"></strong>
@@ -251,6 +254,10 @@
             <textarea id="editKeywords" rows="3" maxlength="500"></textarea>
           </div>
           <div class="field">
+            <label id="lblEditLore" for="editLore"></label>
+            <input id="editLore" type="text" maxlength="80" />
+          </div>
+          <div class="field">
             <div class="field-head">
               <label id="lblEditAiPolicy"></label>
               <span id="drawerCooldownWrap" class="cooldown-hint hidden">
@@ -338,6 +345,10 @@
             </div>
           </div>
           <div id="apiModelHint" class="model-hint hidden"></div>
+          <div class="field">
+            <label id="lblApiContextHint" for="apiContextHint"></label>
+            <input id="apiContextHint" type="text" maxlength="240" autocomplete="off" />
+          </div>
           <div id="apiErrorBox" class="api-error hidden"></div>
 
           <div id="apiProgressWrap" class="api-progress hidden">

@@ -17,6 +17,7 @@ import {
   StickerStore,
   resolveDataDir,
   sanitizeKeywords,
+  sanitizeLore,
   sanitizeName,
 } from '../core/store.mjs';
 import { searchStickers } from '../core/search.mjs';
@@ -42,7 +43,7 @@ import {
   importStickerPack,
   stageStickerCandidate,
 } from '../core/pack.mjs';
-import { listByokVisionModels, runByokTagBatch, sanitizeErrorSnippet } from '../core/vlm.mjs';
+import { listByokVisionModels, runByokTagBatch, sanitizeContextHint, sanitizeErrorSnippet } from '../core/vlm.mjs';
 import { APP_VERSION } from '../core/version.mjs';
 import { isMainEntry } from '../core/runtime.mjs';
 
@@ -158,6 +159,7 @@ export const TOOLS = [
       new_name: P_STR('Optional new short cue name (single sticker only)'),
       category: P_STR('Optional new mood category (EN or ZH)'),
       keywords: P_STR('Optional updated meaning & chat trigger keywords'),
+      lore: P_STR('Optional short meme lore / subtext / usage boundary (<=80 chars; empty string clears lore)'),
       ai_policy: {
         type: 'string',
         enum: [...AI_POLICIES],
@@ -179,6 +181,7 @@ export const TOOLS = [
       name: P_STR('Optional short cue name'),
       category: P_STR('Mood category (EN or ZH, default Daily)'),
       keywords: P_STR('Meaning & trigger keywords (omit to queue for tagging)'),
+      lore: P_STR('Optional short meme lore / subtext / usage boundary (<=80 chars)'),
     },
     ['path'],
   ),
@@ -205,18 +208,27 @@ export const TOOLS = [
     {
       batch_size: P_INT('Batch size (1-16, default 16)'),
       lang: P_STR('Target tag language: "en" or "zh" (defaults to user preference/locale)'),
+      context_hint: P_STR('Optional one-time batch context hint (e.g. niche streamer/fandom; never persisted to library.json)'),
     },
   ),
   makeTool(
     'apply_tag_batch',
-    'Step 2 of zero-API-key vision tagging: save tagged names, categories, and keywords in one transaction and clean up temporary contact sheet PNGs.',
+    'Step 2 of zero-API-key vision tagging: save tagged names, categories, keywords, optional lore, and risk safety tier in one transaction and clean up temporary contact sheet PNGs.',
     {
       items: {
         type: 'array',
         description: 'Tagged sticker metadata array',
         items: {
           type: 'object',
-          properties: { id: P_STR(), name: P_STR(), category: P_STR(), keywords: P_STR() },
+          properties: {
+            id: P_STR(),
+            name: P_STR(),
+            category: P_STR(),
+            keywords: P_STR(),
+            lore: P_STR('Optional compact meme subtext (<=18 CJK / <=35 EN chars, safety boundary FIRST; omit for ordinary memes)'),
+            risk: { type: 'string', enum: ['safe', 'edgy', 'high'], description: 'Optional safety tier: high->manual_only, edgy->dampen, safe->normal' },
+            ai_policy: { type: 'string', enum: ['normal', 'dampen', 'manual_only'], description: 'Optional safety override (AI batch tagging may only keep normal or restrict frequency)' },
+          },
           required: ['id', 'name', 'category', 'keywords'],
         },
       },
@@ -251,7 +263,7 @@ export const TOOLS = [
         type: 'array',
         items: {
           type: 'object',
-          properties: { filename: P_STR(), name: P_STR(), category: P_STR(), keywords: P_STR(), data: P_STR() },
+          properties: { filename: P_STR(), name: P_STR(), category: P_STR(), keywords: P_STR(), lore: P_STR(), data: P_STR() },
           required: ['data'],
         },
       },
@@ -259,7 +271,7 @@ export const TOOLS = [
     ['files'],
     APP_ONLY,
   ),
-  makeTool('ui_update', 'Save inline annotation edits and AI frequency policy from Studio.', { id: P_STR(), new_name: P_STR(), category: P_STR(), keywords: P_STR(), ai_policy: P_STR() }, ['id'], APP_ONLY),
+  makeTool('ui_update', 'Save inline annotation edits, lore, and AI frequency policy from Studio.', { id: P_STR(), new_name: P_STR(), category: P_STR(), keywords: P_STR(), lore: P_STR(), ai_policy: P_STR() }, ['id'], APP_ONLY),
   makeTool('ui_delete', 'Delete a sticker from Studio.', { id: P_STR() }, ['id'], APP_ONLY),
   makeTool('ui_delete_batch', 'Batch-delete selected stickers or clear the entire library.', { ids: { type: 'array', items: P_STR() }, clearAll: P_BOOL() }, [], APP_ONLY),
   makeTool('ui_import_zip', 'Import a ZIP pack selected inside Studio.', { data: P_STR() }, ['data'], APP_ONLY),
@@ -270,7 +282,7 @@ export const TOOLS = [
   makeTool('ui_load_demo_pack', 'Load 4 bundled original CC0 demo stickers.', { lang: P_STR() }, [], APP_ONLY),
   makeTool('ui_byok_env', 'Inspect allowlisted standard Vision API env vars in memory (names only).', {}, [], APP_ONLY),
   makeTool('ui_byok_models', 'Fetch live multimodal vision model IDs via GET /models.', BYOK_BASE_PROPS, ['provider'], APP_ONLY),
-  makeTool('ui_byok_tag', 'Run one 16-in-1 contact-sheet batch via external vision API (zero-disk keys).', { ...BYOK_BASE_PROPS, model: P_STR(), lang: P_STR(), batchSize: P_INT() }, ['provider'], APP_ONLY),
+  makeTool('ui_byok_tag', 'Run one 16-in-1 contact-sheet batch via external vision API (zero-disk keys).', { ...BYOK_BASE_PROPS, model: P_STR(), lang: P_STR(), batchSize: P_INT(), contextHint: P_STR() }, ['provider'], APP_ONLY),
 ];
 
 const jsonRes = (out, pretty = false) => ({
@@ -385,7 +397,11 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           throw new Error(`Invalid cooldown_action: "${args.cooldown_action}"`);
         }
 
-        const hasMetaEdit = args.new_name !== undefined || args.category !== undefined || args.keywords !== undefined;
+        const hasMetaEdit =
+          args.new_name !== undefined ||
+          args.category !== undefined ||
+          args.keywords !== undefined ||
+          args.lore !== undefined;
         const hasLibraryEdit = hasMetaEdit || args.ai_policy !== undefined;
         if (!hasLibraryEdit && args.cooldown_action === undefined) {
           throw new Error('Provide at least one field to update');
@@ -420,6 +436,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
               newName: args.new_name,
               category: args.category,
               keywords: args.keywords,
+              lore: args.lore,
               aiPolicy: args.ai_policy,
               annotated: hasMetaEdit ? true : undefined,
             });
@@ -473,13 +490,15 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`Local image file not found: ${abs}`);
         const buf = fs.readFileSync(abs);
         const kw = String(args.keywords || '').trim();
+        const lore = sanitizeLore(args.lore);
         const res = store.addSticker({
           name: args.name || path.parse(abs).name,
           category: args.category || '日常反应',
           keywords: kw,
+          lore,
           buffer: buf,
           meta: inspectImage(buf),
-          annotated: kw.length > 0,
+          annotated: kw.length > 0 || lore.length > 0,
           pendingTag: kw.length === 0,
           dedupeByHash: true,
           autoRename: true,
@@ -506,6 +525,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         cleanupOldBatches();
         const size = Math.max(1, Math.min(16, Number(args.batch_size) || 16));
         const targetLang = resolveEffectiveLang(args.lang);
+        const contextHint = sanitizeContextHint(args.context_hint);
         const pending = store.listAll().filter((s) => s.pendingTag);
         if (pending.length === 0) {
           return jsonRes({ done: true, pending_total: 0, message: 'All stickers are already tagged.' }, true);
@@ -526,10 +546,18 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           fs.writeFileSync(sheetPath, pngBuffer);
         }
 
+        const hintNoteZh = contextHint
+          ? `【一次性圈子参考（绝非整批全属该人物/圈子）】${contextHint}。严守反锚点红线：仅五官/场景/文字/典型动作高置信吻合才套用人物或梗，外观略似者严禁硬套，按画面客观打标并留空 lore。`
+          : '';
+        const hintNoteEn = contextHint
+          ? `[One-time context hint (NOT every cell belongs to it)] ${contextHint}. ANTI-ANCHORING RULE: attribute a named figure/meme ONLY when facial features, scene, text, or iconic pose clearly match; NEVER force-fit lookalikes—tag objectively and omit lore.`
+          : '';
+
         return jsonRes(
           {
             done: false,
             target_lang: targetLang,
+            ...(contextHint ? { context_hint: contextHint } : {}),
             pending_total: pending.length,
             batch_count: batch.length,
             remaining_after_batch: Math.max(0, pending.length - batch.length),
@@ -548,8 +576,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
             allowed_categories: allowedCategoriesForPrompt(targetLang),
             next_step:
               targetLang === 'zh'
-                ? '请先用 read_file 查看 contact_sheet_path（推荐切到轻量视觉档位如 Hydrogen / Flash-Lite 以省额度）。带粉色「GIF 1>2>3>4」（2×2 四格电影胶片）或「GIF 1>2>3」（竖条胶片）齿孔边框的格子内 F1→F2→F3(→F4) 是同一动图的连续关键帧，严禁数成“多个物体”，须读出真实动作与情绪转折；小字看不清可单独 read_file 该条目 media_path；最后调用 apply_tag_batch 一次性保存并清理拼图。'
-                : 'Inspect contact_sheet_path with read_file (prefer a lightweight vision tier such as Hydrogen / Flash-Lite to conserve quota). Cells with pink "GIF 1>2>3>4" (2x2 cinema quad) or "GIF 1>2>3" (filmstrip) borders show consecutive frames F1->F2->F3(->F4) of ONE animated meme — NEVER count the subject multiple times; identify the motion & punchline instead. Use short English cue names & chat slang keywords, then save via apply_tag_batch with cleanup_sheet_path.',
+                ? `请先用 read_file 查看 contact_sheet_path（推荐切到轻量视觉档位如 Hydrogen Low / Helium Low）。硬速熔断：默认纯视觉 1 轮直出、0 次 search_web；仅当用户提供了圈子提示/点名陌生人物，或撞见疑似高危极端人物需核实一次时，整批最多允许 1 轮并行 search_web（≤3条查询），严禁第 2 轮连环搜索；单格 media_path 仅限极小/看不清的格子（每批≤2张），拿不准直接留空 lore 绝不纠结。粉色「GIF 1>2>3>4」/「GIF 1>2>3」为同一动图连帧，禁数成多物体。keywords 对知名热梗务必补入 2~4 个聊天常用接梗台词/触发词。双边界 lore 与安全阀：仅高置信知名梗填选填 lore（≤18字且禁忌前置，普通图必留空）；仇恨极端/种族歧视/地域黑/恶性人身攻击标 risk="high"（自动 manual_only），粉黑反讽/强阴阳或已高度解构的体育恶搞梗标 risk="edgy"（自动 dampen 且 lore 以“禁主动仅接梗；”开头，用户主动抛梗时可接招）。${hintNoteZh}最后调用 apply_tag_batch 一次性保存并清理拼图。`
+                : `Inspect contact_sheet_path with read_file (prefer a lightweight vision tier such as Hydrogen Low / Helium Low). SPEED CIRCUIT-BREAKER: default to 1-shot pure vision (0 search_web calls); ONLY if the user provided a circle hint / named an unfamiliar figure, or a cell looks like a potentially high-risk extremist/hate figure, allow AT MOST 1 parallel search_web round (<=3 queries total per batch) and NEVER run a 2nd search round; inspect individual media_path ONLY if genuinely illegible (max 2/batch), and omit lore immediately when unsure. Pink "GIF 1>2>3>4" / "GIF 1>2>3" borders show consecutive frames of ONE animated meme. For known memes, include 2-4 real chat catchphrases/trigger words in keywords. Dual-boundary lore & safety valve: optional lore <=35 chars with boundary FIRST (omit for ordinary memes); mark hate speech/racism/extremist/regional-hate/personal-attack risk="high" (auto manual_only) and fandom irony or widely deconstructed dark/sports parody memes risk="edgy" (auto dampen, start lore with "mirror-only;"). ${hintNoteEn} Save via apply_tag_batch with cleanup_sheet_path.`,
           },
           true,
         );
@@ -578,7 +606,15 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
             }
           } catch {}
         }
-        return jsonRes({ ...res, remaining_pending: remaining }, true);
+        return jsonRes(
+          {
+            updated: res.updated,
+            errors: res.errors,
+            safety_protected: res.safetyProtected || { manual_only: [], dampen: [] },
+            remaining_pending: remaining,
+          },
+          true,
+        );
       }
 
       case 'export_pack':
@@ -707,6 +743,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
               name: baseName,
               category: f.category || '日常反应',
               keywords: kw,
+              lore: sanitizeLore(f.lore),
               annotated: kw.length > 0,
               pendingTag: kw.length === 0,
             });
@@ -738,9 +775,15 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         const kwChanged =
           args.keywords !== undefined &&
           sanitizeKeywords(args.keywords) !== sanitizeKeywords(cur.keywords || '');
-        const metaDiff = nameChanged || catChanged || kwChanged;
+        const loreChanged =
+          args.lore !== undefined &&
+          sanitizeLore(args.lore) !== sanitizeLore(cur.lore || '');
+        const metaDiff = nameChanged || catChanged || kwChanged || loreChanged;
         const hasAnyMetaArg =
-          args.new_name !== undefined || args.category !== undefined || args.keywords !== undefined;
+          args.new_name !== undefined ||
+          args.category !== undefined ||
+          args.keywords !== undefined ||
+          args.lore !== undefined;
         const policyChanged =
           args.ai_policy !== undefined &&
           normalizeAiPolicy(args.ai_policy) !== normalizeAiPolicy(cur.aiPolicy);
@@ -752,6 +795,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
                 newName: args.new_name,
                 category: args.category,
                 keywords: args.keywords,
+                lore: args.lore,
                 aiPolicy: args.ai_policy,
                 annotated: true,
               }
@@ -824,6 +868,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           model: args.model,
           lang: resolveEffectiveLang(args.lang),
           batchSize: args.batchSize || 16,
+          contextHint: args.contextHint || '',
         }).then((res) => ({ structuredContent: { ...res, stats: store.stats() }, text: JSON.stringify(res) }));
 
       default:

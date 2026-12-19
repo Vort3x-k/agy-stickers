@@ -67,14 +67,15 @@ export const UI_STRINGS = {
     toastClearedAll: (n) => `Cleared all ${n} sticker${n === 1 ? '' : 's'} — ready to re-import!`,
     toastEmptyAlready: 'Library is already empty',
     tagBannerTitle: (n) => `${n} newly imported untagged meme${n === 1 ? '' : 's'}`,
-    tagBannerSub: (n) => `Tags ONLY ${n === 1 ? 'this new meme' : `these ${n} new memes`} · Recommended: Antigravity built-in quota on Hydrogen (Low) / lightweight tier · Quick-review GIFs after tagging`,
+    tagBannerSub: (n) => `Tags ONLY ${n === 1 ? 'this new meme' : `these ${n} new memes`} · Recommended: Hydrogen (Low) / lightweight tier · Tip: add an optional fandom/circle note below if this batch focuses on one scene (works fine blank too)`,
+    phTagContextHint: '💡 Optional circle hint: e.g. anime, esports, sports, streamers — boosts niche face/meme IDs (leave blank to run directly)',
     btnAutoTag: 'Built-in (Recommended)',
     btnAutoTagCopied: '✓ Copied — Paste in Fresh Chat (Ctrl+V)',
     btnAutoTagSent: '✓ Sent to Chat',
     btnOpenByok: 'External API',
     btnManualQueue: 'Manual Queue',
     guideTitle: (n) => `✓ Prompt copied (tags ONLY ${n === 1 ? 'this 1 new meme' : `these ${n} new memes`})`,
-    guideSub: 'Best quota tip: open a fresh empty chat, pick Hydrogen (Low) or a lightweight vision tier, and press Ctrl+V + Enter. Auto-tagging (especially GIFs) is not 100% exact — click ✎ on any card to tweak.',
+    guideSub: 'Best quota tip: open a fresh empty chat, pick Hydrogen (Low) or a lightweight vision tier, and press Ctrl+V + Enter. Optional: mention a fandom/circle (e.g. anime, esports, streamers) if this batch focuses on one — works cleanly without it too.',
     guideRecopy: 'Copy Again',
     guideGotIt: 'Got it, stay quiet next time',
     searchPlaceholder: 'Search moods, actions, or cues...',
@@ -112,6 +113,8 @@ export const UI_STRINGS = {
     lblEditKw: 'Meaning & Chat Triggers (boosted in search)',
     btnClearKw: 'Clear',
     phEditKw: 'e.g. why wtf huh confused skeptical dog question',
+    lblEditLore: 'Meme Lore / Subtext (optional)',
+    phEditLore: 'e.g. Ironic roast; mirror-only, never initiate',
     lblEditAiPolicy: 'AI Reply Frequency',
     aiPolicies: { boost: 'Boost ↑', normal: 'Default', dampen: 'Less ↓', manual_only: 'Manual Only' },
     cooldownCooling: 'Cooling ·',
@@ -145,8 +148,13 @@ export const UI_STRINGS = {
     toastAutoTagSent: 'Sent built-in lightweight tagging request to chat!',
     toastAutoTagCopied: '✓ Prompt copied — paste in chat (Ctrl+V) to tag newly imported memes!',
     toastManualEmpty: 'All stickers are already tagged!',
-    autoTagPrompt: (n) =>
-      `Follow the agy-stickers skill to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en") and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier; avoid reading individual memes unless unreadable), assign natural English cues and chat slang triggers, and save via apply_tag_batch.`,
+    autoTagPrompt: (n, hint = '') => {
+      const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
+      const hintPart = cleanHint
+        ? ` Pass one-time context_hint=${JSON.stringify(cleanHint)} to prepare_tag_batch (never persist it; follow the Anti-Anchoring Rule and tag unrelated memes objectively).`
+        : '';
+      return `Follow the agy-stickers skill to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en") and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier; avoid reading individual memes unless unreadable).${hintPart} Assign natural English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
+    },
     apiTitle: 'External Vision API (BYOK)',
     apiTokenBadge: '16× Token Saver',
     apiTrust: '🔒 Direct to your endpoint · Keys stay strictly in session memory and are never written to disk, library.json, or exported packs. Env vars are NEVER used unless you explicitly pick one below.',
@@ -165,6 +173,8 @@ export const UI_STRINGS = {
     phBaseOpenai: 'https://api.openai.com/v1  (or DeepSeek / OpenRouter / SiliconFlow / Ollama)',
     phBaseGemini: 'https://generativelanguage.googleapis.com/v1beta',
     lblApiLang: 'Tag Language',
+    lblApiContextHint: 'Circle / Fandom Hint (optional · session-only, never saved)',
+    phApiContextHint: 'e.g. anime, esports, sports, streamers — sharper IDs (works blank too)',
     lblApiBase: 'Base URL (any compatible endpoint)',
     lblApiKey: 'Session API Key (memory-only; cleared when drawer closes)',
     phApiKeyReq: 'Paste session-only key (never saved to disk)',
@@ -177,8 +187,13 @@ export const UI_STRINGS = {
     tipAskAgent: 'Let Antigravity interactively help pick a multimodal model and run batch tagging',
     toastAskAgentSent: 'Sent interactive external-API setup request to Antigravity!',
     toastAskAgentCopied: '✓ Copied Agent setup prompt — paste in chat (Ctrl+V) to pick options & run!',
-    askAgentPrompt: (n) =>
-      `Help me batch-tag ONLY the ${n} newly imported untagged meme${n === 1 ? '' : 's'} in agy-stickers using an external low-cost multimodal vision API (16-in-1 contact sheets via dist/cli.mjs auto-tag). Before running, present a short interactive checklist confirming: (1) which local API key / endpoint to use, (2) a confirmed multimodal vision model (never text-only), and (3) tag language (English or Chinese).`,
+    askAgentPrompt: (n, hint = '') => {
+      const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
+      const hintLine = cleanHint
+        ? ` Use one-time --context-hint ${JSON.stringify(cleanHint)}.`
+        : ' (4) optional: whether this batch focuses on a specific fandom/circle (e.g. anime, esports, streamers — leave blank if mixed).';
+      return `Help me batch-tag ONLY the ${n} newly imported untagged meme${n === 1 ? '' : 's'} in agy-stickers using an external low-cost multimodal vision API (16-in-1 contact sheets via dist/cli.mjs auto-tag). Before running, present a short interactive checklist confirming: (1) which local API key / endpoint to use, (2) a confirmed multimodal vision model (never text-only), and (3) tag language (English or Chinese).${hintLine}`;
+    },
     btnCopyCli: 'CLI',
     btnApiStop: 'Stop',
     btnApiRun: 'Tag New Memes (16-in-1)',
@@ -187,8 +202,8 @@ export const UI_STRINGS = {
     apiNeedPending: 'No untagged stickers pending right now.',
     apiProgress: (done, total, calls, toks) =>
       `Tagged ${done}/${total} · ${calls} API call(s)${toks > 0 ? ` · ${toks.toLocaleString()} tokens` : ''}`,
-    apiDoneToast: (n, calls, toks) =>
-      `✓ Tagged ${n} new meme(s) in ${calls} call(s)${toks > 0 ? ` (${toks.toLocaleString()} tokens)` : ''} · Quick-review GIFs recommended`,
+    apiDoneToast: (n, calls, toks, prot = 0) =>
+      `✓ Tagged ${n} new meme(s) in ${calls} call(s)${toks > 0 ? ` (${toks.toLocaleString()} tokens)` : ''}${prot > 0 ? ` · ${prot} edgy/risky auto-protected` : ''} · Quick-review GIFs recommended`,
     apiStoppedToast: 'Stopped external API batch tagging.',
     apiNoMatchErr: 'Model returned 0 matching sticker results (empty or mismatched IDs). Stopped to avoid looping — verify the selected model supports vision and JSON output.',
     apiCliCopied: 'Copied CLI command (no raw secret included)!',
@@ -235,14 +250,15 @@ export const UI_STRINGS = {
     toastClearedAll: (n) => `已清空全部 ${n} 张表情，可直接拖入重新导入！`,
     toastEmptyAlready: '图库已经是空的了',
     tagBannerTitle: (n) => `有 ${n} 张新导入待打标`,
-    tagBannerSub: (n) => `仅识别这 ${n} 张新图（绝不动老图）· 推荐用自身额度切 Hydrogen Low / 轻量档；GIF 与私藏梗建议标完人工过一眼微调`,
+    tagBannerSub: (n) => `仅识别这 ${n} 张新图（绝不动老图）· 推荐切 Hydrogen Low / 轻量档 · 温馨提示：如本批集中在某圈子（二次元/电竞/欧美明星等），在下方填一句认得更准，留空也能直接跑`,
+    phTagContextHint: '💡 圈子温馨提示（选填，不落盘）：如 二次元 / 电竞圈 / 体育圈 / 欧美明星 — 填了认脸认梗更准，留空也能直接跑明白',
     btnAutoTag: '免 Key 打标（推荐）',
     btnAutoTagCopied: '✓ 已复制 · 新开空对话 Ctrl+V 发送',
     btnAutoTagSent: '✓ 已发给 Antigravity',
     btnOpenByok: '外部 API 识图',
     btnManualQueue: '纯手工标注',
     guideTitle: (n) => `✓ 打标指令已复制（仅识别这 ${n} 张新图）`,
-    guideSub: '最省额度用法：新开空白对话切到 Hydrogen (Low) 或轻量视觉档位，按 Ctrl+V 粘贴回车发送。注：GIF 与微妙表情自动识别不一定 100% 准，标完点卡片 ✎ 即可 1 秒微调。',
+    guideSub: '最省额度用法：新开空白对话切到 Hydrogen (Low) 或轻量视觉档位，按 Ctrl+V 粘贴发送。温馨提示：若本批图集中在某圈子（二次元、电竞圈、欧美明星等），可在上方输入框或消息里顺口注明，识别更准；不填也能直接跑明白。',
     guideRecopy: '重新复制',
     guideGotIt: '知道了，下次静默复制',
     searchPlaceholder: '搜情绪、动作或暗号名…',
@@ -280,6 +296,8 @@ export const UI_STRINGS = {
     lblEditKw: '真实含义与聊天触发词（人工批注自动加权优先）',
     btnClearKw: '清空重写',
     phEditKw: '例如：绷不住 笑嘻了 无奈 捂眼 扶额 破防',
+    lblEditLore: '梗出处 / 潜台词（选填）',
+    phEditLore: '如：反讽玩梗，仅对方先玩时接招，禁主动发',
     lblEditAiPolicy: 'AI 出镜频率',
     aiPolicies: { boost: '常用 ↑', normal: '默认', dampen: '少用 ↓', manual_only: '仅我手选' },
     cooldownCooling: '冷却中 ·',
@@ -313,8 +331,13 @@ export const UI_STRINGS = {
     toastAutoTagSent: '已直接发给 Antigravity 开始轻量视觉打标！',
     toastAutoTagCopied: '✓ 已复制打标指令，去聊天输入框按 Ctrl+V 发送即可识别新图！',
     toastManualEmpty: '所有梗图均已完成标注！',
-    autoTagPrompt: (n) =>
-      `请按 agy-stickers 技能流程，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh") 和 read_file（推荐在新开空白对话下用 Hydrogen Low / 轻量视觉档位最省额度，除非单格极模糊否则不必逐张读原图），自动起名、分类并调用 apply_tag_batch 保存；完成后提醒我对 GIF 动图和抽象梗快速过一眼微调。`,
+    autoTagPrompt: (n, hint = '') => {
+      const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
+      const hintPart = cleanHint
+        ? `本批圈子参考（请作为一次性 context_hint=${JSON.stringify(cleanHint)} 传入 prepare_tag_batch，严守反锚点红线，无关图按画面客观打标）；`
+        : '';
+      return `请按 agy-stickers 技能流程，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh") 和 read_file（推荐在新开空白对话下用 Hydrogen Low / 轻量视觉档位最省额度，除非单格极模糊否则不必逐张读原图），${hintPart}自动起名、分类、补齐聊天接梗触发词并调用 apply_tag_batch 保存；完成后提醒我对 GIF 动图和抽象梗快速过一眼微调。`;
+    },
     apiTitle: '外部视觉 API 识图 (BYOK)',
     apiTokenBadge: '16× 省 Token',
     apiTrust: '🔒 请求直连你填写的端点 · 手填 Key 仅留本次会话内存，绝不写硬盘、不进 library.json、不随图包导出；本地环境变量绝不私自调用，完全由你下方点名选择。',
@@ -333,6 +356,8 @@ export const UI_STRINGS = {
     phBaseOpenai: 'https://api.openai.com/v1 （可改 DeepSeek / 硅基 / 阿里百炼 / OpenRouter / Ollama）',
     phBaseGemini: 'https://generativelanguage.googleapis.com/v1beta',
     lblApiLang: '打标输出语言',
+    lblApiContextHint: '圈子 / 人物温馨提示（选填 · 仅本次生效不落盘）',
+    phApiContextHint: '如：二次元、电竞圈、体育圈、欧美明星（填了认梗更准，留空也能直接跑）',
     lblApiBase: 'Base URL（填任意兼容接口地址）',
     lblApiKey: '本次会话 API Key（仅存内存，关闭面板即清）',
     phApiKeyReq: '粘贴一次性会话 Key（绝不落盘）',
@@ -345,8 +370,13 @@ export const UI_STRINGS = {
     tipAskAgent: '懒得自己查模型？发给 Antigravity 弹选项清单帮你选多模态模型并跑完',
     toastAskAgentSent: '已发给 Antigravity，稍后按选项清单勾选即可开跑！',
     toastAskAgentCopied: '✓ 已复制引导指令 — 去聊天框 Ctrl+V 发送，Antigravity 会弹选项带你选模型并跑完！',
-    askAgentPrompt: (n) =>
-      `帮我用外部低价多模态视觉 API 给 agy-stickers 里新导入的这 ${n} 张待打标梗图做 16 合 1 省 Token 批量打标（走 dist/cli.mjs auto-tag，绝不动已有老图）。动手前请先给我一个简洁的交互勾选清单确认：① 用哪个本地环境变量 Key / 端点（如 Gemini、硅基、阿里百炼、OpenRouter 或本地 Ollama）；② 确认选用支持读图的多模态轻量模型（严禁选纯文本模型）；③ 打标输出语言（中文 / 英文）。确认后直接帮我跑完。`,
+    askAgentPrompt: (n, hint = '') => {
+      const cleanHint = String(hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
+      const hintLine = cleanHint
+        ? ` 本批附带一次性圈子参考 --context-hint ${JSON.stringify(cleanHint)}。`
+        : ' ④ 选填：本批是否集中在某圈子（如二次元、电竞圈、欧美明星，不填也可直接跑）。';
+      return `帮我用外部低价多模态视觉 API 给 agy-stickers 里新导入的这 ${n} 张待打标梗图做 16 合 1 省 Token 批量打标（走 dist/cli.mjs auto-tag，绝不动已有老图）。动手前请先给我一个简洁的交互勾选清单确认：① 用哪个本地环境变量 Key / 端点（如 Gemini、硅基、阿里百炼、OpenRouter 或本地 Ollama）；② 确认选用支持读图的多模态轻量模型（严禁选纯文本模型）；③ 打标输出语言（中文 / 英文）；${hintLine}确认后直接帮我跑完。`;
+    },
     btnCopyCli: 'CLI',
     btnApiStop: '停止',
     btnApiRun: '识别新导入梗图 (16合1)',
@@ -355,8 +385,8 @@ export const UI_STRINGS = {
     apiNeedPending: '当前没有待打标的新导入梗图。',
     apiProgress: (done, total, calls, toks) =>
       `已完成 ${done}/${total} 张 · ${calls} 次请求${toks > 0 ? ` · 消耗 ${toks.toLocaleString()} tokens` : ''}`,
-    apiDoneToast: (n, calls, toks) =>
-      `✓ 外部 API 完成 ${n} 张新图打标（${calls} 次请求${toks > 0 ? ` · ${toks.toLocaleString()} tokens` : ''}）· GIF 动图建议顺手复核`,
+    apiDoneToast: (n, calls, toks, prot = 0) =>
+      `✓ 外部 API 完成 ${n} 张新图打标（${calls} 次请求${toks > 0 ? ` · ${toks.toLocaleString()} tokens` : ''}）${prot > 0 ? ` · 自动保护 ${prot} 张黑梗/敏感图` : ''} · GIF 动图建议顺手复核`,
     apiStoppedToast: '已停止外部 API 批量打标。',
     apiNoMatchErr: '模型未返回任何可匹配的贴纸结果（返回为空或 ID 未对齐），已停止以避免死循环——请确认所选模型支持看图并按要求输出 JSON。',
     apiCliCopied: '已复制终端命令（不含真实密钥）！',
@@ -385,14 +415,14 @@ export const LOCALE_TEXT = [
   ['txtMenuExportZip', 'menuExportZip'], ['txtMenuDemo', 'menuDemo'], ['txtMenuClearAll', 'menuClearAll'],
   ['txtPinnedShelf', 'pinnedShelf'], ['txtEmptyTitle', 'emptyTitle'], ['txtEmptyDesc', 'emptyDesc'],
   ['btnEmptyFolder', 'menuImportFolder'], ['btnEmptyAdd', 'btnEmptyAdd'], ['btnLoadDemo', 'btnLoadDemo'],
-  ['lblEditName', 'lblEditName'], ['lblEditCat', 'lblEditCat'], ['lblEditKw', 'lblEditKw'], ['lblEditAiPolicy', 'lblEditAiPolicy'], ['btnResetCooldown', 'btnResetCooldown'],
+  ['lblEditName', 'lblEditName'], ['lblEditCat', 'lblEditCat'], ['lblEditKw', 'lblEditKw'], ['lblEditLore', 'lblEditLore'], ['lblEditAiPolicy', 'lblEditAiPolicy'], ['btnResetCooldown', 'btnResetCooldown'],
   ['btnClearKw', 'btnClearKw'], ['btnDelete', 'btnDelete'], ['btnSave', 'btnSave'], ['btnSaveNext', 'btnSaveNext'],
   ['txtDropTitle', 'dropTitle'], ['txtDropSub', 'dropSub'], ['btnAutoTag', 'btnAutoTag'],
   ['btnOpenByok', 'btnOpenByok'], ['btnManualQueue', 'btnManualQueue'], ['autoTagGuideSub', 'guideSub'],
   ['btnAutoTagRecopy', 'guideRecopy'], ['btnAutoTagGotIt', 'guideGotIt'], ['txtApiTitle', 'apiTitle'],
   ['apiTokenBadge', 'apiTokenBadge'], ['apiTrustNote', 'apiTrust'], ['lblApiProtocol', 'lblApiProtocol'],
   ['btnProtoOpenai', 'protoOpenai'], ['btnProtoGemini', 'protoGemini'], ['lblApiKeySource', 'lblApiKeySource'],
-  ['lblApiModel', 'lblApiModel'], ['lblApiLang', 'lblApiLang'], ['lblApiBase', 'lblApiBase'],
+  ['lblApiModel', 'lblApiModel'], ['lblApiLang', 'lblApiLang'], ['lblApiContextHint', 'lblApiContextHint'], ['lblApiBase', 'lblApiBase'],
   ['lblApiKey', 'lblApiKey'], ['btnApiAskAgent', 'btnAskAgent'], ['btnCopyCli', 'btnCopyCli'], ['btnApiStop', 'btnApiStop'],
 ];
 
@@ -403,4 +433,4 @@ export const LOCALE_TITLE = [
   ['btnApiAskAgent', 'tipAskAgent'],
 ];
 
-export const LOCALE_PH = [['searchInput', 'searchPlaceholder'], ['editName', 'phEditName'], ['editKeywords', 'phEditKw']];
+export const LOCALE_PH = [['searchInput', 'searchPlaceholder'], ['editName', 'phEditName'], ['editKeywords', 'phEditKw'], ['editLore', 'phEditLore'], ['tagContextHint', 'phTagContextHint'], ['apiContextHint', 'phApiContextHint']];

@@ -161,7 +161,7 @@ function filteredStickers() {
       if (state.tab === 'annotated' && !s.annotated) return false;
       if (state.category && s.category !== state.category) return false;
       if (q) {
-        const hay = `${s.name} ${s.category} ${own(state.categoryLabels, s.category) || ''} ${s.keywords}`.toLowerCase();
+        const hay = `${s.name} ${s.category} ${own(state.categoryLabels, s.category) || ''} ${s.keywords} ${s.lore || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -312,6 +312,8 @@ function renderAll() {
   } else {
     banner.classList.add('hidden');
     $('autoTagGuide').classList.add('hidden');
+    const hintInput = $('tagContextHint');
+    if (hintInput) hintInput.value = '';
   }
 
   for (const btn of $('tabRow').querySelectorAll('.chip')) {
@@ -400,7 +402,7 @@ function renderAll() {
       {
         className: `card${s.pinned ? ' is-pinned' : ''}${isSelected ? ' is-selected' : ''}`,
         dataset: { id: s.id },
-        title: `${s.token}\n${s.keywords || L.cardPendingTip}`,
+        title: `${s.token}\n${s.keywords || L.cardPendingTip}${s.lore ? `\n${s.lore}` : ''}`,
       },
       chk,
       s.animated ? el('span', { className: 'badge-gif', textContent: 'GIF' }) : null,
@@ -562,6 +564,7 @@ function openDrawer(id) {
   $('editName').value = s.name;
   catSel.value = catVal;
   $('editKeywords').value = s.keywords || '';
+  $('editLore').value = s.lore || '';
   syncDrawerPolicyDom(s.aiPolicy || 'normal');
   syncDrawerCooldownDom(s);
 
@@ -599,12 +602,14 @@ async function saveDrawer(goNext = false) {
   const nextName = $('editName').value.trim();
   const nextCat = $('editCat').value;
   const nextKw = $('editKeywords').value.trim();
+  const nextLore = $('editLore').value.trim();
   const nextPolicy = state.editingPolicy || 'normal';
   const metaChanged =
     !cur ||
     nextName !== cur.name ||
     nextCat !== (cur.category || '日常反应') ||
-    nextKw !== (cur.keywords || '');
+    nextKw !== (cur.keywords || '') ||
+    nextLore !== (cur.lore || '');
   const policyChanged = !cur || nextPolicy !== (cur.aiPolicy || 'normal');
   try {
     await callTool(
@@ -616,6 +621,7 @@ async function saveDrawer(goNext = false) {
             new_name: nextName,
             category: nextCat,
             keywords: nextKw,
+            lore: nextLore,
             ai_policy: nextPolicy,
           },
     );
@@ -772,8 +778,9 @@ function bindEvents() {
   $('btnApiStop').onclick = byokDrawer.abortActiveApiTagging;
   $('btnApiAskAgent').onclick = () => {
     const L = t();
+    const hint = ($('apiContextHint')?.value || $('tagContextHint')?.value || '').trim();
     byokDrawer.closeApiDrawer();
-    sendOrCopyPrompt(L.askAgentPrompt(state.stats.pendingTag || 1), {
+    sendOrCopyPrompt(L.askAgentPrompt(state.stats.pendingTag || 1, hint), {
       onSent: () => showToast(L.toastAskAgentSent, 3600),
       onCopied: () => showToast(L.toastAskAgentCopied, 4200),
     });
@@ -852,7 +859,8 @@ function bindEvents() {
   $('btnAutoTag').onclick = () => {
     const L = t();
     const pendingCount = state.stats.pendingTag || 1;
-    sendOrCopyPrompt(L.autoTagPrompt(pendingCount), {
+    const hint = ($('tagContextHint')?.value || '').trim();
+    sendOrCopyPrompt(L.autoTagPrompt(pendingCount, hint), {
       onSent: () => {
         pulseAutoTagButton(L.btnAutoTagSent);
         showToast(L.toastAutoTagSent);
@@ -873,7 +881,8 @@ function bindEvents() {
   };
   $('btnAutoTagRecopy').onclick = async () => {
     const L = t();
-    await copyTextFallback(L.autoTagPrompt(state.stats.pendingTag || 1));
+    const hint = ($('tagContextHint')?.value || '').trim();
+    await copyTextFallback(L.autoTagPrompt(state.stats.pendingTag || 1, hint));
     pulseAutoTagButton(L.btnAutoTagCopied);
     showToast(L.toastAutoTagCopied, 2600);
   };

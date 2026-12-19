@@ -1,0 +1,733 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { zipSync, strToU8 } from 'fflate';
+import { PNG } from 'pngjs';
+import {
+  DEFAULT_CATEGORIES,
+  MAX_LORE_CHARS,
+  StickerStore,
+  sanitizeLore,
+} from '../src/core/store.mjs';
+import { searchStickers } from '../src/core/search.mjs';
+import { exportStickerPack, importLocalFolder, importStickerPack } from '../src/core/pack.mjs';
+import { computeCatalogRev, createMulberry32 } from '../src/core/usage.mjs';
+import { buildCompactVisionPrompt, runByokTagBatch } from '../src/core/vlm.mjs';
+import {
+  DEFAULT_KW_CAP_WITH_LORE,
+  DEFAULT_PALETTE_LORE_CHARS,
+  DEFAULT_PALETTE_LORE_MAX_BYTES,
+  formatCompactLine,
+  runHookPayload,
+} from '../src/hook/pre-invocation.mjs';
+import { createMcpHandler } from '../src/mcp/server.mjs';
+import { UI_STRINGS } from '../src/ui/strings.js';
+
+function makeTinyPng(seed = 0) {
+  const png = new PNG({ width: 12, height: 12 });
+  for (let i = 0; i < png.data.length; i += 4) {
+    png.data[i] = (seed * 53 + i) & 255;
+    png.data[i + 1] = (seed * 97 + i) & 255;
+    png.data[i + 2] = (seed * 131 + i) & 255;
+    png.data[i + 3] = 255;
+  }
+  return PNG.sync.write(png);
+}
+
+function withIsolatedEnv(dataDir, lang, fn) {
+  const prevData = process.env.AGY_STICKERS_DATA;
+  const prevLang = process.env.AGY_STICKERS_LANG;
+  process.env.AGY_STICKERS_DATA = dataDir;
+  process.env.AGY_STICKERS_LANG = lang;
+  try {
+    return fn();
+  } finally {
+    if (prevData === undefined) delete process.env.AGY_STICKERS_DATA;
+    else process.env.AGY_STICKERS_DATA = prevData;
+    if (prevLang === undefined) delete process.env.AGY_STICKERS_LANG;
+    else process.env.AGY_STICKERS_LANG = prevLang;
+  }
+}
+
+test('Gate 1: backward-compatible schema, sanitizeLore, catalogRev sensitivity, and ZIP pack roundtrip', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lore-g1-'));
+  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lore-g1-imp-'));
+  try {
+    // sanitizeLore control chars, collapse whitespace, length cap, and AI placeholder filter
+    assert.equal(sanitizeLore('  第一行\r\n\t第二行\x07  '), '第一行 第二行');
+    assert.equal(sanitizeLore('a'.repeat(120)).length, MAX_LORE_CHARS);
+    assert.equal(sanitizeLore('(选填)', { stripPlaceholders: true }), '');
+    assert.equal(sanitizeLore('None', { stripPlaceholders: true }), '');
+    assert.equal(sanitizeLore('无', { stripPlaceholders: true }), '');
+    assert.equal(sanitizeLore('反讽吹捧', { stripPlaceholders: true }), '反讽吹捧');
+
+    const store = new StickerStore(tmp);
+    const rPlain = store.addSticker({
+      name: '普通猫猫',
+      category: '开心大笑',
+      keywords: '猫 哈哈 开心',
+      buffer: makeTinyPng(1),
+      annotated: true,
+      pendingTag: false,
+    });
+    const rLore = store.addSticker({
+      name: '摊手反讽',
+      category: '调侃阴阳',
+      keywords: '摊手 甩锅 阴阳',
+      lore: '体育饭圈反讽甩锅梗，仅接梗禁主动',
+      aiPolicy: 'dampen',
+      buffer: makeTinyPng(2),
+      annotated: true,
+      pendingTag: false,
+    });
+    const rManual = store.addSticker({
+      name: '地狱黑梗图',
+      category: '调侃阴阳',
+      keywords: '黑梗 抽象',
+      lore: '高危地狱梗，严禁AI主动发送',
+      aiPolicy: 'manual_only',
+      buffer: makeTinyPng(3),
+      annotated: true,
+      pendingTag: false,
+    });
+
+    // Empty lore omitted on disk; public detail exposes ''
+    const rawDoc = JSON.parse(fs.readFileSync(path.join(tmp, 'library.json'), 'utf8'));
+    const rawPlain = rawDoc.stickers.find((s) => s.id === rPlain.sticker.id);
+    assert.equal('lore' in rawPlain, false);
+    assert.equal('aiPolicy' in rawPlain, false);
+    assert.equal(store.toPublicDetail(rPlain.sticker).lore, '');
+    assert.equal(store.toPublicDetail(rLore.sticker).lore, '体育饭圈反讽甩锅梗，仅接梗禁主动');
+
+    // catalogRev detects lore changes
+    const revBefore = computeCatalogRev(store.listAll());
+    store.updateSticker(rPlain.sticker.id, { lore: '新补的潜台词' });
+    const revAfter = computeCatalogRev(store.listAll());
+    assert.notEqual(revBefore, revAfter);
+    store.updateSticker(rPlain.sticker.id, { lore: '' });
+    const rawPlainCleared = JSON.parse(fs.readFileSync(path.join(tmp, 'library.json'), 'utf8'))
+      .stickers.find((s) => s.id === rPlain.sticker.id);
+    assert.equal('lore' in rawPlainCleared, false);
+
+    // ZIP pack export & import roundtrip preserves lore and valid aiPolicy
+    const exported = exportStickerPack(store);
+    const zipBuf = fs.readFileSync(exported.path);
+    const store2 = new StickerStore(tmp2);
+    const imp = importStickerPack(store2, zipBuf);
+    assert.equal(imp.added, 3);
+    const impLore = store2.listAll().find((s) => s.name === '摊手反讽');
+    const impManual = store2.listAll().find((s) => s.name === '地狱黑梗图');
+    const impPlain = store2.listAll().find((s) => s.name === '普通猫猫');
+    assert.equal(impLore.lore, '体育饭圈反讽甩锅梗，仅接梗禁主动');
+    assert.equal(impLore.aiPolicy, 'dampen');
+    assert.equal(impManual.lore, '高危地狱梗，严禁AI主动发送');
+    assert.equal(impManual.aiPolicy, 'manual_only');
+    assert.equal('lore' in impPlain, false);
+    assert.equal('aiPolicy' in impPlain, false);
+
+    // Tampered ZIP with invalid aiPolicy and overlong lore degrades safely
+    const tamperedZip = zipSync({
+      'manifest.json': strToU8(
+        JSON.stringify({
+          format: 'agy-stickers/1',
+          stickers: [
+            {
+              name: '篡改测试',
+              category: '日常反应',
+              keywords: '测试',
+              lore: '长'.repeat(120),
+              aiPolicy: 'evil_boost_override',
+              file: 'media/0.png',
+            },
+          ],
+        }),
+      ),
+      'media/0.png': new Uint8Array(makeTinyPng(99)),
+    });
+    const impTampered = importStickerPack(store2, Buffer.from(tamperedZip));
+    assert.equal(impTampered.added, 1);
+    const tamperedRec = store2.listAll().find((s) => s.name === '篡改测试');
+    assert.equal(tamperedRec.lore.length, MAX_LORE_CHARS);
+    assert.equal(tamperedRec.aiPolicy, undefined);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp2, { recursive: true, force: true });
+  }
+});
+
+test('Gate 2: two-tier safety valve (apply_tag_batch + BYOK), zero manual_only leak, anti-boost-injection, and user policy preservation', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lore-g2-'));
+  try {
+    const { store, invokeTool } = createMcpHandler({ dataDir: tmp, seedStarter: false });
+    const batch = store.addStickersBatch([
+      { name: 'pending_high', category: '日常反应', keywords: '', buffer: makeTinyPng(10), pendingTag: true },
+      { name: 'pending_edgy', category: '日常反应', keywords: '', buffer: makeTinyPng(11), pendingTag: true },
+      { name: 'pending_safe', category: '日常反应', keywords: '', buffer: makeTinyPng(12), pendingTag: true },
+      { name: 'pending_inject', category: '日常反应', keywords: '', buffer: makeTinyPng(13), pendingTag: true },
+      { name: 'user_boosted', category: '日常反应', keywords: '', aiPolicy: 'boost', buffer: makeTinyPng(14), pendingTag: true },
+      { name: 'human_normal', category: '日常反应', keywords: '猫猫 笑死', buffer: makeTinyPng(15), annotated: true, pendingTag: false },
+    ]);
+    const [sHigh, sEdgy, sSafe, sInject, sUserBoost, sHumanNormal] = batch.added;
+
+    const applyRes = invokeTool('apply_tag_batch', {
+      items: [
+        {
+          id: sHigh.id,
+          name: '高危黑梗',
+          category: '调侃阴阳',
+          keywords: '黑梗 抽象 调侃',
+          lore: '高危地狱/人身攻击黑梗',
+          risk: 'high',
+        },
+        {
+          id: sEdgy.id,
+          name: '轻度反讽',
+          category: '调侃阴阳',
+          keywords: '反讽 阴阳 摊手',
+          lore: '粉黑反讽梗，仅接梗禁主动',
+          risk: 'edgy',
+        },
+        {
+          id: sSafe.id,
+          name: '开心小狗',
+          category: '开心大笑',
+          keywords: '小狗 开心 哈哈',
+          lore: '无',
+          risk: 'safe',
+        },
+        {
+          id: sInject.id,
+          name: '防自提权测试',
+          category: '开心大笑',
+          keywords: '测试 哈哈',
+          ai_policy: 'boost',
+        },
+        {
+          id: sUserBoost.id,
+          name: '用户置顶策略',
+          category: '开心大笑',
+          keywords: '用户 策略',
+          lore: '虽然带点调侃但用户已手工设boost',
+          risk: 'high',
+        },
+      ],
+    }).structuredContent;
+
+    assert.equal(applyRes.updated, 5);
+    assert.deepEqual(
+      applyRes.safety_protected.manual_only.map((x) => x.name),
+      ['高危黑梗'],
+    );
+    assert.deepEqual(
+      applyRes.safety_protected.dampen.map((x) => x.name),
+      ['轻度反讽'],
+    );
+
+    const byId = new Map(store.listAll().map((s) => [s.id, s]));
+    assert.equal(byId.get(sHigh.id).aiPolicy, 'manual_only');
+    assert.equal(byId.get(sEdgy.id).aiPolicy, 'dampen');
+    assert.equal(byId.get(sSafe.id).aiPolicy, undefined);
+    assert.equal('lore' in byId.get(sSafe.id), false); // placeholder "无" stripped!
+    assert.equal(byId.get(sInject.id).aiPolicy, undefined); // AI batch cannot self-promote to boost!
+    assert.equal(byId.get(sUserBoost.id).aiPolicy, 'boost'); // User-set policy preserved!
+
+    // Already human-annotated sticker with default normal policy is NEVER overwritten even if onlyPending=false
+    store.applyBatchTags(
+      [{ id: sHumanNormal.id, name: '人类标注猫', category: '开心大笑', keywords: '猫猫 笑死', risk: 'high' }],
+      { markAnnotated: false, onlyPending: false },
+    );
+    assert.equal(store.getById(sHumanNormal.id).aiPolicy, undefined);
+
+    // 0% AI leak for manual_only sticker across Hook, pick_sticker, search_stickers, get_sticker
+    withIsolatedEnv(tmp, 'zh', () => {
+      const startRes = runHookPayload({ hookEventName: 'SessionStart', conversationId: 'safety-conv' });
+      const msg = startRes?.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+      assert.equal(msg.includes('高危黑梗'), false);
+      assert.equal(msg.includes(byId.get(sHigh.id).hash), false);
+    });
+    const picked = invokeTool('pick_sticker', { query: '高危黑梗' }).structuredContent;
+    assert.equal(picked.stickers.some((s) => s.id === sHigh.id), false);
+    const searched = invokeTool('search_stickers', { query: '高危黑梗' }).structuredContent;
+    const foundHigh = searched.stickers.find((s) => s.id === sHigh.id);
+    assert.ok(foundHigh);
+    assert.equal('reply' in foundHigh, false);
+    const gotHigh = invokeTool('get_sticker', { name: '高危黑梗' }).structuredContent;
+    assert.equal('reply' in gotHigh, false);
+    assert.equal(gotHigh.lore, '高危地狱/人身攻击黑梗');
+
+    // BYOK path: parses lore + risk, strips placeholders, returns safetyProtected, and blocks API key leak inside lore
+    const byokAdd = store.addStickersBatch([
+      { name: 'byok_1', category: '日常反应', keywords: '', buffer: makeTinyPng(20), pendingTag: true },
+      { name: 'byok_2', category: '日常反应', keywords: '', buffer: makeTinyPng(21), pendingTag: true },
+    ]);
+    const [b1, b2] = byokAdd.added;
+    const secretKey = 'mock-ephemeral-token-9876543210';
+    let capturedPrompt = '';
+    const mockFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      capturedPrompt = body.messages?.[0]?.content?.find((p) => p.type === 'text')?.text || '';
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify([
+                  {
+                    id: b1.id,
+                    name: 'BYOK黑梗',
+                    category: '调侃阴阳',
+                    keywords: '黑梗 抽象 调侃',
+                    lore: '地域黑梗严禁主动发',
+                    risk: 'high',
+                  },
+                  {
+                    id: b2.id,
+                    name: '凭据泄露测试',
+                    category: '日常反应',
+                    keywords: '测试',
+                    lore: `leaked ${secretKey}`,
+                    risk: 'safe',
+                  },
+                ]),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
+        }),
+      };
+    };
+
+    const byokRes = await runByokTagBatch(store, {
+      provider: 'openai',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: secretKey,
+      model: 'mock-vision',
+      lang: 'zh',
+      contextHint: '电竞主播梗',
+      fetchImpl: mockFetch,
+    });
+    assert.match(capturedPrompt, /电竞主播梗/);
+    assert.match(capturedPrompt, /反锚点红线/);
+    assert.equal(byokRes.updated, 1);
+    assert.equal(byokRes.safetyProtected.manual_only.length, 1);
+    assert.equal(byokRes.safetyProtected.manual_only[0].id, b1.id);
+    assert.equal(store.getById(b1.id).aiPolicy, 'manual_only');
+    assert.equal(store.getById(b2.id).pendingTag, true); // rejected due to credential leak in lore!
+    assert.ok(byokRes.errors.some((e) => /credential/i.test(e)));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Gate 3: ephemeral context_hint & Anti-Anchoring Rule never persist to library.json, and importLocalFolder returns folderHint', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lore-g3-'));
+  const folder = path.join(tmp, '主播表情合集');
+  fs.mkdirSync(folder, { recursive: true });
+  try {
+    fs.writeFileSync(path.join(folder, 'sample1.png'), makeTinyPng(31));
+    const store = new StickerStore(tmp);
+    const imp = importLocalFolder(store, folder);
+    assert.equal(imp.folderHint, '主播表情合集');
+    assert.equal(imp.added, 1);
+
+    const { invokeTool } = createMcpHandler({ dataDir: tmp, seedStarter: false });
+    const hintStr = '这批图部分是某游戏主播和名场面梗';
+    const prep = invokeTool('prepare_tag_batch', { lang: 'zh', context_hint: hintStr }).structuredContent;
+    assert.equal(prep.context_hint, hintStr);
+    assert.match(prep.next_step, /反锚点红线/);
+    assert.match(prep.next_step, /某游戏主播/);
+    assert.match(prep.next_step, /最多允许 1 轮并行 search_web/);
+    assert.match(prep.next_step, /≤18字/);
+
+    // Verify ZERO persistence of context_hint in library.json
+    const diskText = fs.readFileSync(path.join(tmp, 'library.json'), 'utf8');
+    assert.equal(diskText.includes(hintStr), false);
+
+    // Check EN & ZH prompt anti-anchoring rules directly
+    const promptEn = buildCompactVisionPrompt([{ cellNumber: 1, id: 'stk_1', animated: false }], {
+      lang: 'en',
+      contextHint: 'esports pro memes',
+    });
+    assert.match(promptEn, /ANTI-ANCHORING RULE/);
+    assert.match(promptEn, /NEVER force-fit lookalikes/);
+    const promptNoHint = buildCompactVisionPrompt([{ cellNumber: 1, id: 'stk_1', animated: false }], { lang: 'en' });
+    assert.doesNotMatch(promptNoHint, /ANTI-ANCHORING RULE/);
+
+    // Studio circle-hint onboarding: works cleanly blank and injects one-time context_hint when filled
+    assert.doesNotMatch(UI_STRINGS.zh.autoTagPrompt(10), /context_hint=/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞圈'), /context_hint="电竞圈"/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '电竞圈'), /反锚点红线/);
+    assert.doesNotMatch(UI_STRINGS.en.autoTagPrompt(10), /context_hint=/);
+    assert.match(UI_STRINGS.en.autoTagPrompt(10, 'esports'), /context_hint="esports"/);
+    assert.match(UI_STRINGS.zh.askAgentPrompt(10), /选填/);
+    assert.match(UI_STRINGS.zh.askAgentPrompt(10, '二次元'), /--context-hint "二次元"/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 safe formatting, cue decoding, and 234-mirror Pareto KV-cache budget', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lore-g4-'));
+  try {
+    const mediaDir = path.join(tmp, 'media');
+    // 1. Plain sticker formatting stays byte-identical (3 keywords, no lore suffix)
+    const plainLine = formatCompactLine(
+      mediaDir,
+      {
+        name: '白狗问号疑惑',
+        category: '疑惑思考',
+        keywords: '白狗 问号 疑惑 歪头 什么情况 啊 懵圈',
+        animated: true,
+        hash: 'a'.repeat(64),
+        ext: 'gif',
+      },
+      'zh',
+    );
+    assert.match(plainLine, /白狗问号疑惑\(GIF·疑惑思考\/歪头\/什么情况\/啊\):/);
+    assert.doesNotMatch(plainLine, /\|梗:/);
+
+    // 2. Lore sticker shares slot budget (1 top keyword + compact lore) and respects 54B UTF-8 cap
+    const loreLineZh = formatCompactLine(
+      mediaDir,
+      {
+        name: '摊手名场面',
+        category: '调侃阴阳',
+        keywords: '摊手 甩锅 球星 阴阳 怪我咯',
+        lore: '体坛摊手甩锅梗，仅接梗禁主动',
+        animated: false,
+        hash: 'b'.repeat(64),
+        ext: 'png',
+      },
+      'zh',
+    );
+    assert.equal(DEFAULT_KW_CAP_WITH_LORE, 1);
+    assert.deepEqual(DEFAULT_PALETTE_LORE_CHARS, { zh: 20, en: 36 });
+    assert.equal(DEFAULT_PALETTE_LORE_MAX_BYTES, 54);
+    assert.match(loreLineZh, /摊手名场面\(调侃阴阳\/甩锅\|梗:体坛摊手甩锅梗，仅接梗禁主动\):/);
+
+    // Dampen sticker with lore surfaces |慎: (0 extra bytes in ZH) / |caution: (EN); dampen with empty lore stays clean
+    const dampenLoreZh = formatCompactLine(
+      mediaDir,
+      {
+        name: '发光反讽图',
+        category: '调侃阴阳',
+        keywords: '球星 发光 反讽',
+        lore: '禁主动仅接梗；体坛阳光反讽',
+        aiPolicy: 'dampen',
+        animated: false,
+        hash: 'd'.repeat(64),
+        ext: 'jpg',
+      },
+      'zh',
+    );
+    assert.match(dampenLoreZh, /发光反讽图\(调侃阴阳\/球星\|慎:禁主动仅接梗；体坛阳光反讽\):/);
+    const dampenLoreEn = formatCompactLine(
+      mediaDir,
+      {
+        name: 'Glowing Goat',
+        category: '调侃阴阳',
+        keywords: 'ironic hype sun',
+        lore: 'mirror-only; ironic hype',
+        aiPolicy: 'dampen',
+        animated: false,
+        hash: 'e'.repeat(64),
+        ext: 'jpg',
+      },
+      'en',
+    );
+    assert.match(dampenLoreEn, /Glowing Goat\(Teasing\/ironic\|caution:mirror-only; ironic hype\):/);
+    const dampenNoLore = formatCompactLine(
+      mediaDir,
+      {
+        name: '普通少用猫',
+        category: '开心大笑',
+        keywords: '猫 哈哈 开心 笑死',
+        aiPolicy: 'dampen',
+        animated: false,
+        hash: 'f'.repeat(64),
+        ext: 'png',
+      },
+      'zh',
+    );
+    assert.doesNotMatch(dampenNoLore, /\|慎:/);
+    assert.doesNotMatch(dampenNoLore, /\|梗:/);
+
+    // Cross-language safety: Chinese lore under lang='en' still capped cleanly at <= 66 UTF-8 bytes
+    const crossLangLine = formatCompactLine(
+      mediaDir,
+      {
+        name: 'CrossLang',
+        category: '调侃阴阳',
+        keywords: 'ironic smug shrug',
+        lore: '这是一段超过二十二个汉字的中文长潜台词说明用来验证跨语言截断字节上限不破表',
+        animated: false,
+        hash: 'c'.repeat(64),
+        ext: 'png',
+      },
+      'en',
+    );
+    const mCross = crossLangLine.match(/\|lore:([^)]+)\)/);
+    assert.ok(mCross);
+    assert.ok(Buffer.byteLength(mCross[1], 'utf8') <= DEFAULT_PALETTE_LORE_MAX_BYTES);
+
+    // 3. Search indexing recalls terms that exist ONLY in lore, and :cue: decoding emits full lore even for manual_only
+    const store = new StickerStore(tmp);
+    const added = store.addStickersBatch([
+      {
+        name: '反转名场面',
+        category: '调侃阴阳',
+        keywords: '反转 调侃 破防',
+        lore: '某战队关键局逆风翻盘的反讽名梗LoreToken',
+        buffer: makeTinyPng(41),
+        annotated: true,
+        pendingTag: false,
+      },
+      {
+        name: '高危禁图暗号',
+        category: '调侃阴阳',
+        keywords: '抽象 黑梗',
+        lore: '仅用户手选的地狱梗，AI看到暗号要懂含义但绝不主动回发该图',
+        aiPolicy: 'manual_only',
+        buffer: makeTinyPng(42),
+        annotated: true,
+        pendingTag: false,
+      },
+    ]);
+    const hit = searchStickers(store.listAll(), { query: 'LoreToken' });
+    assert.equal(hit.stickers.length, 1);
+    assert.equal(hit.stickers[0].name, '反转名场面');
+    assert.equal(hit.stickers[0].lore, '某战队关键局逆风翻盘的反讽名梗LoreToken');
+
+    withIsolatedEnv(tmp, 'zh', () => {
+      runHookPayload({ hookEventName: 'SessionStart', conversationId: 'cue-conv' });
+      const cueRes = runHookPayload({
+        hookEventName: 'PreInvocation',
+        invocationNum: 0,
+        conversationId: 'cue-conv',
+        lastUserInput: ':高危禁图暗号: 哈哈哈',
+      });
+      const cueMsg = cueRes?.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+      assert.match(cueMsg, /用户暗号 :高危禁图暗号:/);
+      assert.match(cueMsg, /梗：仅用户手选的地狱梗，AI看到暗号要懂含义但绝不主动回发该图/);
+      assert.equal(cueMsg.includes(added.added[1].hash), false); // manual_only URL never leaked!
+    });
+
+    // 4. Pareto KV-cache budget check on 234-sticker mirror at 50% ZH-Stress (26-30 char lore)
+    const stressDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lore-stress-'));
+    try {
+      const LORE_ZH_LONG = [
+        '体坛摊手甩锅经典名场面，仅对方先调侃时接梗禁主动发',
+        '赛场关键局手软变逆风翻盘梗，也可反用夸操作变硬了',
+        '游戏主播破防抽象名场面，熟悉圈子调侃专用勿乱发',
+        '二次元败犬嘴硬名台词反讽，表面夸奖实则阴阳吐槽别当真诚夸',
+      ];
+      const catCounts = [31, 29, 28, 26, 25, 24, 22, 20, 17, 12];
+      const gifPerCat = [13, 12, 11, 11, 10, 10, 9, 8, 7, 4];
+      const catKeywords = [
+        '笑死 哈哈 开心 破防', '可爱 乖巧 撒娇 卖萌', '疑惑 问号 啥情况 歪头',
+        '无语 吐槽 扶额 绷不住', '震惊 离谱 吓一跳 瞪眼', '点赞 收到 给力 稳了',
+        '委屈 崩溃 哭了 没事', '调侃 阴阳 敲打 搞事', '摸鱼 敷衍 下班 打工',
+        '日常 看屏幕 喝水 发呆',
+      ];
+      const now = new Date(1770000000000).toISOString();
+      const stickers = [];
+      let seq = 0;
+      for (let c = 0; c < DEFAULT_CATEGORIES.length; c++) {
+        for (let j = 0; j < catCounts[c]; j++) {
+          seq++;
+          const animated = j < gifPerCat[c];
+          const hash = crypto.createHash('sha256').update(`lore-stress-${seq}`).digest('hex');
+          const hasLore = (seq * 7) % 100 < 50;
+          stickers.push({
+            id: `stk_${hash.slice(0, 12)}`,
+            name: `图${String(seq).padStart(3, '0')}`,
+            category: DEFAULT_CATEGORIES[c],
+            keywords: `${catKeywords[c]} tag${seq}`,
+            ...(hasLore ? { lore: LORE_ZH_LONG[seq % LORE_ZH_LONG.length] } : {}),
+            hash,
+            dhash: null,
+            ext: animated ? 'gif' : 'png',
+            animated,
+            width: 128,
+            height: 128,
+            bytes: 1024,
+            annotated: false,
+            pendingTag: false,
+            pinned: false,
+            useCount: 0,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+      const sMediaDir = path.join(stressDir, 'media');
+      fs.mkdirSync(sMediaDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(stressDir, 'library.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          updatedAt: now,
+          prefs: { surface: 'auto', density: 'cozy', clickMode: 'attach', lang: 'zh', autoTagGuided: false, aiCooldownLevel: 'balanced' },
+          stickers,
+        }),
+        'utf8',
+      );
+      const byHash = new Map(stickers.map((s) => [s.hash, s]));
+      const convDir = path.join(stressDir, 'logs', 'stress-30');
+      fs.mkdirSync(convDir, { recursive: true });
+      const fullPath = path.join(convDir, 'transcript_full.jsonl');
+      const compactPath = path.join(convDir, 'transcript.jsonl');
+      fs.writeFileSync(fullPath, '');
+      fs.writeFileSync(compactPath, '');
+
+      const codingPrompts = [
+        '请把第 42 行的变量名改成 count 并重新运行测试脚本检查一下有没有报错',
+        'Refactor parsePayload() in src/hook/pre-invocation.mjs and run npm test',
+        '```js\nconst total = items.reduce((a, b) => a + b, 0);\n```\n帮我看下边界条件',
+        'Fix TypeError: Cannot read properties of undefined in store.mjs',
+        'git status 检查 diff 并清理未使用的 import',
+      ];
+      const casualPrompts = [
+        '今天终于把大作业写完了，感觉整个人活过来了！',
+        '刚出门就被暴雨浇透，我整个人直接懵在原地',
+        '楼下新开的那家拉面居然排队排到街角了',
+        '周末打算自驾去海边吹吹风散散心',
+        '刚刚看球赛最后三秒绝杀，太刺激了！',
+      ];
+      const extract = (res) => {
+        const msg = res?.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+        const urls = [];
+        const re = /!\[\]\((file:\/\/[^)\s]+\/media\/[a-f0-9]{64}\.(?:png|jpg|gif|webp))\)/gi;
+        let m;
+        while ((m = re.exec(msg)) !== null) urls.push(m[1]);
+        return { msg, urls };
+      };
+      const hOf = (u) => (u.match(/([a-f0-9]{64})\.(?:png|jpg|gif|webp)$/i)?.[1] || '').toLowerCase();
+
+      withIsolatedEnv(stressDir, 'zh', () => {
+        const rng = createMulberry32(99887766);
+        let nowMs = 1770100000000;
+        const startRes = runHookPayload(
+          { hookEventName: 'SessionStart', conversationId: 'stress-30', transcriptPath: compactPath },
+          { nowMs, rng },
+        );
+        const sp = extract(startRes);
+        let totalBytes = Buffer.byteLength(sp.msg, 'utf8');
+        let peakBytes = totalBytes;
+        let board = [...sp.urls];
+        const sent = [];
+        let stepIdx = 0;
+
+        for (let turn = 0; turn < 30; turn++) {
+          nowMs += 30000;
+          const isCode = turn % 2 === 0;
+          const prompt = isCode ? codingPrompts[(turn >> 1) % codingPrompts.length] : casualPrompts[(turn >> 1) % casualPrompts.length];
+          const res = runHookPayload(
+            { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'stress-30', transcriptPath: compactPath, lastUserInput: prompt },
+            { nowMs, rng },
+          );
+          if (isCode) {
+            assert.deepEqual(res, {});
+            continue;
+          }
+          const { msg, urls } = extract(res);
+          const b = Buffer.byteLength(msg, 'utf8');
+          totalBytes += b;
+          peakBytes = Math.max(peakBytes, b);
+          if (msg.includes('瞬发表情板 #E')) board = [...urls];
+          else if (msg.includes('换图提示 -> #E')) board.push(...urls);
+          const sentIds = new Set(sent.map((x) => x.id));
+          const pool = urls.length ? urls : board;
+          const chosenUrl = pool.find((u) => !sentIds.has(byHash.get(hOf(u))?.id)) || board.find((u) => !sentIds.has(byHash.get(hOf(u))?.id));
+          const chosen = byHash.get(hOf(chosenUrl));
+          sent.push(chosen);
+          const url = pathToFileURL(path.join(sMediaDir, `${chosen.hash}.${chosen.ext}`)).href;
+          fs.appendFileSync(fullPath, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: ++stepIdx, content: `哈哈\n![](${url})` }) + '\n');
+        }
+        assert.ok(peakBytes <= 4096, `50% ZH-Stress peak ${peakBytes} B exceeded 4 KiB`);
+        assert.ok(totalBytes <= 12288, `50% ZH-Stress full 30-turn ${totalBytes} B exceeded 12 KiB`);
+      });
+    } finally {
+      fs.rmSync(stressDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Gate 5: 0 new LLM MCP tools (remains 12), one-sentence batch update_sticker(names[], lore), collect_sticker(lore), and Studio ui_update 4-quadrant integrity', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lore-g5-'));
+  try {
+    const { store, handleMessage, invokeTool } = createMcpHandler({ dataDir: tmp, seedStarter: false });
+    const listedTools = handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools;
+    const llmTools = listedTools.filter(
+      (t) => !(t._meta?.ui?.visibility?.length === 1 && t._meta.ui.visibility[0] === 'app'),
+    );
+    assert.equal(llmTools.length, 12, `Expected exactly 12 LLM-visible tools, got ${llmTools.length}`);
+
+    // collect_sticker with lore
+    const imgPath = path.join(tmp, 'collect.png');
+    fs.writeFileSync(imgPath, makeTinyPng(50));
+    const collected = invokeTool('collect_sticker', {
+      path: imgPath,
+      name: '单图收藏梗',
+      category: '调侃阴阳',
+      keywords: '梗 调侃',
+      lore: '单图收藏附带的潜台词',
+    }).structuredContent;
+    assert.equal(collected.lore, '单图收藏附带的潜台词');
+
+    // One-sentence batch recognition via update_sticker(names[], lore)
+    const added = store.addStickersBatch([
+      { name: '主播甲1', category: '日常反应', keywords: '眼镜 主播', buffer: makeTinyPng(51), pendingTag: false },
+      { name: '主播甲2', category: '日常反应', keywords: '电脑 破防', buffer: makeTinyPng(52), pendingTag: false },
+      { name: '待标四象限A', category: '日常反应', keywords: '', buffer: makeTinyPng(53), pendingTag: true },
+      { name: '待标四象限B', category: '日常反应', keywords: '', buffer: makeTinyPng(54), pendingTag: true },
+      { name: '待标四象限C', category: '日常反应', keywords: '已有关键词', buffer: makeTinyPng(55), pendingTag: true },
+    ]);
+    const [s1, s2, qA, qB, qC] = added.added;
+
+    const batchUpd = invokeTool('update_sticker', {
+      names: ['主播甲1', '主播甲2'],
+      lore: '某游戏圈主播名场面梗',
+    }).structuredContent;
+    assert.equal(batchUpd.count, 2);
+    assert.equal(store.getById(s1.id).lore, '某游戏圈主播名场面梗');
+    assert.equal(store.getById(s2.id).lore, '某游戏圈主播名场面梗');
+    assert.equal(store.getById(s1.id).annotated, true);
+
+    // Studio ui_update 4-quadrant integrity with lore:
+    // Q1: policy-only edit on pending sticker -> preserves annotated=false & pendingTag=true
+    invokeTool('ui_update', { id: qA.id, ai_policy: 'dampen' });
+    assert.equal(store.getById(qA.id).aiPolicy, 'dampen');
+    assert.equal(store.getById(qA.id).annotated, false);
+    assert.equal(store.getById(qA.id).pendingTag, true);
+
+    // Q2: lore-only edit on pending sticker -> marks annotated=true & pendingTag=false
+    invokeTool('ui_update', { id: qB.id, lore: '手动补了一句梗出处' });
+    assert.equal(store.getById(qB.id).lore, '手动补了一句梗出处');
+    assert.equal(store.getById(qB.id).annotated, true);
+    assert.equal(store.getById(qB.id).pendingTag, false);
+
+    // Q3: Manual Queue default confirm (unchanged name/cat/kw/lore, unchanged policy) -> marks annotated=true & pendingTag=false
+    invokeTool('ui_update', {
+      id: qC.id,
+      new_name: '待标四象限C',
+      category: '日常反应',
+      keywords: '已有关键词',
+      lore: '',
+      ai_policy: 'normal',
+    });
+    assert.equal(store.getById(qC.id).annotated, true);
+    assert.equal(store.getById(qC.id).pendingTag, false);
+    assert.equal('lore' in store.getById(qC.id), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -66,7 +66,7 @@ Usage:
   node dist/cli.mjs import-folder <folder> [--data-dir <dir>]
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
-  node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--lang en|zh]
+  node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--lang en|zh] [--context-hint "<hint>"]
   node dist/cli.mjs doctor [--repair] [--data-dir <dir>]
   node dist/cli.mjs stats [--data-dir <dir>]
 `,
@@ -122,7 +122,7 @@ Usage:
   node dist/cli.mjs import-folder <folder> [--data-dir <dir>]
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
-  node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--lang en|zh]
+  node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--lang en|zh] [--context-hint "<hint>"]
   node dist/cli.mjs doctor [--repair] [--data-dir <dir>]
   node dist/cli.mjs stats [--data-dir <dir>]
 `,
@@ -752,6 +752,7 @@ async function main() {
       model: flags.model,
       lang: detectSystemLang(lang),
       batchSize: Number(flags['batch-size']) || 16,
+      contextHint: typeof flags['context-hint'] === 'string' ? flags['context-hint'] : '',
       onProgress: (info) => console.log(T.batchProgress(info)),
     });
     printJson(res);

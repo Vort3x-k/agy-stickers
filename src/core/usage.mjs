@@ -88,6 +88,7 @@ export function computeCatalogRev(stickers) {
         s.id || '',
         s.name || '',
         s.category || '',
+        s.lore || '',
         s.pinned ? 1 : 0,
         s.annotated ? 1 : 0,
         normalizeAiPolicy(s.aiPolicy),

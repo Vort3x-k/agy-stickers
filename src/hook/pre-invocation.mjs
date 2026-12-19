@@ -14,6 +14,7 @@ import {
   ensureSessionState,
   hasSafeMedia,
   isEligibleForAi,
+  normalizeAiPolicy,
   normalizeCooldownLevel,
   readUsageState,
   recordAiSentSignal,
@@ -37,6 +38,9 @@ const MAX_DECODED_CUES = 12;
 const MAX_INJECT_BYTES = 32 * 1024; // Hard safety ceiling well below Antigravity's 48 KiB (49,152 B) limit
 const MAX_LRU_OTHER_SESSIONS = 4;
 const IDLE_CASUAL_REFRESH_TURNS = 14;
+export const DEFAULT_PALETTE_LORE_CHARS = Object.freeze({ zh: 20, en: 36 });
+export const DEFAULT_PALETTE_LORE_MAX_BYTES = 54;
+export const DEFAULT_KW_CAP_WITH_LORE = 1;
 
 const CODE_FENCE_RE = /```|^\s*~~~(?=[ \t]*(?:$|[a-zA-Z0-9_+#.-]))/m;
 const SQL_DECL_RE =
@@ -120,33 +124,70 @@ function readLibraryFast(dataDir) {
   }
 }
 
-function safeInlineMeta(raw, maxLen = 80) {
-  return String(raw || '').replace(/[\x00-\x1f\x7f\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+function safeInlineMeta(raw, maxLen = 80, maxBytes = Infinity) {
+  const normalized = String(raw || '').replace(/[\x00-\x1f\x7f\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!normalized || maxLen <= 0 || maxBytes <= 0) return '';
+  let out = '';
+  let chars = 0;
+  let bytes = 0;
+  for (const ch of normalized) {
+    if (chars >= maxLen) break;
+    const cb = Buffer.byteLength(ch, 'utf8');
+    if (bytes + cb > maxBytes) break;
+    out += ch;
+    chars++;
+    bytes += cb;
+  }
+  return out.trim();
 }
 
 /**
  * Format one compact zero-tool-call palette entry.
  * Deduplicates keywords already covered by sticker name or category so limited slots carry
  * high-signal colloquial triggers (keeping >= 1 keyword fallback when keywords exist).
+ * Ordinary memes (empty lore) stay byte-identical (3 keywords, 0 extra bytes); memes with
+ * non-empty lore share their slot budget (1 top keyword + compact lore) to preserve KV-cache headroom.
  */
-export function formatCompactLine(mediaDir, s, lang = 'en') {
+export function formatCompactLine(mediaDir, s, lang = 'en', opts = {}) {
+  const isZh = lang === 'zh';
+  const hasExplicitLoreCap = opts?.loreMaxChars !== undefined && opts?.loreMaxChars !== null && Number.isFinite(Number(opts.loreMaxChars));
+  const loreMaxChars = hasExplicitLoreCap
+    ? Math.max(0, Math.floor(Number(opts.loreMaxChars)))
+    : DEFAULT_PALETTE_LORE_CHARS[isZh ? 'zh' : 'en'];
+  const loreMaxBytes = hasExplicitLoreCap ? Infinity : DEFAULT_PALETTE_LORE_MAX_BYTES;
+  const kwCapWithLore =
+    opts?.kwCapWithLore !== undefined && opts?.kwCapWithLore !== null && Number.isFinite(Number(opts.kwCapWithLore))
+      ? Math.max(0, Math.floor(Number(opts.kwCapWithLore)))
+      : DEFAULT_KW_CAP_WITH_LORE;
+  const shortLore = loreMaxChars > 0 ? safeInlineMeta(s.lore || '', loreMaxChars, loreMaxBytes) : '';
+  const kwCap = shortLore ? kwCapWithLore : 3;
+
   const cat = safeInlineMeta(categoryLabel(s.category || '日常反应', lang), 40);
   const name = safeInlineMeta(s.name, 40);
   const nameCatLow = `${name} ${cat}`.toLowerCase();
   const rawWords = safeInlineMeta(s.keywords || '', 160).split(/\s+/).filter(Boolean);
   const unique = [];
   const seenLow = new Set();
-  for (const w of rawWords) {
-    const low = w.toLowerCase();
-    if (seenLow.has(low)) continue;
-    seenLow.add(low);
-    if (!nameCatLow.includes(low)) unique.push(w);
-    if (unique.length >= 3) break;
+  if (kwCap > 0) {
+    for (const w of rawWords) {
+      const low = w.toLowerCase();
+      if (seenLow.has(low)) continue;
+      seenLow.add(low);
+      if (!nameCatLow.includes(low)) unique.push(w);
+      if (unique.length >= kwCap) break;
+    }
   }
-  const kwList = unique.length > 0 ? unique : rawWords.slice(0, 1);
+  const kwList = kwCap > 0 ? (unique.length > 0 ? unique : rawWords.slice(0, 1)) : [];
   const shortKw = kwList.join('/');
   const tag = s.animated ? 'GIF·' : '';
-  const hint = shortKw ? `${tag}${cat}/${shortKw}` : `${tag}${cat}`;
+  const baseHint = shortKw ? `${tag}${cat}/${shortKw}` : `${tag}${cat}`;
+  const isDampen = normalizeAiPolicy(s.aiPolicy) === 'dampen';
+  const loreSeg = shortLore
+    ? isZh
+      ? `${isDampen ? '|慎:' : '|梗:'}${shortLore}`
+      : `${isDampen ? '|caution:' : '|lore:'}${shortLore}`
+    : '';
+  const hint = `${baseHint}${loreSeg}`;
   const hashLow = String(s.hash || '').toLowerCase();
   const extLow = String(s.ext || '').toLowerCase();
   const uri = pathToFileURL(path.join(mediaDir, `${hashLow}.${extLow}`)).href.replace(/\(/g, '%28').replace(/\)/g, '%29');
@@ -216,6 +257,10 @@ export function runHookPayload(payload, options = {}) {
   const doc = readLibraryFast(dataDir);
   const lang = detectSystemLang(doc?.prefs?.lang);
   const isZh = lang === 'zh';
+  const lineOpts = {
+    loreMaxChars: options.loreMaxChars,
+    kwCapWithLore: options.kwCapWithLore,
+  };
   const convId = String(payload.conversationId || '_default');
   const mediaDir = path.join(dataDir, 'media');
 
@@ -350,9 +395,11 @@ export function runHookPayload(payload, options = {}) {
       const cat = safeInlineMeta(categoryLabel(stk.category || '日常反应', lang), 40);
       const safeName = safeInlineMeta(stk.name, 40);
       const safeKw = safeInlineMeta(stk.keywords || stk.name, 140);
-      decodedByKey.set(stk.id, { cat, safeName, safeKw, count: 1 });
+      const safeLore = safeInlineMeta(stk.lore || '', 80);
+      decodedByKey.set(stk.id, { cat, safeName, safeKw, safeLore, count: 1 });
       decodedIds.push(stk.id);
       tokenHints.push(stk.category, cat, stk.keywords || stk.name);
+      if (safeLore) tokenHints.push(safeLore);
     }
   }
 
@@ -473,18 +520,19 @@ export function runHookPayload(payload, options = {}) {
             : `[AGY Stickers Instant Palette #E${nextEpoch} · 0-Tool] Data only. Paste 1 ![](file:///...) in casual chat; NEVER repeat sent URLs or call tools:`,
         );
         for (const s of palette) {
-          lines.push(formatCompactLine(mediaDir, s, lang));
+          lines.push(formatCompactLine(mediaDir, s, lang, lineOpts));
         }
       }
     }
 
     // Decoded user :cue: lines
     if (decodedByKey.size > 0) {
-      const decodedTokens = Array.from(decodedByKey.values()).map(({ cat, safeName, safeKw, count }) => {
+      const decodedTokens = Array.from(decodedByKey.values()).map(({ cat, safeName, safeKw, safeLore, count }) => {
         const rep = count > 1 ? ` ×${count}` : '';
+        const lorePart = safeLore ? (isZh ? ` · 梗：${safeLore}` : ` | lore: ${safeLore}`) : '';
         return isZh
-          ? `- 用户暗号 :${safeName}:${rep} → 分类「${cat}」· 含义：${safeKw}`
-          : `- User cue :${safeName}:${rep} -> [${cat}] ${safeKw}`;
+          ? `- 用户暗号 :${safeName}:${rep} → 分类「${cat}」· 含义：${safeKw}${lorePart}`
+          : `- User cue :${safeName}:${rep} -> [${cat}] ${safeKw}${lorePart}`;
       });
       lines.push(
         isZh ? '[AGY Stickers 用户暗号已零延迟解码（免调 get_sticker）]' : '[AGY Stickers Decoded User Cues (0-latency)]',
@@ -534,7 +582,7 @@ export function runHookPayload(payload, options = {}) {
               : `[AGY Stickers Swap Notice -> #E${curEpoch}] Do NOT repeat: ${revokedLabels}. Never copy old URLs; use palette or swap:`,
           );
           for (const r of replacements) {
-            deltaLines.push(formatCompactLine(mediaDir, r, lang));
+            deltaLines.push(formatCompactLine(mediaDir, r, lang, lineOpts));
           }
         } else {
           deltaLines.push(
@@ -559,7 +607,7 @@ export function runHookPayload(payload, options = {}) {
     if (extrasBudget > 0 && userText) {
       const intentQuery =
         extractIntentQuery(cleanedForIntent, { allowShortFallback: !hasDelta }) ||
-        (tokenHints.length > 0 ? tokenHints.slice(0, 3).join(' ') : '');
+        (tokenHints.length > 0 ? tokenHints.slice(0, 4).join(' ') : '');
       if (intentQuery) {
         const excludeForExtras = new Set([
           ...sess.activePalette,
@@ -584,7 +632,7 @@ export function runHookPayload(payload, options = {}) {
           if (!full || !isEligibleForAi(full)) continue;
           excludeForExtras.add(full.id);
           extraIds.push(full.id);
-          extras.push(formatCompactLine(mediaDir, full, lang));
+          extras.push(formatCompactLine(mediaDir, full, lang, lineOpts));
           if (extras.length >= extrasBudget) break;
         }
         if (extras.length > 0) {

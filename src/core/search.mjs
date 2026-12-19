@@ -105,7 +105,8 @@ function getSearchIndex(stickers) {
     const catEn = categoryLabel(catKey, 'en').toLowerCase();
     const catL = `${catKey.toLowerCase()}${catEn && catEn !== catKey.toLowerCase() ? ` ${catEn}` : ''}`;
     const kwL = (s.keywords || '').toLowerCase();
-    const combined = `${nameL} ${catL} ${kwL}`;
+    const loreL = (s.lore || '').toLowerCase();
+    const combined = loreL ? `${nameL} ${catL} ${kwL} ${loreL}` : `${nameL} ${catL} ${kwL}`;
     const isPending = Boolean(s.pendingTag);
     const policy = normalizeAiPolicy(s.aiPolicy);
     if (isEligibleForAi(s)) eligibleCount++;
@@ -114,7 +115,7 @@ function getSearchIndex(stickers) {
     } else {
       taggedCount++;
       categories[s.category] = (categories[s.category] || 0) + 1;
-      const docTerms = new Set(splitTokens(kwL));
+      const docTerms = new Set(splitTokens(loreL ? `${kwL} ${loreL}` : kwL));
       for (const dt of docTerms) termDf.set(dt, (termDf.get(dt) || 0) + 1);
     }
 
@@ -124,6 +125,7 @@ function getSearchIndex(stickers) {
       nameL,
       catL,
       kwL,
+      loreL,
       combined,
       isPending,
       boost: (s.annotated ? 15 : 0) + (s.pinned && policy !== 'dampen' ? 12 : 0) + Math.min(8, s.useCount || 0),
@@ -188,6 +190,7 @@ function compactSticker(s, formatReply = null) {
     keywords: s.keywords,
     animated: Boolean(s.animated),
   };
+  if (s.lore) out.lore = s.lore;
   if (s.annotated) out.annotated = true;
   if (s.pinned) out.pinned = true;
   if (s.pendingTag) out.pendingTag = true;
@@ -364,11 +367,13 @@ export function searchStickers(
       else if (fieldContainsPrepared(r.nameL, normQ, qIsPureAscii, qRequireRight)) score += 75;
       if (fieldContainsPrepared(r.catL, normQ, qIsPureAscii, qRequireRight)) score += 34;
       if (fieldContainsPrepared(r.kwL, normQ, qIsPureAscii, qRequireRight)) score += 42 * qIdf;
+      if (r.loreL && fieldContainsPrepared(r.loreL, normQ, qIsPureAscii, qRequireRight)) score += 36 * qIdf;
     } else {
       if (normQ === r.nameL) score += 140;
       else if (fieldContainsPrepared(r.nameL, normQ, qIsPureAscii, qRequireRight)) score += 55;
       if (fieldContainsPrepared(r.catL, normQ, qIsPureAscii, qRequireRight)) score += 22;
       if (fieldContainsPrepared(r.kwL, normQ, qIsPureAscii, qRequireRight)) score += 30 * qIdf;
+      if (r.loreL && fieldContainsPrepared(r.loreL, normQ, qIsPureAscii, qRequireRight)) score += 24 * qIdf;
 
       for (let t = 0; t < preparedTerms.length; t++) {
         const pt = preparedTerms[t];
@@ -376,6 +381,7 @@ export function searchStickers(
         else if (fieldContainsPrepared(r.nameL, pt.term, pt.isPureAscii, pt.requireRight)) score += 20;
         if (fieldContainsPrepared(r.catL, pt.term, pt.isPureAscii, pt.requireRight)) score += 12;
         if (fieldContainsPrepared(r.kwL, pt.term, pt.isPureAscii, pt.requireRight)) score += 12 * pt.idf;
+        if (r.loreL && fieldContainsPrepared(r.loreL, pt.term, pt.isPureAscii, pt.requireRight)) score += 14 * pt.idf;
       }
     }
 

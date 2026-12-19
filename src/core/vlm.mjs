@@ -1,6 +1,6 @@
 import { allowedCategoriesForPrompt, detectSystemLang, findByokEnvEntry, isLoopbackHostname } from './i18n.mjs';
 import { buildContactSheet } from './media.mjs';
-import { mimeForExt } from './store.mjs';
+import { mimeForExt, normalizeSafetyRisk, sanitizeLore } from './store.mjs';
 
 export const DEFAULT_GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1';
@@ -200,10 +200,19 @@ export function resolveByokConfig({
   };
 }
 
+export function sanitizeContextHint(raw) {
+  return String(raw ?? '')
+    .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+}
+
 /** Token-efficient bilingual prompt for 4x4 filmstrip contact sheets & direct WebP batches. */
-export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet' } = {}) {
+export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', contextHint = '' } = {}) {
   const isZh = lang === 'zh';
   const cats = allowedCategoriesForPrompt(lang).join(isZh ? '、' : ', ');
+  const cleanHint = sanitizeContextHint(contextHint);
   const mapLines = items
     .map((c, idx) => {
       const label = mode === 'sheet' ? `#${c.cellNumber}` : `Image ${idx + 1}`;
@@ -219,26 +228,46 @@ export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet' } 
     .join('\n');
 
   if (isZh) {
-    return [
+    const lines = [
       mode === 'sheet' ? '表情包标注员：标完下图所有蓝色编号(#1,#2...)。' : '表情包标注员：按序标注每张图。',
       '1. 粉色「GIF 1>2>3」/「GIF 1>2>3>4」胶片格内 F1→F4 是同一动图连续帧，绝不数成多物体，读出动作与情绪转折。',
       '2. 优先读图内字；无字图细判微表情(怀疑vs委屈，憋笑vs冷笑)。',
       `3. name: 3~8字中文暗号(无标点、禁写“三帧/拼图/胶片”、批内不重名)；category 单选: ${cats}。`,
-      '4. keywords: 6~10个空格词=主体+动作/字+聊天触发词(如 为什么 绷不住 稳了 笑死)。',
+      '4. keywords: 6~10个空格词=主体+动作/字+聊天触发词；若属知名热梗，务必补入2~4个聊天常用接梗口头禅/对暗号短词/原台词。',
+      '5. lore(选填，≤18字，禁忌前置；普通图或拿不准必留空严禁瞎编): 仅高置信认出知名梗/反讽/圈层黑梗时填写，先把禁忌/语气放最前(如“禁主动仅接梗；反讽吹捧非真夸”)。',
+      '6. risk(选填，默认"safe"): 仇恨极端/种族歧视/地域黑/恶性人身攻击填"high"；粉黑反讽/强阴阳/已高度解构的体育或亚文化恶搞梗填"edgy"(lore以“禁主动仅接梗；”开头)；普通图省略。',
+    ];
+    if (cleanHint) {
+      lines.push(
+        `[一次性圈子参考（绝非整批全属同一人物/圈子）] ${cleanHint}。反锚点红线：仅五官、场景、画面字或经典梗动作高置信吻合才套用人物/梗；仅外观略似(如戴眼镜/体型相近)的他人或普通图严禁硬套，按画面客观打标并留空lore。`,
+      );
+    }
+    lines.push(
       mapLines,
-      '仅输出JSON数组：[{"id":"...","name":"...","category":"...","keywords":"..."}]',
-    ].join('\n');
+      '仅输出JSON数组(普通安全图可省略lore与risk)：[{"id":"...","name":"...","category":"...","keywords":"...","lore":"","risk":"safe"}]',
+    );
+    return lines.join('\n');
   }
 
-  return [
+  const lines = [
     mode === 'sheet' ? 'Tag every numbered meme cell (#1, #2...) in this contact sheet.' : 'Tag each meme image in order.',
     '1. Pink "GIF 1>2>3" / "GIF 1>2>3>4" filmstrips show F1->F4 of ONE animated subject—never count multiples; read motion & punchline.',
     '2. Read caption text first; else read subtle eyes/mouth/gesture accurately.',
     `3. name: 2-4 word cue (no colons/punctuation, never "filmstrip/grid/frames", unique); category (one of): ${cats}.`,
-    '4. keywords: 6-10 space-separated lowercase words (subject + emotion/text + chat slang like why wtf lmao ok bruh).',
+    '4. keywords: 6-10 space-separated words (subject + emotion/text + chat slang; for known memes, include 2-4 real reply catchphrases, slang triggers, or iconic quote words people type in chat).',
+    '5. lore (optional, <=35 chars, boundary FIRST; OMIT for ordinary memes or when unsure—never hallucinate): only for high-confidence memes/irony/subculture jokes, put usage boundary first (e.g., "mirror-only; ironic praise").',
+    '6. risk (optional, default "safe"): "high" for hate speech/racism/extremist figures/regional-hate/slurs/direct personal attacks; "edgy" for fandom/hater irony or widely deconstructed dark/sports parody memes (start lore with "mirror-only;"); omit for normal memes.',
+  ];
+  if (cleanHint) {
+    lines.push(
+      `[One-time context hint (NOT every cell belongs to it)] ${cleanHint}. ANTI-ANCHORING RULE: apply a named person/meme ONLY when facial features, scene, text, or iconic pose clearly match; NEVER force-fit lookalikes (similar glasses/build), other figures, or ordinary memes—tag them objectively and omit lore.`,
+    );
+  }
+  lines.push(
     mapLines,
-    'Return ONLY JSON array: [{"id":"...","name":"...","category":"...","keywords":"..."}]',
-  ].join('\n');
+    'Return ONLY JSON array (omit lore & risk for ordinary safe memes): [{"id":"...","name":"...","category":"...","keywords":"...","lore":"","risk":"safe"}]',
+  );
+  return lines.join('\n');
 }
 
 export function extractJsonArray(text) {
@@ -408,7 +437,7 @@ function validateModelTagItems(rawItems, allowedIds, apiKey) {
     if (!item || typeof item !== 'object') continue;
     const id = String(item.id || '').trim();
     if (!id || !allowedIds.has(id) || seenIds.has(id)) continue;
-    if ([id, item.name, item.category, item.keywords].some((v) => containsCredentialMaterial(v, apiKey))) {
+    if ([id, item.name, item.category, item.keywords, item.lore, item.risk, item.aiPolicy, item.ai_policy].some((v) => containsCredentialMaterial(v, apiKey))) {
       rejectedErrors.push(`Sticker ${id}: rejected model output containing credential material`);
       continue;
     }
@@ -418,8 +447,17 @@ function validateModelTagItems(rawItems, allowedIds, apiKey) {
       rejectedErrors.push(`Sticker ${id}: model omitted required name or keywords`);
       continue;
     }
+    const lore = sanitizeLore(item.lore, { stripPlaceholders: true });
+    const risk = normalizeSafetyRisk(item.risk);
     seenIds.add(id);
-    accepted.push({ id, name, category: String(item.category || '').trim(), keywords });
+    accepted.push({
+      id,
+      name,
+      category: String(item.category || '').trim(),
+      keywords,
+      ...(lore ? { lore } : {}),
+      ...(risk !== 'safe' ? { risk } : {}),
+    });
   }
   return { accepted, rejectedErrors };
 }
@@ -503,11 +541,21 @@ export async function listByokVisionModels(options = {}) {
 /** Tag ONE batch (up to 16 untagged stickers) via 4x4 filmstrip contact sheet + WebP multi-image fallback. */
 export async function runByokTagBatch(store, options = {}) {
   const cfg = resolveByokConfig(options);
+  const contextHint = sanitizeContextHint(options.contextHint);
   const fetchImpl = options.fetchImpl || fetch;
   const signal = options.signal;
   const pending = store.listAll().filter((s) => s.pendingTag);
   if (pending.length === 0) {
-    return { done: true, pendingBefore: 0, processed: 0, updated: 0, remainingPending: 0, errors: [], usage: emptyUsage() };
+    return {
+      done: true,
+      pendingBefore: 0,
+      processed: 0,
+      updated: 0,
+      remainingPending: 0,
+      errors: [],
+      safetyProtected: { manual_only: [], dampen: [] },
+      usage: emptyUsage(),
+    };
   }
 
   const slice = pending.slice(0, cfg.batchSize);
@@ -520,11 +568,12 @@ export async function runByokTagBatch(store, options = {}) {
   const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize: 280, cols: 4 });
   const usage = emptyUsage();
   const errors = [];
+  const safetyProtected = { manual_only: [], dampen: [] };
   let updated = 0;
   const callApi = cfg.provider === 'gemini' ? callGeminiVision : callOpenAiCompatibleVision;
 
   const tagSubset = async (subset, images, mode) => {
-    const prompt = buildCompactVisionPrompt(subset, { lang: cfg.lang, mode });
+    const prompt = buildCompactVisionPrompt(subset, { lang: cfg.lang, mode, contextHint });
     const result = await callApi({ apiKey: cfg.apiKey, model: cfg.model, prompt, images, baseUrl: cfg.baseUrl, fetchImpl, signal });
     addUsage(usage, result.usage);
     if (signal?.aborted) {
@@ -540,6 +589,8 @@ export async function runByokTagBatch(store, options = {}) {
       const applied = store.applyBatchTags(accepted, { markAnnotated: false, onlyPending: true, expectedUpdatedAt });
       updated += applied.updated;
       errors.push(...applied.errors);
+      if (applied.safetyProtected?.manual_only?.length) safetyProtected.manual_only.push(...applied.safetyProtected.manual_only);
+      if (applied.safetyProtected?.dampen?.length) safetyProtected.dampen.push(...applied.safetyProtected.dampen);
     }
     return true;
   };
@@ -571,7 +622,7 @@ export async function runByokTagBatch(store, options = {}) {
   }
 
   const remainingPending = store.stats().pendingTag;
-  return { done: remainingPending === 0, pendingBefore: pending.length, processed: slice.length, updated, remainingPending, errors, usage };
+  return { done: remainingPending === 0, pendingBefore: pending.length, processed: slice.length, updated, remainingPending, errors, safetyProtected, usage };
 }
 
 /** Run BYOK batch vision tagging across all pending stickers in the library (used by CLI). */
@@ -580,13 +631,14 @@ export async function runByokAutoTag(store, options = {}) {
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   const totalPending = store.listAll().filter((s) => s.pendingTag).length;
   if (totalPending === 0) {
-    return { totalPending: 0, updated: 0, remainingPending: 0, errors: [], usage: emptyUsage() };
+    return { totalPending: 0, updated: 0, remainingPending: 0, errors: [], safetyProtected: { manual_only: [], dampen: [] }, usage: emptyUsage() };
   }
 
   const totalBatches = Math.ceil(totalPending / cfg.batchSize);
   let batchNum = 0;
   let updated = 0;
   const errors = [];
+  const safetyProtected = { manual_only: [], dampen: [] };
   const usage = emptyUsage();
 
   for (let iter = 0; iter < totalBatches + 2; iter++) {
@@ -600,6 +652,8 @@ export async function runByokAutoTag(store, options = {}) {
       updated += res.updated;
       addUsage(usage, res.usage);
       errors.push(...res.errors);
+      if (res.safetyProtected?.manual_only?.length) safetyProtected.manual_only.push(...res.safetyProtected.manual_only);
+      if (res.safetyProtected?.dampen?.length) safetyProtected.dampen.push(...res.safetyProtected.dampen);
       if (res.updated === 0) {
         if (res.errors.length === 0) {
           errors.push(`Batch ${batchNum}: model returned 0 matching sticker IDs; stopping to prevent an infinite retry loop.`);
@@ -613,5 +667,5 @@ export async function runByokAutoTag(store, options = {}) {
     }
   }
 
-  return { totalPending, updated, remainingPending: store.stats().pendingTag, errors, usage };
+  return { totalPending, updated, remainingPending: store.stats().pendingTag, errors, safetyProtected, usage };
 }

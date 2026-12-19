@@ -8,8 +8,10 @@ import {
   MAX_PACK_COUNT,
   atomicWriteFileSync,
   detectImageFormat,
+  sanitizeLore,
   sha256Hex,
 } from './store.mjs';
+import { isValidAiPolicy, normalizeAiPolicy } from './usage.mjs';
 import { inspectImage } from './media.mjs';
 import { DEFAULT_DEDUP_THRESHOLDS, DedupIndex } from './dedup.mjs';
 
@@ -135,10 +137,13 @@ export function exportStickerPack(store, { outPath } = {}) {
     }
     const rel = `media/${idx}.${s.ext}`;
     files[rel] = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const policy = normalizeAiPolicy(s.aiPolicy);
     manifestEntries.push({
       name: s.name,
       category: s.category,
       keywords: s.keywords,
+      ...(s.lore ? { lore: s.lore } : {}),
+      ...(policy !== 'normal' ? { aiPolicy: policy } : {}),
       annotated: Boolean(s.annotated),
       pendingTag: Boolean(s.pendingTag),
       file: rel,
@@ -215,6 +220,8 @@ export function importStickerPack(store, zipBuffer, { dedupePerceptual = false }
         name: cleanField(item.name),
         category: cleanField(item.category) || '日常反应',
         keywords: cleanField(item.keywords),
+        lore: sanitizeLore(item.lore),
+        aiPolicy: item.aiPolicy !== undefined && isValidAiPolicy(item.aiPolicy) ? normalizeAiPolicy(item.aiPolicy) : undefined,
         annotated: Boolean(item.annotated),
         pendingTag: item.pendingTag !== undefined ? Boolean(item.pendingTag) : !cleanField(item.keywords),
       }))
@@ -245,6 +252,8 @@ export function importStickerPack(store, zipBuffer, { dedupePerceptual = false }
         name: item.name || path.parse(item.rel).name,
         category: item.category,
         keywords: item.keywords,
+        ...(item.lore ? { lore: item.lore } : {}),
+        ...(item.aiPolicy ? { aiPolicy: item.aiPolicy } : {}),
         annotated: item.annotated,
         pendingTag: item.pendingTag,
       });
@@ -325,6 +334,7 @@ export function importLocalFolder(
   errors.push(...batchRes.errors);
   return {
     folder: absDir,
+    folderHint: path.basename(absDir),
     scanned,
     added: batchRes.added.length,
     skippedDuplicate: counts.skippedDuplicate,

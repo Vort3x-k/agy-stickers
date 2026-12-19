@@ -19,6 +19,7 @@ export const SCHEMA_VERSION = 1;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MiB per sticker
 export const MAX_PACK_BYTES = 64 * 1024 * 1024; // 64 MiB per ZIP pack
 export const MAX_PACK_COUNT = 512;
+export const MAX_LORE_CHARS = 80;
 
 export const DEFAULT_CATEGORIES = [
   '开心大笑',
@@ -101,6 +102,31 @@ export function sanitizeKeywords(raw) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 500);
+}
+
+export const LORE_PLACEHOLDER_RE = /^(?:\(?选填\)?|\(?optional\)?|无|暂无|没有|普通图|none|null|n\/a|-)$/i;
+
+export function sanitizeLore(raw, { stripPlaceholders = false } = {}) {
+  const cleaned = String(raw ?? '')
+    .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_LORE_CHARS);
+  if (stripPlaceholders && LORE_PLACEHOLDER_RE.test(cleaned)) return '';
+  return cleaned;
+}
+
+export function normalizeSafetyRisk(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'high' || s === 'edgy' || s === 'safe') return s;
+  return 'safe';
+}
+
+export function aiPolicyFromRisk(risk) {
+  const r = normalizeSafetyRisk(risk);
+  if (r === 'high') return 'manual_only';
+  if (r === 'edgy') return 'dampen';
+  return 'normal';
 }
 
 export function sha256Hex(buf) {
@@ -382,6 +408,7 @@ export class StickerStore {
       name: sticker.name,
       category: sticker.category,
       keywords: sticker.keywords,
+      lore: sticker.lore || '',
       ext: sticker.ext,
       animated: Boolean(sticker.animated),
       width: sticker.width || 0,
@@ -440,6 +467,8 @@ export class StickerStore {
             name,
             category = '日常反应',
             keywords = '',
+            lore = '',
+            aiPolicy,
             buffer,
             meta = {},
             annotated = false,
@@ -480,11 +509,15 @@ export class StickerStore {
           let uniqueId = `stk_${hash.slice(0, 12)}`;
           if (existingIds.has(uniqueId)) uniqueId = `stk_${hash.slice(0, 8)}_${crypto.randomBytes(2).toString('hex')}`;
 
+          const cleanLore = sanitizeLore(lore);
+          const normPolicy = aiPolicy !== undefined && isValidAiPolicy(aiPolicy) ? normalizeAiPolicy(aiPolicy) : 'normal';
           const record = {
             id: uniqueId,
             name: finalName,
             category: normalizeCategoryKey(category || '日常反应'),
             keywords: sanitizeKeywords(keywords),
+            ...(cleanLore ? { lore: cleanLore } : {}),
+            ...(normPolicy !== 'normal' ? { aiPolicy: normPolicy } : {}),
             hash,
             dhash: meta.dhash || null,
             ext,
@@ -536,7 +569,7 @@ export class StickerStore {
     return stickers.find((s) => s.id === key) || stickers.find((s) => s.name === key) || null;
   }
 
-  updateSticker(identifier, { newName, category, keywords, annotated, pendingTag, aiPolicy } = {}) {
+  updateSticker(identifier, { newName, category, keywords, lore, annotated, pendingTag, aiPolicy } = {}) {
     return withFileLockSync(this.lockPath, () => {
       const doc = this.readIndex({ fresh: true });
       const key = cleanKey(identifier);
@@ -559,11 +592,16 @@ export class StickerStore {
         }
       }
 
-      const hasMetaEdit = newName !== undefined || category !== undefined || keywords !== undefined;
+      const hasMetaEdit = newName !== undefined || category !== undefined || keywords !== undefined || lore !== undefined;
       const targetKw = keywords !== undefined ? sanitizeKeywords(keywords) : cur.keywords;
       cur.name = targetName;
       cur.category = category !== undefined ? normalizeCategoryKey(category) : cur.category;
       cur.keywords = targetKw;
+      if (lore !== undefined) {
+        const cleanLore = sanitizeLore(lore);
+        if (cleanLore) cur.lore = cleanLore;
+        else delete cur.lore;
+      }
       if (aiPolicy !== undefined) {
         const normPolicy = normalizeAiPolicy(aiPolicy);
         if (normPolicy === 'normal') delete cur.aiPolicy;
@@ -581,11 +619,14 @@ export class StickerStore {
   }
 
   applyBatchTags(items, { markAnnotated = false, onlyPending = false, expectedUpdatedAt = null } = {}) {
-    if (!Array.isArray(items) || items.length === 0) return { updated: 0, errors: [] };
+    if (!Array.isArray(items) || items.length === 0) {
+      return { updated: 0, errors: [], safetyProtected: { manual_only: [], dampen: [] } };
+    }
     return withFileLockSync(this.lockPath, () => {
       const doc = this.readIndex({ fresh: true });
       let updated = 0;
       const errors = [];
+      const safetyProtected = { manual_only: [], dampen: [] };
       for (const item of items) {
         const key = cleanKey(item?.id || item?.name);
         const rec = this._findByKey(doc.stickers, key);
@@ -613,6 +654,30 @@ export class StickerStore {
           if (cleanName) rec.name = this._allocateUniqueName(doc.stickers, cleanName, rec.id);
           if (item.category && String(item.category).trim()) rec.category = normalizeCategoryKey(item.category);
           if (cleanKw !== undefined) rec.keywords = cleanKw;
+          if (item.lore !== undefined) {
+            const cleanLore = sanitizeLore(item.lore, { stripPlaceholders: !markAnnotated });
+            if (cleanLore) rec.lore = cleanLore;
+            else delete rec.lore;
+          }
+
+          // Two-tier safety valve: auto-protect risky/edgy memes without overriding user-set policies
+          // or human-annotated stickers; AI batches can only down-regulate (never self-promote to boost)
+          if (!rec.aiPolicy && (!rec.annotated || markAnnotated)) {
+            const rawExplicit = item.aiPolicy ?? item.ai_policy;
+            let resolvedPolicy = 'normal';
+            if (rawExplicit !== undefined && isValidAiPolicy(rawExplicit)) {
+              resolvedPolicy = normalizeAiPolicy(rawExplicit);
+            } else if (item.risk !== undefined) {
+              resolvedPolicy = aiPolicyFromRisk(item.risk);
+            }
+            if (resolvedPolicy === 'manual_only' || resolvedPolicy === 'dampen') {
+              rec.aiPolicy = resolvedPolicy;
+              safetyProtected[resolvedPolicy].push({ id: rec.id, name: rec.name, lore: rec.lore || '' });
+            } else if (resolvedPolicy === 'boost' && markAnnotated) {
+              rec.aiPolicy = 'boost';
+            }
+          }
+
           rec.pendingTag = false;
           if (markAnnotated) rec.annotated = true;
           rec.updatedAt = new Date().toISOString();
@@ -622,7 +687,7 @@ export class StickerStore {
         }
       }
       if (updated > 0) this._writeIndex(doc);
-      return { updated, errors };
+      return { updated, errors, safetyProtected };
     });
   }
 

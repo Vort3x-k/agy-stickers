@@ -36,6 +36,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
       apiKey: keySource === 'manual' ? $('apiKeyInput').value.trim() : '',
       model: $('apiModel').value.trim(),
       lang: $('apiTagLang').value || activeLang(),
+      contextHint: ($('apiContextHint')?.value || '').trim(),
     };
   }
 
@@ -230,6 +231,10 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     } catch {}
     $('apiTagLang').value = activeLang();
     $('apiKeyInput').value = '';
+    const apiHintEl = $('apiContextHint');
+    if (apiHintEl && !apiHintEl.value.trim()) {
+      apiHintEl.value = ($('tagContextHint')?.value || '').trim();
+    }
     rebuildApiKeySourceOptions();
     if (!$('apiBaseUrl').value.trim()) $('apiBaseUrl').value = PROTOCOL_DEFAULTS[state.apiProtocol];
     updateApiDrawerUi();
@@ -244,30 +249,33 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   function closeApiDrawer() {
     invalidateModelFetch();
     $('apiKeyInput').value = '';
+    const apiHintEl = $('apiContextHint');
+    if (apiHintEl) apiHintEl.value = '';
     if (state.apiRunning) abortActiveApiTagging();
     setDrawerOpen('apiDrawer', false);
   }
 
   function buildByokCliSnippet() {
-    const { proto, keySource, envKeyName, baseUrl, model, lang } = getByokForm();
+    const { proto, keySource, envKeyName, baseUrl, model, lang, contextHint } = getByokForm();
     const m = model || '<your-vision-model>';
+    const hintArg = contextHint ? ` --context-hint ${shQuote(contextHint)}` : '';
     if (keySource === 'none') {
-      return `node dist/cli.mjs auto-tag --provider openai --no-key --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}`;
+      return `node dist/cli.mjs auto-tag --provider openai --no-key --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}${hintArg}`;
     }
     if (keySource === 'env' && envKeyName) {
-      return `node dist/cli.mjs auto-tag --provider ${shQuote(proto)} --env-key ${shQuote(envKeyName)} --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}`;
+      return `node dist/cli.mjs auto-tag --provider ${shQuote(proto)} --env-key ${shQuote(envKeyName)} --base-url ${shQuote(baseUrl)} --model ${shQuote(m)} --lang ${shQuote(lang)}${hintArg}`;
     }
     if (proto === 'gemini') {
       const basePrefix = baseUrl !== PROTOCOL_DEFAULTS.gemini ? `GEMINI_BASE_URL=${shQuote(baseUrl)} ` : '';
-      return `${basePrefix}GEMINI_API_KEY=<your_key> node dist/cli.mjs auto-tag --provider gemini --model ${shQuote(m)} --lang ${shQuote(lang)}`;
+      return `${basePrefix}GEMINI_API_KEY=<your_key> node dist/cli.mjs auto-tag --provider gemini --model ${shQuote(m)} --lang ${shQuote(lang)}${hintArg}`;
     }
-    return `OPENAI_API_KEY=<your_key> OPENAI_BASE_URL=${shQuote(baseUrl)} node dist/cli.mjs auto-tag --provider openai --model ${shQuote(m)} --lang ${shQuote(lang)}`;
+    return `OPENAI_API_KEY=<your_key> OPENAI_BASE_URL=${shQuote(baseUrl)} node dist/cli.mjs auto-tag --provider openai --model ${shQuote(m)} --lang ${shQuote(lang)}${hintArg}`;
   }
 
   async function runExternalApiTagging() {
     if (state.apiRunning) return;
     const L = t();
-    const { proto, keySource, envKeyName, baseUrl, apiKey, model, lang } = getByokForm();
+    const { proto, keySource, envKeyName, baseUrl, apiKey, model, lang, contextHint } = getByokForm();
     if (!model) {
       showToast(L.apiNeedModel, 3000);
       return void $('apiModel').focus();
@@ -288,6 +296,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     let totalUpdated = 0;
     let totalCalls = 0;
     let totalTokens = 0;
+    let totalProtected = 0;
     let settled = false;
 
     try {
@@ -301,7 +310,17 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
         state.apiAbortController = controller;
         const sc = await callTool(
           'ui_byok_tag',
-          { provider: proto, keySource, ...(envKeyName ? { envKeyName } : {}), ...(apiKey ? { apiKey } : {}), baseUrl, model, lang, batchSize: 16 },
+          {
+            provider: proto,
+            keySource,
+            ...(envKeyName ? { envKeyName } : {}),
+            ...(apiKey ? { apiKey } : {}),
+            ...(contextHint ? { contextHint } : {}),
+            baseUrl,
+            model,
+            lang,
+            batchSize: 16,
+          },
           { signal: controller.signal },
         );
         state.apiAbortController = null;
@@ -319,6 +338,8 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
         totalUpdated += sc.updated || 0;
         totalCalls += sc.usage?.apiCalls || 0;
         totalTokens += sc.usage?.totalTokens || 0;
+        totalProtected +=
+          (sc.safetyProtected?.manual_only?.length || 0) + (sc.safetyProtected?.dampen?.length || 0);
 
         const remaining = sc.remainingPending ?? Math.max(0, initialPending - totalUpdated);
         const pct = Math.min(100, Math.round(((initialPending - remaining) / initialPending) * 100));
@@ -327,7 +348,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
         await refreshLibrary();
 
         if (sc.done || sc.remainingPending === 0 || (sc.updated || 0) === 0 || (sc.errors?.length && remaining > 0)) {
-          if (sc.done || sc.remainingPending === 0) showToast(L.apiDoneToast(totalUpdated, totalCalls, totalTokens), 4200);
+          if (sc.done || sc.remainingPending === 0) showToast(L.apiDoneToast(totalUpdated, totalCalls, totalTokens, totalProtected), 4600);
           else if (sc.errors?.length) setApiError(sc.errors.join('\n'));
           else setApiError(L.apiNoMatchErr);
           settled = true;

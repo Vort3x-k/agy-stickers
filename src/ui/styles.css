@@ -315,6 +315,26 @@ body[data-surface="glass"] .menu-popover { background: rgba(18, 22, 32, 0.88); }
 .tag-banner-info span { font-size: 11px; color: var(--s-sub); }
 .tag-banner-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag-banner-actions .btn { flex: 1 1 auto; justify-content: center; padding: 6px 12px; font-size: 11.5px; white-space: nowrap; }
+.tag-hint-row { display: flex; align-items: center; }
+.tag-hint-input {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px dashed color-mix(in srgb, var(--s-accent) 32%, var(--s-border));
+  background: color-mix(in srgb, var(--s-elev) 82%, transparent);
+  color: var(--s-fg);
+  font-family: inherit;
+  font-size: 11.5px;
+  outline: none;
+  transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
+}
+.tag-hint-input:focus {
+  border-style: solid;
+  border-color: var(--s-accent);
+  background: var(--s-elev);
+  box-shadow: 0 0 0 3px var(--s-accent-soft);
+}
+.tag-hint-input::placeholder { color: var(--s-sub); opacity: 0.92; }
 
 @media (min-width: 680px) {
   .tag-banner-main { flex-direction: row; align-items: center; justify-content: space-between; gap: 14px; }
