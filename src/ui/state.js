@@ -2,13 +2,15 @@ import { DEFAULT_CAT_EN, UI_STRINGS } from './strings.js';
 
 export const STUDIO_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0-dev';
 
+const readNavigatorLang = () => (typeof navigator !== 'undefined' && navigator?.language ? String(navigator.language) : '');
+
 export const state = {
   stickers: [],
   categories: [],
   categoryLabels: { ...DEFAULT_CAT_EN },
   stats: { total: 0, animated: 0, annotated: 0, pendingTag: 0, pinned: 0, categories: {} },
   prefs: { surface: 'auto', density: 'cozy', clickMode: 'attach', lang: 'auto', autoTagGuided: false },
-  systemLang: String(navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en',
+  systemLang: readNavigatorLang().toLowerCase().startsWith('zh') ? 'zh' : 'en',
   byokEnv: { detectedEnvKeys: [] },
   apiProtocol: 'openai',
   apiKeySourceVal: 'manual',
@@ -39,7 +41,7 @@ export const own = (obj, key) => (obj && Object.prototype.hasOwnProperty.call(ob
 export const activeLang = () =>
   state.prefs.lang === 'zh' || state.prefs.lang === 'en'
     ? state.prefs.lang
-    : (String(navigator.language || '').toLowerCase() || state.systemLang).startsWith('zh')
+    : (readNavigatorLang().toLowerCase() || state.systemLang).startsWith('zh')
       ? 'zh'
       : 'en';
 
