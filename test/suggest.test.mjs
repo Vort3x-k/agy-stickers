@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchInlineSuggestions } from '../src/core/suggest.mjs';
+import { COLLOQUIAL_SYNONYMS, matchInlineSuggestions, matchInlineSuggestionsCore } from '../src/core/suggest.mjs';
 
 const FIXTURE = [
   { id: '1', name: '红色问号闪烁', category: '疑惑思考', keywords: '红色 问号 闪烁 疑惑 震惊 啥意思 质疑 懵', animated: true, annotated: false, pinned: false, useCount: 1 },
@@ -67,4 +67,44 @@ test('matchInlineSuggestions triggers on natural English chat slang (why / lmao 
 
   // Completed multi-word English cue must NOT trigger phrase suggestions
   assert.equal(matchInlineSuggestions('why :Confused Dog:', enFixture), null);
+});
+
+test('matchInlineSuggestions blocks colon autocomplete in URLs, IPv6, JSON, TS, paths, timestamps, completed cues, and code spans while staying self-contained', () => {
+  const portFixture = [
+    { id: 'p1', name: '8080', category: '日常反应', keywords: '8080 port server', animated: false, annotated: true, pinned: false, useCount: 1 },
+    { id: 'p2', name: 'cat', category: '可爱卖萌', keywords: 'cat red 30', animated: false, annotated: true, pinned: false, useCount: 1 },
+    { id: 'p3', name: 'Confused Dog', category: '疑惑思考', keywords: 'why wtf huh confused', animated: false, annotated: true, pinned: true, useCount: 3 },
+    { id: 'p4', name: '旋转红问号', category: '疑惑思考', keywords: '问号 疑惑 为什么', animated: true, annotated: true, pinned: true, useCount: 4 },
+  ];
+
+  // Must NOT trigger inside URLs, bare/wrapped IPv6, JSON, TypeScript, Windows paths, timestamps, operators, or unclosed backticks
+  assert.equal(matchInlineSuggestions('http://localhost:8080', portFixture), null);
+  assert.equal(matchInlineSuggestions('[::1]:8080', portFixture), null);
+  assert.equal(matchInlineSuggestions('(http://[::1]:8080', portFixture), null);
+  assert.equal(matchInlineSuggestions('https://example.com:8080', portFixture), null);
+  assert.equal(matchInlineSuggestions('{"pet":cat', portFixture), null);
+  assert.equal(matchInlineSuggestions('function f():cat', portFixture), null);
+  assert.equal(matchInlineSuggestions('C:\\cat', portFixture), null);
+  assert.equal(matchInlineSuggestions('12:30', portFixture), null);
+  assert.equal(matchInlineSuggestions('color:cat', portFixture), null);
+  assert.equal(matchInlineSuggestions('`:why', portFixture), null);
+  assert.equal(matchInlineSuggestions('`:为什么', portFixture), null);
+  assert.equal(matchInlineSuggestions('```\n:cat', portFixture), null);
+  // Must NOT hijack the closing colon of an already-completed `:cue:` followed by CJK text
+  const afterClosed = matchInlineSuggestions('hello :旋转红问号:为什么', portFixture);
+  assert.notEqual(afterClosed?.mode, 'colon');
+
+  // Legitimate colon autocomplete at start, after whitespace, after CJK, after a URL, or after double-backtick inline code MUST work
+  assert.equal(matchInlineSuggestions(':8080', portFixture)?.mode, 'colon');
+  assert.equal(matchInlineSuggestions('哈哈:cat', portFixture)?.items[0].name, 'cat');
+  assert.equal(matchInlineSuggestions('see http://localhost:8080 :cat', portFixture)?.items[0].name, 'cat');
+  assert.equal(matchInlineSuggestions('`code` :cat', portFixture)?.items[0].name, 'cat');
+  assert.equal(matchInlineSuggestions('``a ` b`` :cat', portFixture)?.items[0].name, 'cat');
+
+  // Overlay embeds matchInlineSuggestionsCore via .toString() -> MUST execute standalone with zero external closures
+  const standalone = new Function(`return (${matchInlineSuggestionsCore.toString()});`)();
+  assert.equal(standalone('http://localhost:8080', portFixture, COLLOQUIAL_SYNONYMS, 5), null);
+  assert.equal(standalone('[::1]:8080', portFixture, COLLOQUIAL_SYNONYMS, 5), null);
+  assert.equal(standalone('`:why', portFixture, COLLOQUIAL_SYNONYMS, 5), null);
+  assert.equal(standalone('``a ` b`` :cat', portFixture, COLLOQUIAL_SYNONYMS, 5)?.items[0].name, 'cat');
 });

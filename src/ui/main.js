@@ -688,7 +688,8 @@ function bindEvents() {
     b.onclick = () => byokDrawer.selectApiProtocol(b.dataset.protocol, { resetBase: true });
   }
   $('apiKeySource').addEventListener('change', (e) => byokDrawer.onApiKeySourceChange(e.target.value));
-  $('apiBaseUrl').addEventListener('input', byokDrawer.updateApiDrawerUi);
+  $('apiBaseUrl').addEventListener('input', byokDrawer.onApiBaseUrlInput);
+  $('apiKeyInput').addEventListener('input', byokDrawer.onApiKeyInput);
   $('btnFetchModels').onclick = () => byokDrawer.fetchAvailableVisionModels({ silent: false });
   $('btnApiRun').onclick = byokDrawer.runExternalApiTagging;
   $('btnApiStop').onclick = byokDrawer.abortActiveApiTagging;

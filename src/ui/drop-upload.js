@@ -29,11 +29,18 @@ function readAllDirEntries(dirReader) {
 }
 
 /** Unified recursive walker supporting both webkitGetAsEntry (with >100 paging) and FileSystemHandle. */
-async function collectDropNode(node, out, depth = 0, limit = 2000) {
+async function collectDropNode(node, out, depth = 0, limit = 2000, parentPath = '') {
   if (!node || depth > 8 || out.length >= limit) return;
   const name = node.name || '';
   if (name.startsWith('.') || name === 'Thumbs.db' || name === '__MACOSX') return;
   const isFile = Boolean(node.isFile || node.kind === 'file');
+  const cleanParent = parentPath ? parentPath.replace(/\/+$/, '') : '';
+  const nodePath =
+    typeof node.fullPath === 'string' && node.fullPath
+      ? node.fullPath
+      : cleanParent
+        ? `${cleanParent}/${name}`
+        : `/${name}`;
   if (isFile) {
     if (!MEDIA_OR_ZIP_RE.test(name)) return;
     try {
@@ -41,20 +48,22 @@ async function collectDropNode(node, out, depth = 0, limit = 2000) {
         typeof node.getFile === 'function'
           ? await node.getFile()
           : await new Promise((r) => node.file(r, () => r(null)));
-      if (f && f.size > 0 && out.length < limit) out.push(f);
+      if (f && f.size > 0 && out.length < limit) {
+        out.push({ file: f, relPath: nodePath || f.webkitRelativePath });
+      }
     } catch {}
     return;
   }
   if (node.isDirectory && typeof node.createReader === 'function') {
     for (const child of await readAllDirEntries(node.createReader())) {
       if (out.length >= limit) break;
-      await collectDropNode(child, out, depth + 1, limit);
+      await collectDropNode(child, out, depth + 1, limit, nodePath);
     }
   } else if (node.kind === 'directory' && typeof node.values === 'function') {
     try {
       for await (const child of node.values()) {
         if (out.length >= limit) break;
-        await collectDropNode(child, out, depth + 1, limit);
+        await collectDropNode(child, out, depth + 1, limit, nodePath);
       }
     } catch {}
   }
@@ -84,25 +93,31 @@ export function snapshotDropSources(dt) {
 export async function resolveDroppedFiles(snapshot) {
   const collected = [];
   const seen = new Set();
-  const pushUnique = (list) => {
-    for (const f of list) {
-      const sig = `${f.name}|${f.size}|${f.lastModified || 0}`;
+  const pushUnique = (list, scopePrefix) => {
+    for (let idx = 0; idx < list.length; idx++) {
+      const item = list[idx];
+      const f = item && item.file ? item.file : item;
+      if (!f) continue;
+      // Scope by drop item + relative path (backend SHA-256 + 4-stage pixel dedup handles content duplicates)
+      const rel = item && item.relPath ? item.relPath : f.webkitRelativePath || `#${idx}/${f.name}`;
+      const sig = `${scopePrefix}|${rel}`;
       if (!seen.has(sig)) {
         seen.add(sig);
         collected.push(f);
       }
     }
   };
-  for (const item of snapshot.dropItems) {
+  for (let i = 0; i < snapshot.dropItems.length; i++) {
+    const item = snapshot.dropItems[i];
     const perItem = [];
     if (item.entry) await collectDropNode(item.entry, perItem);
     if (perItem.length === 0 && item.handlePromise) {
       const h = await item.handlePromise;
       if (h) await collectDropNode(h, perItem);
     }
-    pushUnique(perItem);
+    pushUnique(perItem, `item:${i}`);
   }
-  if (collected.length === 0) pushUnique(snapshot.fallbackFiles);
+  if (collected.length === 0) pushUnique(snapshot.fallbackFiles, 'fallback');
   return collected;
 }
 

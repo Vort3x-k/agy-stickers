@@ -2,10 +2,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { detectSystemLang } from './core/i18n.mjs';
-import { formatShellNodeCommand, samePath } from './core/runtime.mjs';
+import { formatShellNodeCommand, realpathSafe, samePath } from './core/runtime.mjs';
 import { APP_VERSION } from './core/version.mjs';
 import { StickerStore, atomicWriteFileSync, resolveDataDir } from './core/store.mjs';
 import { exportStickerPack, importLocalFolder, importStickerPack } from './core/pack.mjs';
@@ -179,33 +178,82 @@ function resolvedNodeExecutable() {
   return bin || 'node';
 }
 
-function pinNodeInInstalledConfigs(dest, mcpSrc) {
+function lstatSafe(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function unlinkSymlinkEntrySync(linkPath) {
+  try {
+    fs.unlinkSync(linkPath);
+  } catch (err) {
+    // Windows directory junctions require rmdirSync to remove only the reparse point (never target contents)
+    if (process.platform === 'win32' && (err?.code === 'EPERM' || err?.code === 'EISDIR')) {
+      fs.rmdirSync(linkPath);
+    } else {
+      throw err;
+    }
+  }
+}
+
+// Match a single Node executable token (portable, quoted, @"...", legacy call "...", or POSIX single-quoted)
+// before dist/hook.mjs without eating custom leading ENV=val prefixes.
+const PINNABLE_HOOK_CMD_RE =
+  /^(?:@?"(?:[^"]|"\^%")*"|call\s+"[^"]+"|'(?:[^']|'\\'')*'|[^\s"'=]+)\s+((?:\.[\\/])?dist[\\/]hook\.mjs(?:\s+.*)?)$/;
+
+function pinNodeInInstalledConfigs(dest, mcpSrc, { pinHooks = true } = {}) {
   const nodeBin = resolvedNodeExecutable();
   const mcpDoc = JSON.parse(fs.readFileSync(mcpSrc, 'utf8'));
   if (mcpDoc?.mcpServers && typeof mcpDoc.mcpServers === 'object') {
-    for (const srv of Object.values(mcpDoc.mcpServers)) {
-      if (srv && typeof srv === 'object' && srv.command === 'node') {
+    for (const [key, srv] of Object.entries(mcpDoc.mcpServers)) {
+      if (srv && typeof srv === 'object' && (srv.command === 'node' || key === 'agy_stickers')) {
         srv.command = nodeBin;
       }
     }
   }
   fs.writeFileSync(path.join(dest, 'mcp_config.json'), JSON.stringify(mcpDoc, null, 2) + '\n', 'utf8');
 
-  const hooksPath = path.join(dest, 'hooks.json');
-  if (fs.existsSync(hooksPath)) {
-    const hooksDoc = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
-    for (const group of Object.values(hooksDoc || {})) {
-      if (!group || typeof group !== 'object') continue;
-      for (const list of Object.values(group)) {
-        if (!Array.isArray(list)) continue;
-        for (const item of list) {
-          if (item && typeof item === 'object' && typeof item.command === 'string' && /^node\s+/.test(item.command)) {
-            item.command = formatShellNodeCommand(nodeBin, item.command.replace(/^node\s+/, ''));
+  if (pinHooks) {
+    const hooksPath = path.join(dest, 'hooks.json');
+    if (fs.existsSync(hooksPath)) {
+      const hooksDoc = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
+      for (const group of Object.values(hooksDoc || {})) {
+        if (!group || typeof group !== 'object') continue;
+        for (const list of Object.values(group)) {
+          if (!Array.isArray(list)) continue;
+          for (const item of list) {
+            if (!item || typeof item !== 'object' || typeof item.command !== 'string') continue;
+            const nodeMatch = item.command.match(/^node\s+(.+)$/);
+            const hookMatch = !nodeMatch ? item.command.match(PINNABLE_HOOK_CMD_RE) : null;
+            const suffix = nodeMatch ? nodeMatch[1] : hookMatch ? hookMatch[1] : null;
+            if (suffix) {
+              item.command = formatShellNodeCommand(nodeBin, suffix);
+            }
           }
         }
       }
+      fs.writeFileSync(hooksPath, JSON.stringify(hooksDoc, null, 2) + '\n', 'utf8');
     }
-    fs.writeFileSync(hooksPath, JSON.stringify(hooksDoc, null, 2) + '\n', 'utf8');
+  }
+
+  const sidecarPath = path.join(dest, 'sidecars', 'agy_stickers', 'sidecar.json');
+  if (fs.existsSync(sidecarPath)) {
+    try {
+      const sidecarDoc = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'));
+      if (
+        sidecarDoc &&
+        typeof sidecarDoc === 'object' &&
+        typeof sidecarDoc.command === 'string' &&
+        Array.isArray(sidecarDoc.args) &&
+        sidecarDoc.args.some((a) => String(a).includes('sidecar.mjs'))
+      ) {
+        sidecarDoc.command = nodeBin;
+        fs.writeFileSync(sidecarPath, JSON.stringify(sidecarDoc, null, 2) + '\n', 'utf8');
+      }
+    } catch {}
   }
 }
 
@@ -214,63 +262,64 @@ function installPlugin(targetDir, { lang, dataDir } = {}) {
   const srcRoot = resolveSourceRoot();
   if (!fs.existsSync(path.join(srcRoot, 'dist', 'server.mjs'))) throw new Error(T.missingServer);
   const dest = path.resolve(targetDir || defaultPluginInstallDir());
-  if (samePath(srcRoot, dest)) {
-    console.log(T.alreadyInTarget(dest));
-    return;
-  }
+  const isInPlace = samePath(srcRoot, dest);
+  const isGitCheckout = isInPlace && fs.existsSync(path.join(dest, '.git'));
 
-  const runtimeItems = [
-    'plugin.json', 'hooks.json', 'LICENSE', 'README.md', 'README.zh-CN.md',
-    'assets', 'rules', 'skills', 'dist',
-    'install.bat', 'install.sh', 'uninstall.bat', 'uninstall.sh',
-  ];
+  if (!isInPlace) {
+    const runtimeItems = [
+      'plugin.json', 'hooks.json', 'agy-market.json', 'LICENSE', 'SECURITY.md', 'README.md', 'README.zh-CN.md',
+      'assets', 'rules', 'skills', 'dist',
+      'install.bat', 'install.sh', 'uninstall.bat', 'uninstall.sh',
+    ];
 
-  if (fs.existsSync(dest)) {
-    const existing = fs.readdirSync(dest);
-    if (existing.length > 0) {
-      let isExistingPlugin = false;
-      const mp = path.join(dest, 'plugin.json');
-      if (fs.existsSync(mp)) {
-        try { isExistingPlugin = JSON.parse(fs.readFileSync(mp, 'utf8'))?.name === 'agy-stickers'; } catch {}
-      }
-      if (!isExistingPlugin) {
-        throw new Error(`Refusing to overwrite non-empty directory "${dest}": not an existing agy-stickers plugin`);
+    if (fs.existsSync(dest)) {
+      const existing = fs.readdirSync(dest);
+      if (existing.length > 0) {
+        let isExistingPlugin = false;
+        const mp = path.join(dest, 'plugin.json');
+        if (fs.existsSync(mp)) {
+          try { isExistingPlugin = JSON.parse(fs.readFileSync(mp, 'utf8'))?.name === 'agy-stickers'; } catch {}
+        }
+        if (!isExistingPlugin) {
+          throw new Error(`Refusing to overwrite non-empty directory "${dest}": not an existing agy-stickers plugin`);
+        }
       }
     }
-  }
-  fs.mkdirSync(dest, { recursive: true });
-  for (const item of runtimeItems) {
-    const src = path.join(srcRoot, item);
-    if (!fs.existsSync(src)) continue;
-    const dst = path.join(dest, item);
-    if (fs.existsSync(dst)) fs.rmSync(dst, { recursive: true, force: true });
-    copyRecursiveSync(src, dst);
-  }
-
-  try {
-    const installedManifest = path.join(dest, 'plugin.json');
-    if (fs.existsSync(installedManifest)) {
-      const meta = JSON.parse(fs.readFileSync(installedManifest, 'utf8'));
-      meta.displayName = detectSystemLang(lang) === 'zh' ? '个人表情库' : 'AGY Stickers';
-      fs.writeFileSync(installedManifest, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+    fs.mkdirSync(dest, { recursive: true });
+    for (const item of runtimeItems) {
+      const src = path.join(srcRoot, item);
+      if (!fs.existsSync(src)) continue;
+      const dst = path.join(dest, item);
+      if (fs.existsSync(dst)) fs.rmSync(dst, { recursive: true, force: true });
+      copyRecursiveSync(src, dst);
     }
-  } catch {}
+
+    try {
+      const installedManifest = path.join(dest, 'plugin.json');
+      if (fs.existsSync(installedManifest)) {
+        const meta = JSON.parse(fs.readFileSync(installedManifest, 'utf8'));
+        meta.displayName = detectSystemLang(lang) === 'zh' ? '个人表情库' : 'AGY Stickers';
+        fs.writeFileSync(installedManifest, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+      }
+    } catch {}
+  }
 
   const mcpSrc = [path.join(srcRoot, 'assets', 'mcp.template.json'), path.join(srcRoot, 'mcp_config.json')].find((p) => fs.existsSync(p));
   if (!mcpSrc) throw new Error(T.missingMcpTpl);
-  pinNodeInInstalledConfigs(dest, mcpSrc);
+  pinNodeInInstalledConfigs(dest, mcpSrc, { pinHooks: !isGitCheckout });
 
   try {
     if (new StickerStore(resolveDataDir(dataDir)).ensureStarterSeeded(dest, { lang })) console.log(T.seededStarter);
   } catch {}
 
-  console.log(T.coreInstalled(dest));
+  console.log(isInPlace ? T.alreadyInTarget(dest) : T.coreInstalled(dest));
   console.log(T.nextStep);
 }
 
 async function promptYesNo(question, defaultYes = true) {
   if (!process.stdin.isTTY) return defaultYes;
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const ans = (await rl.question(question)).trim().toLowerCase();
     return !ans ? defaultYes : ans === 'y' || ans === 'yes';
@@ -311,19 +360,56 @@ async function runInteractiveInstall({ targetDir, target, dataDir, configPath, c
 
 function assertSafeRemoveDir(dirPath, kind) {
   const abs = path.resolve(String(dirPath || ''));
-  if (!fs.existsSync(abs)) return;
-  const real = fs.realpathSync(abs);
+  const st = lstatSafe(abs);
+  if (!st) return;
   const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-  const parsedRoot = path.parse(real).root;
-  const home = fs.realpathSync(os.homedir());
-  const cwd = fs.realpathSync(process.cwd());
+  const homeRaw = path.resolve(os.homedir());
+  const homeReal = realpathSafe(homeRaw);
+  const cwdReal = realpathSafe(process.cwd());
+  const protectedAncestors = Array.from(new Set([norm(homeRaw), norm(homeReal), norm(cwdReal)]));
+  const isProtectedPath = (target) => {
+    const nt = norm(target);
+    const root = norm(path.parse(target).root);
+    const sep = path.sep;
+    const prefix = nt.endsWith(sep) ? nt : nt + sep;
+    if (nt === root) return true;
+    return protectedAncestors.some((anc) => nt === anc || anc.startsWith(prefix));
+  };
 
-  if (
-    norm(real) === norm(parsedRoot) ||
-    norm(real) === norm(home) ||
-    norm(real) === norm(cwd) ||
-    norm(cwd).startsWith(norm(real) + path.sep)
-  ) {
+  if (st.isSymbolicLink()) {
+    const linkCanonical = norm(abs) === norm(path.parse(abs).root)
+      ? abs
+      : path.join(realpathSafe(path.dirname(abs)), path.basename(abs));
+    if (isProtectedPath(linkCanonical)) {
+      throw new Error(`Refusing to unlink protected symlink path: ${linkCanonical}`);
+    }
+    const base = path.basename(linkCanonical).toLowerCase();
+    const osDefaultPlugin = path.resolve(homeReal, '.gemini', 'config', 'plugins', 'agy-stickers');
+    const osDefaultData = path.resolve(homeReal, '.gemini', 'antigravity', 'plugin_data', 'agy-stickers');
+    const isDefault = kind === 'plugin'
+      ? norm(linkCanonical) === norm(osDefaultPlugin)
+      : norm(linkCanonical) === norm(osDefaultData);
+    let hasValidMarker = false;
+    if (kind === 'plugin') {
+      const manifestPath = path.join(abs, 'plugin.json');
+      if (fs.existsSync(manifestPath)) {
+        try { hasValidMarker = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))?.name === 'agy-stickers'; } catch {}
+      }
+    } else if (kind === 'data') {
+      const libPath = path.join(abs, 'library.json');
+      hasValidMarker = fs.existsSync(path.join(abs, 'desktop-state.json'));
+      if (!hasValidMarker && fs.existsSync(libPath)) {
+        try { hasValidMarker = Array.isArray(JSON.parse(fs.readFileSync(libPath, 'utf8'))?.stickers); } catch {}
+      }
+    }
+    if (base !== 'agy-stickers' && !isDefault && !hasValidMarker) {
+      throw new Error(`Refusing to unlink "${linkCanonical}": not a recognized agy-stickers ${kind} path`);
+    }
+    return;
+  }
+
+  const real = realpathSafe(abs);
+  if (isProtectedPath(real)) {
     throw new Error(`Refusing to recursively remove protected path: ${real}`);
   }
 
@@ -346,7 +432,7 @@ function assertSafeRemoveDir(dirPath, kind) {
     if (!hasKnownData && fs.existsSync(libPath)) {
       try { hasKnownData = Array.isArray(JSON.parse(fs.readFileSync(libPath, 'utf8'))?.stickers); } catch {}
     }
-    const osDefaultData = path.resolve(home, '.gemini', 'antigravity', 'plugin_data', 'agy-stickers');
+    const osDefaultData = path.resolve(homeReal, '.gemini', 'antigravity', 'plugin_data', 'agy-stickers');
     const isDefaultPath = norm(real) === norm(osDefaultData);
     if (base !== 'agy-stickers' && !hasKnownData && !isDefaultPath) {
       throw new Error(`Refusing to purge "${real}": not a recognized agy-stickers data directory`);
@@ -365,22 +451,34 @@ function shouldTouchGlobalConfig(targetDir, configPath) {
 function uninstallPlugin(targetDir, { silentDesktopHint = false, purgeData = false, dataDir, configPath, lang } = {}) {
   const T = CLI_TEXT[detectSystemLang(lang)];
   const dest = path.resolve(targetDir || defaultPluginInstallDir());
-  if (!fs.existsSync(dest)) {
+  // Evaluate BEFORE removing dest so symlink/canonical casing checks still resolve properly
+  const touchGlobal = shouldTouchGlobalConfig(dest, configPath);
+  const destStat = lstatSafe(dest);
+  if (!destStat) {
     console.log(T.notInstalled(dest));
   } else {
     assertSafeRemoveDir(dest, 'plugin');
-    fs.rmSync(dest, { recursive: true, force: true });
+    if (destStat.isSymbolicLink()) {
+      unlinkSymlinkEntrySync(dest);
+    } else {
+      fs.rmSync(dest, { recursive: true, force: true });
+    }
     console.log(T.uninstalledDir(dest));
   }
-  if (shouldTouchGlobalConfig(dest, configPath)) {
+  if (touchGlobal) {
     try { updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), false); } catch {}
   }
 
   const resolvedData = resolveDataDir(dataDir);
+  const dataStat = lstatSafe(resolvedData);
   if (purgeData) {
-    if (fs.existsSync(resolvedData)) {
+    if (dataStat) {
       assertSafeRemoveDir(resolvedData, 'data');
-      fs.rmSync(resolvedData, { recursive: true, force: true });
+      if (dataStat.isSymbolicLink()) {
+        unlinkSymlinkEntrySync(resolvedData);
+      } else {
+        fs.rmSync(resolvedData, { recursive: true, force: true });
+      }
       console.log(T.purgedData(resolvedData));
     }
   } else if (fs.existsSync(resolvedData)) {

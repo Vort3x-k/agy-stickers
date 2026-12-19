@@ -698,3 +698,95 @@ test('Gemini thinking vision models default to thinkingLevel LOW and gracefully 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Gemini vision strips models/ prefix in URL, preserves negative thinking cache, and scopes cache by baseUrl path', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-vlm-regress-'));
+  try {
+    const store = new StickerStore(tmp);
+    const makeOkResp = (id, name) => ({
+      ok: true,
+      async text() {
+        return JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify([{ id, name, category: 'Daily', keywords: 'ok test' }]) }] } }],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10, totalTokenCount: 20 },
+        });
+      },
+    });
+
+    // 1. models/ prefix must be stripped before building :generateContent URL
+    const s1 = store.addSticker({ name: 'm1', buffer: makePng([250, 10, 10]), pendingTag: true }).sticker;
+    const seenUrls1 = [];
+    const seenBodies1 = [];
+    await runByokTagBatch(store, {
+      provider: 'gemini',
+      apiKey: 'example-key',
+      baseUrl: 'https://example.test/v1beta',
+      model: 'models/gemini-3-flash-prefix-regress',
+      batchSize: 1,
+      lang: 'en',
+      fetchImpl: async (url, init) => {
+        seenUrls1.push(url);
+        const body = JSON.parse(init.body);
+        seenBodies1.push(body);
+        if (body.generationConfig?.thinkingConfig) {
+          return { ok: false, status: 400, async text() { return 'Unknown name "thinkingConfig"'; } };
+        }
+        return makeOkResp(s1.id, 'Prefix Clean');
+      },
+    });
+    assert.equal(seenUrls1[0], 'https://example.test/v1beta/models/gemini-3-flash-prefix-regress:generateContent');
+    assert.equal(seenBodies1.length, 2);
+
+    // 2. Subsequent listByokVisionModels reporting thinking: true must NOT overwrite the 400 negative cache
+    await listByokVisionModels({
+      provider: 'gemini',
+      keySource: 'manual',
+      apiKey: 'example-key',
+      baseUrl: 'https://example.test/v1beta',
+      fetchImpl: async () => ({
+        ok: true,
+        async text() {
+          return JSON.stringify({
+            models: [{ name: 'MODELS/gemini-3-flash-prefix-regress', supportedGenerationMethods: ['generateContent'], thinking: true }],
+          });
+        },
+      }),
+    });
+    const s2 = store.addSticker({ name: 'm2', buffer: makePng([10, 250, 10]), pendingTag: true }).sticker;
+    const seenBodies2 = [];
+    await runByokTagBatch(store, {
+      provider: 'gemini',
+      apiKey: 'example-key',
+      baseUrl: 'https://example.test/v1beta',
+      model: 'gemini-3-flash-prefix-regress',
+      batchSize: 1,
+      lang: 'en',
+      fetchImpl: async (_url, init) => {
+        seenBodies2.push(JSON.parse(init.body));
+        return makeOkResp(s2.id, 'Cache Preserved');
+      },
+    });
+    assert.equal(seenBodies2.length, 1);
+    assert.equal(seenBodies2[0].generationConfig.thinkingConfig, undefined);
+
+    // 3. Same host with a different baseUrl path (/v1 vs /v1beta) must NOT share the negative cache
+    const s3 = store.addSticker({ name: 'm3', buffer: makePng([10, 10, 250]), pendingTag: true }).sticker;
+    const seenBodies3 = [];
+    await runByokTagBatch(store, {
+      provider: 'gemini',
+      apiKey: 'example-key',
+      baseUrl: 'https://example.test/v1',
+      model: 'gemini-3-flash-prefix-regress',
+      batchSize: 1,
+      lang: 'en',
+      fetchImpl: async (_url, init) => {
+        seenBodies3.push(JSON.parse(init.body));
+        return makeOkResp(s3.id, 'Scoped BaseUrl');
+      },
+    });
+    assert.equal(seenBodies3.length, 1);
+    assert.deepEqual(seenBodies3[0].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

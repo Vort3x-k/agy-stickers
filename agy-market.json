@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "pluginRoot": ".",
+  "categories": ["creative-media", "ui-themes"],
+  "tags": [
+    "meme",
+    "sticker",
+    "gif",
+    "meme-picker",
+    "sticker-picker",
+    "mcp-app",
+    "vision",
+    "local-first"
+  ],
+  "platforms": ["win32", "darwin", "linux"],
+  "releaseAsset": "agy-stickers.tar.gz",
+  "preservePaths": ["sidecars"]
+}

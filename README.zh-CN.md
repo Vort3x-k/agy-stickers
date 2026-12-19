@@ -37,7 +37,7 @@
 
 ### 方式一：下载解压，双击装完（最省事，推荐）
 
-1. 点这里直接下载最新预打包压缩包（免 `npm install`）：**[前往 Latest Release 下载 `agy-stickers-v*.zip`](https://github.com/Vort3x-k/agy-stickers/releases/latest)**
+1. 点这里直接下载最新预打包压缩包（免 `npm install`）：**[前往 Latest Release 下载 `agy-stickers-v*.zip` / `agy-stickers.tar.gz`](https://github.com/Vort3x-k/agy-stickers/releases/latest)**
 2. 解压后运行对应系统的一键脚本：
    - **Windows**：直接双击 `install.bat`
    - **macOS / Linux**：终端执行 `./install.sh`（或 `sh install.sh`）
@@ -165,7 +165,7 @@ node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model
 
 所有表情原图、`library.json` 与 `fingerprints.json` 只保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测、无云端上传；外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描磁盘配置文件，也不写入硬盘或导出包。核心插件（`dist/server.mjs` 约 160 KB）零客户端修改、零常驻后台进程；只有当你明确选择开启可选「桌面 UI 增强」时，才会按需启用 ASAR 隔离补丁（含 `mainFrame` 回环 IPC 校验与 SHA-256 块校验，卸载按字节还原）或零改包 Sidecar + CDP 通道（随机回环端口 + 24 字节随机 Token + 隔离执行世界 + 精确 Origin 绑定）。
 
-- **实测环境与覆盖边界**：核心插件、`doctor` 图库自愈、模块化 Studio、ASAR 主框架 IPC 校验与 `v1.2.0` 无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity `2.41.3` + Node.js `v22`** 完成实机验证；GitHub Actions 5 路矩阵（Ubuntu / Windows 覆盖 Node 20 与 22，macOS 覆盖 Node 22）运行全部 56 项自动化测试并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道目前通过模拟 CDP 隔离世界测试验证，macOS 签名场景目前仅覆盖 `Info.plist` `ElectronAsarIntegrity` 标志检测单测，二者均待多端实机补充确认。
+- **实测环境与覆盖边界**：核心插件、`doctor` 图库自愈、模块化 Studio、ASAR 主框架 IPC 校验与 `v1.2.0` 无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity `2.41.3` + Node.js `v22`** 完成实机验证；GitHub Actions 5 路矩阵（Ubuntu / Windows 覆盖 Node 20 与 22，macOS 覆盖 Node 22）运行全部 62 项自动化测试并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道目前通过模拟 CDP 隔离世界测试验证，macOS 签名场景目前仅覆盖 `Info.plist` `ElectronAsarIntegrity` 标志检测单测，二者均待多端实机补充确认。
 - **macOS 签名校验与客户端升级**：若 macOS 版 Antigravity 启用了 `ElectronAsarIntegrity`，安装向导会自动跳过 `app.asar` 修改防闪退，并提示使用零改包 `Sidecar + CDP`（需附带 `--remote-debugging-port=9222` 启动）或纯核心插件；启用 ASAR 轨道时若客户端大版本更新覆盖了 `app.asar`，重新双击 `install.bat` 或运行 `./install.sh` 即可恢复。
 - **WebP 接触表回退**：纯 JS 图像解码器原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；`WebP` 表情可正常入库与发图，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK 模式自动每 8 张合批发送，不会漏标。
 
@@ -221,15 +221,15 @@ agy-stickers/
 │   ├── desktop/                               # 可选纯 Node.js ASAR 编解码器、IPC 源校验桥接与 Shadow DOM 浮窗内核
 │   ├── sidecar/                               # 可选零改包回环 Sidecar + 纯 JS RFC 6455 CDP 挂载通道
 │   └── cli.mjs                                # 一体化安装/卸载向导、doctor 体检修复与命令行工具
-├── scripts/                                   # esbuild 打包脚本与 Release ZIP 生成器
-└── test/                                      # Node 内置测试套件（56 项单元、检索黄金集与跨平台端到端测试）
+├── scripts/                                   # esbuild 打包脚本与 Release .zip / .tar.gz 生成器
+└── test/                                      # Node 内置测试套件（62 项单元、检索黄金集与跨平台端到端测试）
 ```
 
 ```bash
 npm install
 npm run build        # 构建 dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # 运行全部 56 项单元与跨平台端到端测试
-npm run release      # 打包免依赖 Release ZIP 至 release/
+npm test             # 运行全部 62 项单元与跨平台端到端测试
+npm run release      # 打包免依赖 Release .zip、.tar.gz 与 SHA256SUMS.txt 至 release/
 ```
 
 </details>

@@ -23,6 +23,7 @@ const shQuote = (val) => "'" + String(val || '').replace(/'/g, "'\\''") + "'";
 
 export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   let modelsReqSeq = 0;
+  let modelsAbortController = null;
 
   function getByokForm() {
     const proto = state.apiProtocol;
@@ -64,11 +65,31 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     node.classList.toggle('hidden', !msg);
   }
 
+  function invalidateModelFetch() {
+    modelsReqSeq++;
+    try { modelsAbortController?.abort(); } catch {}
+    modelsAbortController = null;
+    const btn = $('btnFetchModels');
+    if (btn) btn.disabled = false;
+  }
+
   function clearModelListUi() {
+    invalidateModelFetch();
     $('apiModelList').innerHTML = '';
     const hint = $('apiModelHint');
     hint.textContent = '';
     hint.className = 'model-hint hidden';
+  }
+
+  function onApiBaseUrlInput() {
+    clearModelListUi();
+    setApiError();
+    updateApiDrawerUi();
+  }
+
+  function onApiKeyInput() {
+    invalidateModelFetch();
+    setApiError();
   }
 
   function updateApiDrawerUi() {
@@ -97,6 +118,19 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     }
 
     const reqSeq = ++modelsReqSeq;
+    try { modelsAbortController?.abort(); } catch {}
+    const controller = new AbortController();
+    modelsAbortController = controller;
+    const isSameForm = () => {
+      const cur = getByokForm();
+      return (
+        cur.proto === proto &&
+        cur.baseUrl === baseUrl &&
+        cur.keySource === keySource &&
+        cur.envKeyName === envKeyName &&
+        cur.apiKey === apiKey
+      );
+    };
     setApiError();
     const btn = $('btnFetchModels');
     const hint = $('apiModelHint');
@@ -106,14 +140,18 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
 
     try {
       const sc =
-        (await callTool('ui_byok_models', {
-          provider: proto,
-          keySource,
-          ...(envKeyName ? { envKeyName } : {}),
-          ...(apiKey ? { apiKey } : {}),
-          baseUrl,
-        })) || {};
-      if (reqSeq !== modelsReqSeq) return;
+        (await callTool(
+          'ui_byok_models',
+          {
+            provider: proto,
+            keySource,
+            ...(envKeyName ? { envKeyName } : {}),
+            ...(apiKey ? { apiKey } : {}),
+            baseUrl,
+          },
+          { signal: controller.signal },
+        )) || {};
+      if (reqSeq !== modelsReqSeq || !isSameForm()) return;
       const models = Array.isArray(sc.models) ? sc.models : [];
       const listEl = $('apiModelList');
       listEl.innerHTML = '';
@@ -127,15 +165,17 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
         hint.className = 'model-hint warn';
       }
     } catch (err) {
-      if (reqSeq !== modelsReqSeq) return;
+      if (reqSeq !== modelsReqSeq || controller.signal.aborted || err?.name === 'AbortError' || !isSameForm()) return;
       hint.textContent = silent ? '' : L.modelFetchFail(err.message || err);
       hint.className = silent ? 'model-hint hidden' : 'model-hint warn';
     } finally {
+      if (modelsAbortController === controller) modelsAbortController = null;
       if (reqSeq === modelsReqSeq) btn.disabled = false;
     }
   }
 
   function selectApiProtocol(proto, { resetBase = true } = {}) {
+    invalidateModelFetch();
     setApiProtocolChips(proto);
     const { keySource, envKeyName } = parseKeySourceValue(state.apiKeySourceVal);
     if (keySource === 'env') {
@@ -183,6 +223,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
 
   async function openApiDrawer() {
     closeMenus();
+    invalidateModelFetch();
     try {
       const sc = await callTool('ui_byok_env');
       if (sc) state.byokEnv = { ...state.byokEnv, ...sc };
@@ -201,6 +242,7 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   }
 
   function closeApiDrawer() {
+    invalidateModelFetch();
     $('apiKeyInput').value = '';
     if (state.apiRunning) abortActiveApiTagging();
     setDrawerOpen('apiDrawer', false);
@@ -246,11 +288,13 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     let totalUpdated = 0;
     let totalCalls = 0;
     let totalTokens = 0;
+    let settled = false;
 
     try {
-      for (let i = 0; i < Math.ceil(initialPending / 16) + 4; i++) {
+      for (let i = 0; i < initialPending + 2; i++) {
         if (state.apiAbort) {
           showToast(L.apiStoppedToast);
+          settled = true;
           break;
         }
         const controller = new AbortController();
@@ -264,23 +308,34 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
         if (state.apiAbort) {
           await refreshLibrary();
           showToast(L.apiStoppedToast);
+          settled = true;
           break;
         }
-        if (!sc) break;
+        if (!sc) {
+          setApiError(L.apiNoMatchErr);
+          settled = true;
+          break;
+        }
         totalUpdated += sc.updated || 0;
         totalCalls += sc.usage?.apiCalls || 0;
         totalTokens += sc.usage?.totalTokens || 0;
 
-        const pct = Math.min(100, Math.round(((initialPending - (sc.remainingPending || 0)) / initialPending) * 100));
+        const remaining = sc.remainingPending ?? Math.max(0, initialPending - totalUpdated);
+        const pct = Math.min(100, Math.round(((initialPending - remaining) / initialPending) * 100));
         $('apiProgressBar').style.width = `${Math.max(8, pct)}%`;
         $('apiProgressText').textContent = L.apiProgress(totalUpdated, initialPending, totalCalls, totalTokens);
         await refreshLibrary();
 
-        if (sc.done || sc.remainingPending === 0 || (sc.updated || 0) === 0 || (sc.errors?.length && sc.remainingPending > 0)) {
+        if (sc.done || sc.remainingPending === 0 || (sc.updated || 0) === 0 || (sc.errors?.length && remaining > 0)) {
           if (sc.done || sc.remainingPending === 0) showToast(L.apiDoneToast(totalUpdated, totalCalls, totalTokens), 4200);
           else if (sc.errors?.length) setApiError(sc.errors.join('\n'));
+          else setApiError(L.apiNoMatchErr);
+          settled = true;
           break;
         }
+      }
+      if (!settled && !state.apiAbort) {
+        setApiError(L.apiNoMatchErr);
       }
     } catch (err) {
       if (state.apiAbort || err?.name === 'AbortError' || /cancel/i.test(String(err?.message || ''))) {
@@ -302,6 +357,8 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
   return {
     rebuildApiKeySourceOptions,
     updateApiDrawerUi,
+    onApiBaseUrlInput,
+    onApiKeyInput,
     openApiDrawer,
     closeApiDrawer,
     selectApiProtocol,

@@ -180,6 +180,7 @@ export const UI_STRINGS = {
     apiDoneToast: (n, calls, toks) =>
       `✓ Tagged ${n} new meme(s) in ${calls} call(s)${toks > 0 ? ` (${toks.toLocaleString()} tokens)` : ''} · Quick-review GIFs recommended`,
     apiStoppedToast: 'Stopped external API batch tagging.',
+    apiNoMatchErr: 'Model returned 0 matching sticker results (empty or mismatched IDs). Stopped to avoid looping — verify the selected model supports vision and JSON output.',
     apiCliCopied: 'Copied CLI command (no raw secret included)!',
   },
   zh: {
@@ -337,6 +338,7 @@ export const UI_STRINGS = {
     apiDoneToast: (n, calls, toks) =>
       `✓ 外部 API 完成 ${n} 张新图打标（${calls} 次请求${toks > 0 ? ` · ${toks.toLocaleString()} tokens` : ''}）· GIF 动图建议顺手复核`,
     apiStoppedToast: '已停止外部 API 批量打标。',
+    apiNoMatchErr: '模型未返回任何可匹配的贴纸结果（返回为空或 ID 未对齐），已停止以避免死循环——请确认所选模型支持看图并按要求输出 JSON。',
     apiCliCopied: '已复制终端命令（不含真实密钥）！',
   },
 };

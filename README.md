@@ -37,7 +37,7 @@ Prerequisites: Antigravity Desktop (with MCP Apps support) and Node.js `20+`.
 
 ### Option 1: Download ZIP & Double-Click (Recommended, No `npm install`)
 
-1. Download the latest pre-bundled archive directly: **[Download Latest Release (`agy-stickers-v*.zip`)](https://github.com/Vort3x-k/agy-stickers/releases/latest)**
+1. Download the latest pre-bundled archive directly: **[Download Latest Release (`agy-stickers-v*.zip` / `agy-stickers.tar.gz`)](https://github.com/Vort3x-k/agy-stickers/releases/latest)**
 2. Unzip it and run the installer for your OS:
    - **Windows**: double-click `install.bat`
    - **macOS / Linux**: run `./install.sh` (or `sh install.sh`)
@@ -165,7 +165,7 @@ node dist/cli.mjs auto-tag --no-key --base-url http://127.0.0.1:11434/v1 --model
 
 - **Local-only storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay strictly under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry and no cloud uploads. Optional BYOK APIs strictly read allowlisted environment variables or use memory-only session keys — never scanning arbitrary disk files and never persisting keys into `library.json` or exported packs.
 - **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~160 KB) never touches client files and spawns zero background daemons. Only when you explicitly opt in to the optional Desktop UI enhancement do you choose between the reversible `app.asar` patch (with `mainFrame` loopback IPC validation and SHA-256 block hashes) or the zero-patch `Sidecar + CDP` channel (random loopback port, 24-byte per-launch token, isolated CDP execution world, exact bound `Origin` allowlist).
-- **Tested environment & scope**: The `v1.2.0` core plugin, `doctor` repair, modular Studio UI, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested end-to-end on **Windows 11 + Antigravity `2.41.3` + Node.js `v22`**. GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering all 56 automated tests and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting is verified via mocked CDP isolated-world tests, and macOS `ElectronAsarIntegrity` handling is verified via `Info.plist` detection unit tests; live multi-OS verification for both is pending.
+- **Tested environment & scope**: The `v1.2.0` core plugin, `doctor` repair, modular Studio UI, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested end-to-end on **Windows 11 + Antigravity `2.41.3` + Node.js `v22`**. GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering all 62 automated tests and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting is verified via mocked CDP isolated-world tests, and macOS `ElectronAsarIntegrity` handling is verified via `Info.plist` detection unit tests; live multi-OS verification for both is pending.
 - **macOS ASAR integrity fuse & client upgrades**: If macOS Antigravity enables `ElectronAsarIntegrity` in `Info.plist`, the installer skips `app.asar` patching so the app stays launchable, and offers the zero-patch `Sidecar + CDP` channel (launched with `--remote-debugging-port=9222`) or pure core mode. If an Antigravity update overwrites `app.asar` while ASAR desktop mode is enabled, re-run `install.bat` or `./install.sh` to re-attach it.
 - **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK mode batches up to 8 WebP images per call so none are skipped.
 
@@ -221,15 +221,15 @@ agy-stickers/
 │   ├── desktop/                               # Optional pure Node.js ASAR codec, sender-verified IPC bridge & Shadow DOM overlay
 │   ├── sidecar/                               # Optional zero-patch loopback Sidecar + pure-JS RFC 6455 CDP channel
 │   └── cli.mjs                                # Unified install/uninstall wizard, doctor diagnostics & CLI
-├── scripts/                                   # esbuild bundler and Release ZIP packager
-└── test/                                      # Node built-in test runner suite (56 unit, retrieval benchmark & cross-platform E2E tests)
+├── scripts/                                   # esbuild bundler and Release .zip / .tar.gz packager
+└── test/                                      # Node built-in test runner suite (62 unit, retrieval benchmark & cross-platform E2E tests)
 ```
 
 ```bash
 npm install
 npm run build        # Build dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # Run all 56 unit & cross-platform E2E tests
-npm run release      # Package dependency-free Release ZIP into release/
+npm test             # Run all 62 unit & cross-platform E2E tests
+npm run release      # Package dependency-free Release .zip, .tar.gz & SHA256SUMS.txt into release/
 ```
 
 </details>

@@ -59,6 +59,18 @@ export function sanitizeErrorSnippet(text, apiKey) {
   return out.slice(0, 320);
 }
 
+function thinkingCacheKey(baseUrl, modelId) {
+  let normBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(normBase);
+    normBase = `${parsed.origin.toLowerCase()}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    normBase = normBase.toLowerCase();
+  }
+  const normModel = String(modelId || '').trim().replace(/^models\//i, '').toLowerCase();
+  return `${normBase}|${normModel}`;
+}
+
 function safeOrigin(rawUrl) {
   try {
     return new URL(String(rawUrl || '').trim()).origin.toLowerCase();
@@ -304,12 +316,14 @@ async function requestJson({ url, method = 'POST', headers, body, label, apiKey,
 }
 
 async function callGeminiVision({ apiKey, model, prompt, images, baseUrl, fetchImpl = fetch, signal }) {
-  const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
+  const normModel = String(model || '').trim().replace(/^models\//i, '');
+  if (!normModel) throw new Error('Model ID is required.');
+  const normBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  const url = `${normBase}/models/${encodeURIComponent(normModel)}:generateContent`;
   const parts = [{ text: prompt }, ...images.map((img) => ({ inline_data: { mime_type: img.mimeType, data: img.base64 } }))];
   const headers = { 'Content-Type': 'application/json', ...(apiKey ? { 'x-goog-api-key': apiKey } : {}) };
 
-  const normModel = String(model || '').trim().replace(/^models\//i, '');
-  const cacheKey = `${safeOrigin(baseUrl)}|${normModel.toLowerCase()}`;
+  const cacheKey = thinkingCacheKey(normBase, normModel);
   const sentThinkingConfig = shouldSendGeminiThinkingLevel(normModel, cacheKey);
   const generationConfig = {
     temperature: 0.2,
@@ -452,16 +466,18 @@ export async function listByokVisionModels(options = {}) {
   const seen = new Set();
 
   for (const m of rawList) {
-    const id = (isGemini ? String(m?.name || '').replace(/^models\//, '') : String(m?.id || m?.name || '')).trim();
+    const id = (isGemini ? String(m?.name || '').trim().replace(/^models\//i, '') : String(m?.id || m?.name || '')).trim();
     if (!id || seen.has(id) || NON_VISION_MODEL_RE.test(id) || containsCredentialMaterial(id, cfg.apiKey)) continue;
     seen.add(id);
 
     if (isGemini) {
       const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
       if ((methods.length > 0 && !methods.includes('generateContent')) || !/gemini/i.test(id)) continue;
-      const cacheKey = `${safeOrigin(cfg.baseUrl)}|${id.toLowerCase()}`;
+      const cacheKey = thinkingCacheKey(cfg.baseUrl, id);
       if (m?.thinking === false) setThinkingSupport(cacheKey, false);
-      else if (m?.thinking === true && !GEMINI_LEGACY_NO_LEVEL_RE.test(id)) setThinkingSupport(cacheKey, true);
+      else if (m?.thinking === true && !GEMINI_LEGACY_NO_LEVEL_RE.test(id) && thinkingSupportCache.get(cacheKey) !== false) {
+        setThinkingSupport(cacheKey, true);
+      }
       visionModels.push({ id, vision: true, score: scoreVisionModel(id, true) });
       continue;
     }

@@ -1,9 +1,16 @@
 {
   "name": "agy-stickers",
   "displayName": "AGY Stickers",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Local-first bilingual (EN/ZH) personal meme & sticker picker and MCP App for Google Antigravity: Alt+E inline popup picker, type-to-suggest semantic autocomplete, full-speed animated GIF bubbles, 16-in-1 no-key filmstrip vision tagging, 4-stage pixel deduplication, zero-image-token replies, and one-click install.",
   "logo": "assets/logo.svg",
+  "author": {
+    "name": "Vort3x",
+    "url": "https://github.com/Vort3x-k"
+  },
+  "homepage": "https://github.com/Vort3x-k/agy-stickers",
+  "repository": "https://github.com/Vort3x-k/agy-stickers",
+  "license": "MIT",
   "suggestedPrompts": [
     "Open the AGY Stickers studio",
     "Import my local meme folder into agy-stickers and batch-tag it",

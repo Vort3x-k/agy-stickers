@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { PNG } from 'pngjs';
 import jpeg from 'jpeg-js';
 import { GifWriter } from 'omggif';
@@ -12,6 +13,7 @@ import { zipSync } from 'fflate';
 import { createMcpHandler } from '../src/mcp/server.mjs';
 import { hasMacAsarIntegrityFuse } from '../src/desktop/manager.mjs';
 import { formatShellNodeCommand } from '../src/core/runtime.mjs';
+import { buildTarGz, collectReleaseEntries, splitTarPath, writeOctal } from '../scripts/release.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -199,11 +201,16 @@ test('Symlinked entrypoints execute normally, installed configs pin Node binary 
 
     // 1a. Built dist/hook.mjs MUST NOT silently exit with 0 bytes when invoked via symlink
     const hookOut = execFileSync(process.execPath, [path.join(linkRoot, 'dist', 'hook.mjs')], {
-      input: JSON.stringify({ event: 'SessionStart', conversation_id: 'symlink-test' }),
+      input: JSON.stringify({
+        hookEventName: 'SessionStart',
+        conversationId: 'symlink-test',
+        artifactDirectoryPath: sandbox,
+      }),
       encoding: 'utf8',
-      env: { ...process.env, AGY_STICKERS_DATA_DIR: linkDataDir, AGY_STICKERS_LANG: 'en' },
+      env: { ...process.env, AGY_STICKERS_DATA: linkDataDir, AGY_STICKERS_LANG: 'en' },
     });
-    assert.ok(hookOut.trim().startsWith('{'), `symlinked dist/hook.mjs produced empty/invalid output: ${JSON.stringify(hookOut)}`);
+    const hookResp = JSON.parse(hookOut.trim());
+    assert.ok(Array.isArray(hookResp.injectSteps) && hookResp.injectSteps.length > 0, `symlinked dist/hook.mjs produced empty/invalid output: ${JSON.stringify(hookOut)}`);
 
     // 1b. Built dist/server.mjs MUST answer initialize JSON-RPC when invoked via symlink
     const initReq = JSON.stringify({
@@ -223,7 +230,7 @@ test('Symlinked entrypoints execute normally, installed configs pin Node binary 
     // 1c. Built dist/sidecar.mjs --once MUST output JSON when invoked via symlink
     const sidecarOut = execFileSync(process.execPath, [path.join(linkRoot, 'dist', 'sidecar.mjs'), '--once'], {
       encoding: 'utf8',
-      env: { ...process.env, AGY_STICKERS_DATA_DIR: linkDataDir, AGY_CDP_PORT: '1' },
+      env: { ...process.env, AGY_STICKERS_DATA: linkDataDir, AGY_CDP_PORT: '1' },
     });
     const sidecarResp = JSON.parse(sidecarOut.trim());
     assert.equal(typeof sidecarResp.connected, 'boolean');
@@ -250,17 +257,22 @@ test('Symlinked entrypoints execute normally, installed configs pin Node binary 
     assert.equal(hookCmd.includes(process.execPath), true);
 
     // Execute the exact generated hooks.json shell command in pluginDir (verifies space-quoting works live!)
-    const shellOut = execFileSync(
-      process.platform === 'win32' ? 'cmd.exe' : 'sh',
-      process.platform === 'win32' ? ['/c', hookCmd] : ['-c', hookCmd],
-      {
-        cwd: pluginDir,
-        input: JSON.stringify({ event: 'SessionStart', conversation_id: 'hook-cmd-test' }),
-        encoding: 'utf8',
-        env: { ...process.env, AGY_STICKERS_DATA_DIR: dataDir, AGY_STICKERS_LANG: 'en' },
-      },
-    );
-    assert.ok(shellOut.trim().startsWith('{'), `generated hooks.json shell command failed: ${JSON.stringify(shellOut)}`);
+    const shellOut = execSync(hookCmd, {
+      cwd: pluginDir,
+      input: JSON.stringify({
+        hookEventName: 'SessionStart',
+        conversationId: 'hook-cmd-test',
+        artifactDirectoryPath: sandbox,
+      }),
+      encoding: 'utf8',
+      env: { ...process.env, AGY_STICKERS_DATA: dataDir, AGY_STICKERS_LANG: 'en' },
+    });
+    const shellResp = JSON.parse(shellOut.trim());
+    assert.ok(Array.isArray(shellResp.injectSteps) && shellResp.injectSteps.length > 0, `generated hooks.json shell command failed: ${JSON.stringify(shellOut)}`);
+
+    // Installed plugin dir includes agy-market.json & SECURITY.md
+    assert.equal(fs.existsSync(path.join(pluginDir, 'agy-market.json')), true);
+    assert.equal(fs.existsSync(path.join(pluginDir, 'SECURITY.md')), true);
 
     // Sidecar config also pins process.execPath
     execFileSync(
@@ -268,18 +280,226 @@ test('Symlinked entrypoints execute normally, installed configs pin Node binary 
       [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-enable', '--dir', pluginDir, '--config', sandboxCfg],
       { encoding: 'utf8' },
     );
-    const installedSidecar = JSON.parse(fs.readFileSync(path.join(pluginDir, 'sidecars', 'agy_stickers', 'sidecar.json'), 'utf8'));
+    const sidecarFile = path.join(pluginDir, 'sidecars', 'agy_stickers', 'sidecar.json');
+    const installedSidecar = JSON.parse(fs.readFileSync(sidecarFile, 'utf8'));
     assert.equal(installedSidecar.command, process.execPath);
 
     // Repo templates remain untouched portable "node"
-    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'mcp.template.json'), 'utf8')).mcpServers.agy_stickers.command, 'node');
+    const tplMcp = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'mcp.template.json'), 'utf8'));
+    assert.equal(tplMcp.mcpServers.agy_stickers.command, 'node');
     assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'sidecar.template.json'), 'utf8')).command, 'node');
     assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks.json'), 'utf8'))['agy-stickers-instant-palette'].SessionStart[0].command, 'node ./dist/hook.mjs');
 
-    // Quoting unit checks across OSes
+    // plugin.json strictly obeys official 15-field Antigravity v1 schema allowlist
+    const pluginAllowlist = new Set([
+      '$schema', 'name', 'displayName', 'description', 'version', 'logo', 'author',
+      'homepage', 'repository', 'suggestedPrompts', 'disabled', 'skills', 'license', 'keywords', 'extensions',
+    ]);
+    const pluginManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugin.json'), 'utf8'));
+    for (const key of Object.keys(pluginManifest)) {
+      assert.equal(pluginAllowlist.has(key), true, `Unknown plugin.json key: ${key}`);
+    }
+
+    // agy-market.json preserves sidecars across upgrades
+    const marketMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'agy-market.json'), 'utf8'));
+    assert.deepEqual(marketMeta.preservePaths, ['sidecars']);
+
+    // Quoting unit checks across OSes (POSIX forbids unquoted \; win32 uses @"..." + "^%" for cmd metachars & throws on control chars/quotes)
     assert.equal(formatShellNodeCommand('/opt/homebrew/bin/node', './dist/hook.mjs', 'darwin'), '/opt/homebrew/bin/node ./dist/hook.mjs');
     assert.equal(formatShellNodeCommand('C:\\Program Files\\nodejs\\node.exe', './dist/hook.mjs', 'win32'), '"C:\\Program Files\\nodejs\\node.exe" ./dist/hook.mjs');
+    assert.equal(formatShellNodeCommand('C:\\Program Files (x86)\\nodejs\\node.exe', './dist/hook.mjs', 'win32'), '@"C:\\Program Files (x86)\\nodejs\\node.exe" ./dist/hook.mjs');
+    assert.equal(formatShellNodeCommand('C:\\A&B\\node.exe', './dist/hook.mjs', 'win32'), '@"C:\\A&B\\node.exe" ./dist/hook.mjs');
+    assert.equal(formatShellNodeCommand('C:\\Caret ^ Dir\\node.exe', './dist/hook.mjs', 'win32'), '@"C:\\Caret ^ Dir\\node.exe" ./dist/hook.mjs');
+    assert.equal(formatShellNodeCommand('C:\\Semi;Comma\\node.exe', './dist/hook.mjs', 'win32'), '@"C:\\Semi;Comma\\node.exe" ./dist/hook.mjs');
+    assert.equal(formatShellNodeCommand('C:\\%TEMP%\\node.exe', './dist/hook.mjs', 'win32'), '@"C:\\"^%"TEMP"^%"\\node.exe" ./dist/hook.mjs');
     assert.equal(formatShellNodeCommand("/opt/my node/o'neil/bin/node", './dist/hook.mjs', 'linux'), "'/opt/my node/o'\\''neil/bin/node' ./dist/hook.mjs");
+    assert.equal(formatShellNodeCommand('/opt/a\\b/node', './dist/hook.mjs', 'linux'), "'/opt/a\\b/node' ./dist/hook.mjs");
+    assert.throws(() => formatShellNodeCommand('C:\\bad\r\nnode.exe', './dist/hook.mjs', 'win32'), /control characters/);
+    assert.throws(() => formatShellNodeCommand('node', './dist/hook.mjs\nwhoami', 'linux'), /control characters/);
+    assert.throws(() => formatShellNodeCommand('C:\\bad"node.exe', './dist/hook.mjs', 'win32'), /double quotes/);
+
+    if (process.platform === 'win32') {
+      // Live bare cmd.exe /c AND /d /s /c execution with spaces, &, (), ^, @, ;, and %ENV% in node.exe path
+      const specialDir = path.join(sandbox, 'A & B (x86) ^ @ ; %AGY_TEST_VAR%');
+      fs.symlinkSync(path.dirname(process.execPath), specialDir, 'junction');
+      try {
+        const specialNode = path.join(specialDir, path.basename(process.execPath));
+        const specialCmd = formatShellNodeCommand(specialNode, './dist/hook.mjs', 'win32');
+        const payload = JSON.stringify({ hookEventName: 'SessionStart', conversationId: 'win-special', artifactDirectoryPath: sandbox });
+        const env = { ...process.env, AGY_TEST_VAR: 'EXPANDED_BAD', AGY_STICKERS_DATA: dataDir, AGY_STICKERS_LANG: 'en' };
+        const bareOut = execFileSync(process.env.ComSpec || 'cmd.exe', ['/c', specialCmd], {
+          cwd: pluginDir, input: payload, encoding: 'utf8', env, windowsVerbatimArguments: true,
+        });
+        assert.ok(Array.isArray(JSON.parse(bareOut.trim()).injectSteps));
+        const dscOut = execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${specialCmd}"`], {
+          cwd: pluginDir, input: payload, encoding: 'utf8', env, windowsVerbatimArguments: true,
+        });
+        assert.ok(Array.isArray(JSON.parse(dscOut.trim()).injectSteps));
+      } finally {
+        fs.rmdirSync(specialDir);
+      }
+    }
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('In-place install refreshes configs, symlinked uninstall detaches safely, and release tar builder enforces ustar rules', () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-regress-'));
+  try {
+    // 1. In-place install on non-git plugin dir re-pins hooks.json (while preserving custom ENV= prefix) & sidecar.json and seeds starter
+    const nonGitDir = path.join(sandbox, 'nongit', 'agy-stickers');
+    const nonGitData = path.join(sandbox, 'nongit-data');
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'install', '--dir', nonGitDir, '--data-dir', nonGitData], {
+      env: { ...process.env, AGY_STICKERS_LANG: 'en' },
+    });
+    fs.rmSync(nonGitData, { recursive: true, force: true });
+    const ngHooksPath = path.join(nonGitDir, 'hooks.json');
+    const ngHooks = JSON.parse(fs.readFileSync(ngHooksPath, 'utf8'));
+    ngHooks['agy-stickers-instant-palette'].SessionStart[0].command = '@""^%"OLD"^%"\\node.exe" ./dist/hook.mjs';
+    ngHooks['agy-stickers-instant-palette'].PreInvocation[0].command = 'AGY_STICKERS_LANG=zh node ./dist/hook.mjs';
+    fs.writeFileSync(ngHooksPath, JSON.stringify(ngHooks, null, 2) + '\n', 'utf8');
+    const ngSidecarDir = path.join(nonGitDir, 'sidecars', 'agy_stickers');
+    fs.mkdirSync(ngSidecarDir, { recursive: true });
+    const ngSidecarPath = path.join(ngSidecarDir, 'sidecar.json');
+    fs.writeFileSync(ngSidecarPath, JSON.stringify({ name: 'agy_stickers', command: '/old/node', args: ['../../dist/sidecar.mjs'] }, null, 2), 'utf8');
+    fs.rmSync(path.join(nonGitDir, 'mcp_config.json'));
+
+    execFileSync(process.execPath, [path.join(nonGitDir, 'dist', 'cli.mjs'), 'install', '--dir', nonGitDir, '--data-dir', nonGitData], {
+      env: { ...process.env, AGY_STICKERS_LANG: 'en' },
+    });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(nonGitDir, 'mcp_config.json'), 'utf8')).mcpServers.agy_stickers.command, process.execPath);
+    const repinnedHooks = JSON.parse(fs.readFileSync(ngHooksPath, 'utf8'));
+    assert.equal(
+      repinnedHooks['agy-stickers-instant-palette'].SessionStart[0].command,
+      formatShellNodeCommand(process.execPath, './dist/hook.mjs'),
+    );
+    assert.equal(
+      repinnedHooks['agy-stickers-instant-palette'].PreInvocation[0].command,
+      'AGY_STICKERS_LANG=zh node ./dist/hook.mjs',
+      'custom leading ENV= prefix must not be clobbered during re-pinning',
+    );
+    assert.equal(JSON.parse(fs.readFileSync(ngSidecarPath, 'utf8')).command, process.execPath);
+    assert.equal(fs.existsSync(path.join(nonGitData, 'library.json')), true);
+
+    // 2. In-place install on git checkout leaves hooks.json untouched while creating mcp_config.json & seeding starter
+    const gitDir = path.join(sandbox, 'gitcopy', 'agy-stickers');
+    const gitData = path.join(sandbox, 'gitcopy-data');
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'install', '--dir', gitDir, '--data-dir', gitData], {
+      env: { ...process.env, AGY_STICKERS_LANG: 'en' },
+    });
+    fs.rmSync(gitData, { recursive: true, force: true });
+    fs.rmSync(path.join(gitDir, 'mcp_config.json'));
+    fs.writeFileSync(path.join(gitDir, '.git'), 'gitdir: /mock\n', 'utf8');
+    const gitHooksPath = path.join(gitDir, 'hooks.json');
+    const portableHooks = JSON.stringify({ 'agy-stickers-instant-palette': { enabled: true, SessionStart: [{ type: 'command', command: 'node ./dist/hook.mjs', timeout: 5 }] } }, null, 2) + '\n';
+    fs.writeFileSync(gitHooksPath, portableHooks, 'utf8');
+
+    execFileSync(process.execPath, [path.join(gitDir, 'dist', 'cli.mjs'), 'install', '--dir', gitDir, '--data-dir', gitData], {
+      env: { ...process.env, AGY_STICKERS_LANG: 'en' },
+    });
+    assert.equal(fs.readFileSync(gitHooksPath, 'utf8'), portableHooks);
+    assert.equal(fs.existsSync(path.join(gitDir, 'mcp_config.json')), true);
+    assert.equal(fs.existsSync(path.join(gitData, 'library.json')), true);
+
+    // 3. Uninstall safely detaches dangling symlinks/junctions, symlinks pointing at cwd, handles missing HOME, and blocks parent of HOME
+    const deadTarget = path.join(sandbox, 'dead-target');
+    fs.mkdirSync(deadTarget);
+    const danglingLink = path.join(sandbox, 'dangling-holder', 'agy-stickers');
+    fs.mkdirSync(path.dirname(danglingLink), { recursive: true });
+    fs.symlinkSync(deadTarget, danglingLink, process.platform === 'win32' ? 'junction' : 'dir');
+    fs.rmdirSync(deadTarget);
+    const isolatedCfg = path.join(sandbox, 'cfg.json');
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'uninstall', '--dir', danglingLink, '--config', isolatedCfg]);
+    assert.equal(fs.lstatSync(danglingLink, { throwIfNoEntry: false }), undefined);
+
+    const cwdLink = path.join(sandbox, 'cwd-link-holder', 'agy-stickers');
+    fs.mkdirSync(path.dirname(cwdLink), { recursive: true });
+    fs.symlinkSync(ROOT, cwdLink, process.platform === 'win32' ? 'junction' : 'dir');
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'uninstall', '--dir', cwdLink, '--config', isolatedCfg], { cwd: ROOT });
+    assert.equal(fs.lstatSync(cwdLink, { throwIfNoEntry: false }), undefined);
+    assert.equal(fs.existsSync(path.join(ROOT, 'plugin.json')), true);
+
+    // Missing HOME/USERPROFILE must not throw ENOENT during uninstall; parent of HOME must be blocked
+    const fakeHome = path.join(sandbox, 'missing-home-parent', 'missing-home');
+    const missingPlugin = path.join(sandbox, 'absent-plugin', 'agy-stickers');
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'uninstall', '--dir', missingPlugin, '--config', isolatedCfg], {
+      env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome },
+    });
+    fs.mkdirSync(path.dirname(fakeHome), { recursive: true });
+    assert.throws(() => {
+      execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'uninstall', '--dir', path.dirname(fakeHome), '--config', isolatedCfg], {
+        env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome },
+        stdio: 'pipe',
+      });
+    });
+
+    // Symlinked default plugin dir clears sidecar config because shouldTouchGlobalConfig runs BEFORE unlinking dest
+    const realHome = path.join(sandbox, 'fake-real-home');
+    const defaultPlugin = path.join(realHome, '.gemini', 'config', 'plugins', 'agy-stickers');
+    const cfgDir = path.join(realHome, '.gemini', 'config');
+    fs.mkdirSync(path.dirname(defaultPlugin), { recursive: true });
+    fs.mkdirSync(cfgDir, { recursive: true });
+    fs.symlinkSync(ROOT, defaultPlugin, process.platform === 'win32' ? 'junction' : 'dir');
+    const defaultCfgPath = path.join(cfgDir, 'config.json');
+    fs.writeFileSync(defaultCfgPath, JSON.stringify({ sidecars: { 'agy-stickers/agy_stickers': { enabled: true } } }, null, 2), 'utf8');
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'uninstall'], {
+      env: { ...process.env, HOME: realHome, USERPROFILE: realHome, AGY_STICKERS_DATA: path.join(sandbox, 'never-data') },
+    });
+    assert.equal(fs.lstatSync(defaultPlugin, { throwIfNoEntry: false }), undefined);
+    const updatedCfg = JSON.parse(fs.readFileSync(defaultCfgPath, 'utf8'));
+    assert.equal(updatedCfg.sidecars['agy-stickers/agy_stickers'], undefined);
+
+    // 4. Release builder checks: OS junk + .TMP filtered, dangling symlink throws, requireAll catches missing dist, splitTarPath & writeOctal & ustar dir headers
+    const relRoot = path.join(sandbox, 'rel-root');
+    fs.mkdirSync(path.join(relRoot, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(relRoot, 'assets', 'mcp.template.json'), '{"mcpServers":{}}\n', 'utf8');
+    fs.writeFileSync(path.join(relRoot, 'assets', '.DS_Store'), 'junk');
+    fs.writeFileSync(path.join(relRoot, 'assets', 'Thumbs.db'), 'junk');
+    fs.writeFileSync(path.join(relRoot, 'assets', 'ehthumbs.db'), 'junk');
+    fs.writeFileSync(path.join(relRoot, 'assets', 'desktop.ini'), 'junk');
+    fs.writeFileSync(path.join(relRoot, 'assets', 'temp.TMP'), 'junk');
+    const relEntries = collectReleaseEntries(relRoot);
+    assert.equal(relEntries.some((e) => /\.ds_store|thumbs\.db|ehthumbs\.db|desktop\.ini|\.tmp$/i.test(e.relPosix)), false);
+    assert.equal(relEntries.some((e) => e.relPosix === 'mcp_config.json'), true);
+    assert.throws(() => collectReleaseEntries(relRoot, { requireAll: true }), /Missing required release path/);
+
+    const deadRelTarget = path.join(sandbox, 'rel-dead');
+    fs.mkdirSync(deadRelTarget);
+    const deadRelLink = path.join(relRoot, 'assets', 'dangling');
+    fs.symlinkSync(deadRelTarget, deadRelLink, process.platform === 'win32' ? 'junction' : 'dir');
+    fs.rmdirSync(deadRelTarget);
+    assert.throws(() => collectReleaseEntries(relRoot), /Refusing to pack symlink/);
+
+    const longFull = `${'a'.repeat(120)}/${'b'.repeat(40)}/${'c'.repeat(20)}.txt`;
+    const split = splitTarPath(longFull);
+    assert.ok(Buffer.byteLength(split.prefix, 'utf8') <= 155);
+    assert.ok(Buffer.byteLength(split.name, 'utf8') <= 100);
+    assert.equal(`${split.prefix}/${split.name}`, longFull);
+
+    assert.throws(() => writeOctal(Buffer.alloc(12), 0, 8, 0o10000000), /overflow/);
+
+    const tarBuf = zlib.gunzipSync(buildTarGz([{ relPosix: 'assets/nested/file.txt', bytes: Buffer.from('hi'), mode: 0o100644 }], 'agy-stickers'));
+    const headers = [];
+    for (let off = 0; off + 512 <= tarBuf.length; ) {
+      const hdr = tarBuf.subarray(off, off + 512);
+      if (hdr.every((b) => b === 0)) break;
+      const name = hdr.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+      const mode = parseInt(hdr.subarray(100, 108).toString('ascii').replace(/\0.*$/, '').trim(), 8);
+      const size = parseInt(hdr.subarray(124, 136).toString('ascii').replace(/\0.*$/, '').trim(), 8);
+      const typeflag = String.fromCharCode(hdr[156]);
+      headers.push({ name, mode, size, typeflag });
+      off += 512 + Math.ceil(size / 512) * 512;
+    }
+    assert.deepEqual(
+      headers.map((h) => ({ name: h.name, mode: h.mode, typeflag: h.typeflag })),
+      [
+        { name: 'agy-stickers/', mode: 0o755, typeflag: '5' },
+        { name: 'agy-stickers/assets/', mode: 0o755, typeflag: '5' },
+        { name: 'agy-stickers/assets/nested/', mode: 0o755, typeflag: '5' },
+        { name: 'agy-stickers/assets/nested/file.txt', mode: 0o644, typeflag: '0' },
+      ],
+    );
   } finally {
     fs.rmSync(sandbox, { recursive: true, force: true });
   }

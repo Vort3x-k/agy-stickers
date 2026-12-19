@@ -25,35 +25,102 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5) 
   const trimmed = text.trim();
   if (!trimmed) return null;
 
-  // Mode 1: Explicit `:query` colon autocomplete at the end of composer text
-  const colonMatch = text.match(/:([^:\s\r\n]{1,18})$/);
-  if (colonMatch) {
-    const q = colonMatch[1].toLowerCase();
-    const scored = [];
-    for (let i = 0; i < stickers.length; i++) {
-      const s = stickers[i];
-      const nameL = s._nameL ?? (s.name || '').toLowerCase();
-      const kwL = s._kwL ?? (s.keywords || '').toLowerCase();
-      const catL = s._catL ?? (s.category || '').toLowerCase();
-      let score = 0;
-      if (nameL === q) score += 160;
-      else if (nameL.startsWith(q)) score += 95;
-      else if (nameL.includes(q)) score += 65;
-      if (kwL.includes(q)) score += 32;
-      if (catL.includes(q)) score += 20;
-      if (score > 0) {
-        score += s._boost ?? ((s.annotated ? 16 : 0) + (s.pinned ? 14 : 0) + Math.min(8, s.useCount || 0));
-        scored.push({ score, sticker: s });
+  // Guard: never trigger Mode 1 or Mode 2 when cursor is inside an unclosed fenced or inline backtick code span.
+  // Kept 100% self-contained inside matchInlineSuggestionsCore because overlay.mjs serializes it via .toString().
+  if (text.includes('`')) {
+    const n = text.length;
+    let i = 0;
+    let inFence = 0;
+    let inlineTickLen = 0;
+    while (i < n) {
+      const atLineStart = i === 0 || text.charCodeAt(i - 1) === 10;
+      if (!inlineTickLen && atLineStart) {
+        let sp = i;
+        while (sp < n && sp - i < 3 && text.charCodeAt(sp) === 32) sp++;
+        if (sp < n && text.charCodeAt(sp) === 96) {
+          let ticks = 0;
+          while (sp + ticks < n && text.charCodeAt(sp + ticks) === 96) ticks++;
+          if (ticks >= 3) {
+            const nl = text.indexOf('\n', sp + ticks);
+            const lineEnd = nl === -1 ? n : nl;
+            if (!inFence) {
+              inFence = ticks;
+              i = nl === -1 ? n : nl + 1;
+              continue;
+            }
+            let tail = sp + ticks;
+            while (tail < lineEnd && (text.charCodeAt(tail) === 32 || text.charCodeAt(tail) === 9 || text.charCodeAt(tail) === 13)) tail++;
+            if (ticks >= inFence && tail === lineEnd) {
+              inFence = 0;
+              i = nl === -1 ? n : nl + 1;
+              continue;
+            }
+          }
+        }
       }
+      if (inFence) {
+        const nl = text.indexOf('\n', i);
+        i = nl === -1 ? n : nl + 1;
+        continue;
+      }
+      if (text.charCodeAt(i) === 96) {
+        let ticks = 0;
+        while (i + ticks < n && text.charCodeAt(i + ticks) === 96) ticks++;
+        if (!inlineTickLen) inlineTickLen = ticks;
+        else if (ticks === inlineTickLen) inlineTickLen = 0;
+        i += ticks;
+        continue;
+      }
+      i++;
     }
-    scored.sort((a, b) => b.score - a.score);
-    if (scored.length === 0) return null;
-    return {
-      mode: 'colon',
-      trigger: colonMatch[0],
-      replaceLen: colonMatch[0].length,
-      items: scored.slice(0, limit).map((x) => x.sticker),
-    };
+    if (inFence || inlineTickLen) return null;
+  }
+
+  // Mode 1: Explicit `:query` colon autocomplete at the end of composer text
+  const colonMatch = text.match(/:([^:\s\r\n`]{1,18})$/);
+  if (colonMatch) {
+    const colonIdx = text.length - colonMatch[0].length;
+    const prevChar = colonIdx > 0 ? text[colonIdx - 1] : '';
+    const lineStart = text.lastIndexOf('\n', colonIdx - 1) + 1;
+    const linePrefix = text.slice(lineStart, colonIdx);
+    // Whitelist boundary before `:`: start of input, whitespace, or non-ASCII (e.g. CJK) — blocks URLs, IPv6 [::1]:8080, JSON {"a":1}, TS f():type, paths, timestamps
+    const validPrevBoundary = colonIdx === 0 || /\s/.test(prevChar) || prevChar.charCodeAt(0) > 0x7f;
+    // Query must start with a cue-like alphanumeric/underscore/non-ASCII char (blocks :=, :), :/, :\)
+    const validQueryStart = /^[A-Za-z0-9_\u0080-\uFFFF]/.test(colonMatch[1]);
+    // Do not hijack the closing `:` of an already-completed `:cue:` followed immediately by non-ASCII text (e.g. `hello :cue:为什么`)
+    const isClosingColonOfCue =
+      colonIdx > 0 &&
+      !/\s/.test(prevChar) &&
+      /:[^:\s\r\n][^:\r\n]{0,31}$/.test(linePrefix.replace(/:[^:\r\n]{1,32}:/g, ''));
+
+    if (validPrevBoundary && validQueryStart && !isClosingColonOfCue) {
+      const q = colonMatch[1].toLowerCase();
+      const scored = [];
+      for (let i = 0; i < stickers.length; i++) {
+        const s = stickers[i];
+        const nameL = s._nameL ?? (s.name || '').toLowerCase();
+        const kwL = s._kwL ?? (s.keywords || '').toLowerCase();
+        const catL = s._catL ?? (s.category || '').toLowerCase();
+        let score = 0;
+        if (nameL === q) score += 160;
+        else if (nameL.startsWith(q)) score += 95;
+        else if (nameL.includes(q)) score += 65;
+        if (kwL.includes(q)) score += 32;
+        if (catL.includes(q)) score += 20;
+        if (score > 0) {
+          score += s._boost ?? ((s.annotated ? 16 : 0) + (s.pinned ? 14 : 0) + Math.min(8, s.useCount || 0));
+          scored.push({ score, sticker: s });
+        }
+      }
+      scored.sort((a, b) => b.score - a.score);
+      if (scored.length === 0) return null;
+      return {
+        mode: 'colon',
+        trigger: colonMatch[0],
+        replaceLen: colonMatch[0].length,
+        items: scored.slice(0, limit).map((x) => x.sticker),
+      };
+    }
   }
 
   // Anti-code-spam & multi-line guard for natural-language mode: never interrupt code, URLs, paths, or multi-line editing
@@ -61,7 +128,7 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5) 
     trimmed.length < 2 ||
     trimmed.length > 48 ||
     /[\r\n]/.test(trimmed) ||
-    /```|https?:\/\/|[a-zA-Z]:\\|\{\s*$|;\s*$|=>|import\s+|function\s+|SELECT\s+/i.test(trimmed)
+    /```|(?:https?|file|wss?|ftp):\/\/|[a-zA-Z]:[\\/]|\[[0-9a-fA-F:]+\]:\d+|\{\s*$|;\s*$|=>|import\s+|function\s+|SELECT\s+/i.test(trimmed)
   ) {
     return null;
   }

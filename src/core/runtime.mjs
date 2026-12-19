@@ -29,11 +29,27 @@ export function isMainEntry(importMetaUrl, argv1 = process.argv[1]) {
 export function formatShellNodeCommand(nodeBin, argsSuffix = './dist/hook.mjs', platform = process.platform) {
   const bin = String(nodeBin || 'node').trim() || 'node';
   const suffix = String(argsSuffix || '').trim();
-  let quoted = bin;
-  if (!/^[A-Za-z0-9_./:\\-]+$/.test(bin)) {
-    quoted = platform === 'win32'
-      ? `"${bin.replace(/"/g, '')}"`
-      : `'${bin.replace(/'/g, "'\\''")}'`;
+  if (/[\r\n\0]/.test(bin) || /[\r\n\0]/.test(suffix)) {
+    throw new Error('Shell command must not contain control characters (CR, LF, or NUL)');
   }
+  if (platform === 'win32') {
+    if (/^[A-Za-z0-9_.:\\/-]+$/.test(bin)) {
+      return suffix ? `${bin} ${suffix}` : bin;
+    }
+    if (bin.includes('"')) {
+      throw new Error('Windows Node executable path must not contain double quotes');
+    }
+    // Escape % as "^%" so cmd.exe never expands %ENV% inside double-quoted paths.
+    // Prefix with `@` when cmd.exe /c quote-preservation rules would strip leading+trailing quotes
+    // (no whitespace inside quotes, cmd metachars &<>()@^|%;,=, or quotes in argsSuffix).
+    const quoted = `"${bin.replace(/%/g, '"^%"')}"`;
+    const needsAtPrefix = /[&<>()@^|%;,=]/.test(bin) || !bin.includes(' ') || suffix.includes('"');
+    const head = needsAtPrefix ? `@${quoted}` : quoted;
+    return suffix ? `${head} ${suffix}` : head;
+  }
+
+  const quoted = /^[A-Za-z0-9_./:@+-]+$/.test(bin)
+    ? bin
+    : `'${bin.replace(/'/g, "'\\''")}'`;
   return suffix ? `${quoted} ${suffix}` : quoted;
 }

@@ -5,6 +5,22 @@ All notable changes to **AGY Stickers** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-18
+
+### Fixed
+- **Adaptive Thinking Level for Modern Gemini Vision Models (`src/core/vlm.mjs`)**: Replaced the numeric-version regex check with metadata-aware thinking detection so un-numbered Gemini models (such as `gemini-helium` and `gemini-flash-latest`) automatically receive `thinkingConfig: { thinkingLevel: "LOW" }` instead of running at expensive default high thinking, while respecting live `/v1beta/models` `thinking` metadata, skipping legacy `1.x / 2.0 / 2.5` models cleanly, and ranking lightweight vision families higher in model discovery.
+- **Symlink & Junction Entrypoint Execution (`src/core/runtime.mjs`)**: Added `isMainEntry()` using `fs.realpathSync.native` (with `path.resolve` fallback) across `server.mjs`, `pre-invocation.mjs`, and `sidecar/server.mjs`, fixing silent zero-output exits when plugin directories are invoked through macOS/Linux symlinks or Windows Junctions.
+- **GUI Host PATH Resilience (`src/cli.mjs`)**: `install` and `desktop sidecar-enable` now pin `process.execPath` inside installed `mcp_config.json`, `hooks.json` (with cross-platform shell quoting for paths containing spaces or quotes), and `sidecar.json` so macOS/Linux GUI hosts with minimal `PATH` can always launch Node, while repository templates stay portable (`"node"`).
+- **Read-Only `stats`, Node 20+ Guards & Path Checks**: `node dist/cli.mjs stats` now opens the store with `{ createDirs: false }` and creates zero directories on empty paths; `install.sh`, `uninstall.sh`, `install.bat`, `uninstall.bat`, and `cli.mjs` enforce Node.js `20+` with clear upgrade hints; fixed same-directory comparison on case-sensitive Linux filesystems and reused canonical `realpath` home in `assertSafeRemoveDir`.
+- **CI Performance Test Stability**: Added JIT warmup and 5-batch median timing in `test/retrieval-golden.test.mjs` to avoid single-batch VM jitter on CI runners.
+- **Studio Drop Upload, BYOK Drawer & Inline Colon Autocomplete Fixes (`src/ui/`, `src/core/suggest.mjs`)**: Scoped drag-and-drop deduplication by drop item and relative path so distinct images sharing a filename, size, and mtime across folders are no longer silently skipped; invalidated in-flight `/models` requests when switching BYOK protocol/source or closing the drawer so stale models never overwrite the new provider; surfaced a clear error message when external vision tagging returns 0 matching sticker IDs; tightened `:query` colon autocomplete boundaries to stay silent inside URLs (`http://localhost:8080`, IPv6 ports), Windows paths, timestamps, and backtick code spans.
+
+### Added
+- **Direct Package & AGY Market Compatibility**: Added `agy-market.json` marketplace metadata (with `preservePaths: ["sidecars"]`), standalone `LICENSE` / `SECURITY.md` copies inside `skills/agy-stickers/`, and pure-JS `.tar.gz` + `.zip` + `SHA256SUMS.txt` packaging in `scripts/release.mjs` (auto-generating archive-root `mcp_config.json` from `assets/mcp.template.json` in both `.zip` and `.tar.gz` bundles, plus uploading all three artifacts in `.github/workflows/release.yml`) so one-click archive installers work out of the box with zero `npm install`.
+
+### Changed
+- **English-Default Homepage & Top-Level Feature Metadata**: Promoted English `README.md` as the default repository landing page (with Chinese guide at `README.zh-CN.md`), updated `SECURITY.md` and `CONTRIBUTING.md` for `v1.2.x`, removed unreferenced legacy static screenshots, and surfaced `Alt+E` popup picker, inline type-to-suggest, and animated GIF features in `plugin.json`, `package.json`, `SKILL.md`, and README intros.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added
