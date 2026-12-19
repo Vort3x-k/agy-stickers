@@ -113,8 +113,8 @@ html, body {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 .brand-copy { min-width: 0; }
-.brand-row { display: flex; align-items: center; gap: 6px; }
-.brand-title { margin: 0; font-size: 14px; font-weight: 750; letter-spacing: -0.25px; }
+.brand-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.brand-title { margin: 0; font-size: 14px; font-weight: 750; letter-spacing: -0.25px; white-space: nowrap; }
 .count-pill {
   font-size: 10.5px;
   font-weight: 700;
@@ -123,9 +123,19 @@ html, body {
   background: var(--s-accent-soft);
   color: var(--s-accent);
   font-variant-numeric: tabular-nums;
+  flex: none;
 }
 .brand-sub { font-size: 11px; color: var(--s-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .actions { display: flex; align-items: center; gap: 5px; flex: none; }
+
+@media (max-width: 500px) {
+  .topbar { flex-wrap: wrap; row-gap: 7px; padding: 9px 12px 8px; }
+  .brand { width: 100%; }
+  .actions { width: 100%; }
+  .actions #btnAddFiles { margin-left: auto; padding: 5px 11px; }
+  .actions .icon-pill { width: 28px; height: 28px; }
+  .actions .lang-pill { height: 28px; padding: 0 8px; }
+}
 
 /* Buttons & Pills */
 .icon-pill {
