@@ -73,7 +73,7 @@ export const UI_STRINGS = {
     tagModePrecision: '🎯 Precision',
     tagModeFastTip: 'Fast Mode (default): 0 web searches, 0 extra zooms, 1-shot pure vision — lowest quota for pets, daily & pure mood memes',
     tagModePrecisionTip: 'Precision Mode: HD GIF Hero zooms + up to 2 controlled verify rounds — best for real people, characters & niche fandom lore',
-    phTagContextHint: 'Optional: specific group, team, anime, streamer (blank OK)',
+    phTagContextHint: 'Single-circle: group/team/anime (mixed/mood: leave blank)',
     tagPrecisionNote: '~1.5–3× time/quota · ~1.3–2× ID accuracy · HD GIF zooms (max 2 rounds)',
     btnAutoTagFast: '⚡ Fast Tag',
     btnAutoTagPrecision: '🎯 Precision Tag',
@@ -167,7 +167,7 @@ export const UI_STRINGS = {
         ? ' (one-time hint only — never persist it; follow the Anti-Anchoring Rule and tag unrelated memes objectively)'
         : '';
       if (isPrecision) {
-        return `Follow the agy-stickers skill in Precision Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="precision"${hintArg})${hintNote} and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier). Inspect the HD sheet first; for uncertain faces, characters, or captions, zoom via sheet_items[].zoom_path (auto-exported HD Hero PNG for GIFs, never raw .gif) and/or search_web in AT MOST 2 parallel verification rounds (Round 1 <=6 zooms / <=4 searches; Round 2 convergence only <=3 zooms / <=3 searches; NEVER Round 3). Assign accurate English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
+        return `Follow the agy-stickers skill in Precision Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="precision"${hintArg})${hintNote} and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier). Inspect the HD sheet first; search ONLY low-confidence hard cells (skip redundant search_web once high-confidence), zoom via sheet_items[].zoom_path (auto-exported HD Hero PNG for GIFs, never raw .gif) and/or search_web in AT MOST 2 parallel verification rounds (Round 1 <=6 zooms / <=5 searches, max 1 search per cell; Round 2 <=3 zooms / <=2 searches ONLY for new zoom clues or EN/ZH track switch—NEVER repeat failed appearance queries, max 2 per cell total; NEVER Round 3). Assign accurate English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
       }
       return `Follow the agy-stickers skill in Fast Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="fast"${hintArg})${hintNote} and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier; strictly 0 single-cell zooms and 0 web searches—finish in 1 shot). Assign natural English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
     },
@@ -281,7 +281,7 @@ export const UI_STRINGS = {
     tagModePrecision: '🎯 精准',
     tagModeFastTip: '快速模式（默认）：0 搜网、0 放图、1 轮纯视觉直出，适合猫狗/日常/纯情绪，最省额度',
     tagModePrecisionTip: '精准模式：动图自动高清 Hero 关键帧放大 + 最多 2 轮并行核验，适合认人与细分圈梗',
-    phTagContextHint: '选填具体团 / 战队 / 番剧 / 主播（越具体越准，留空也能跑 · 不落盘）',
+    phTagContextHint: '单圈填具体团/战队/番剧（混圈或纯情绪留空更稳·不落盘）',
     tagPrecisionNote: '耗时/额度约 1.5–3× · 认人准度约 1.3–2× · 动图高清关键帧，最多 2 轮核验',
     btnAutoTagFast: '⚡ 快速打标',
     btnAutoTagPrecision: '🎯 精准打标',
@@ -375,7 +375,7 @@ export const UI_STRINGS = {
         ? '（一次性参考不落盘，严守反锚点红线，无关图按画面客观打标）'
         : '';
       if (isPrecision) {
-        return `请按 agy-stickers 技能「精准模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="precision"${hintArg})${hintNote} 并用 read_file 查看拼图（推荐新开空白对话下用 Hydrogen Low / 轻量视觉档位，无需重思考档）。对拼图中拿不准的人物、角色或小字，请使用 sheet_items[].zoom_path（动图已自动导出高清 Hero 关键帧 PNG，切勿裸读 .gif）并按需配合 search_web，整批最多 2 轮并行核验（第 1 轮放图 ≤6 张 / 搜网 ≤4 条；仅遗留项第 2 轮收敛 ≤3 / ≤3，严禁第 3 轮）；补齐精准人物/角色名、聊天接梗触发词、选填 lore 与安全分级并调用 apply_tag_batch（传入 cleanup_sheet_path）保存清理。`;
+        return `请按 agy-stickers 技能「精准模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="precision"${hintArg})${hintNote} 并用 read_file 查看拼图（推荐新开空白对话下用 Hydrogen Low / 轻量视觉档位，无需重思考档）。对拼图中拿不准的人物、角色或小字，请使用 sheet_items[].zoom_path（动图已自动导出高清 Hero 关键帧 PNG，切勿裸读 .gif）并按需配合 search_web，整批最多 2 轮并行核验（高置信已认出严禁冗余搜网；第 1 轮放图 ≤6 张 / 搜网 ≤5 条，单格限 1 搜；第 2 轮放图 ≤3 张 / 搜网 ≤2 条，仅新看清线索或中英文换轨补刀、严禁复读失败外貌词，单格累计 ≤2 搜，严禁第 3 轮）；补齐精准人物/角色名、聊天接梗触发词、选填 lore 与安全分级并调用 apply_tag_batch（传入 cleanup_sheet_path）保存清理。`;
       }
       return `请按 agy-stickers 技能「快速模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="fast"${hintArg})${hintNote} 和 read_file（推荐新开空白对话用 Hydrogen Low / 轻量视觉档位；严格 0 放图、0 搜网，1 轮纯视觉直出最省额度）；自动起名、分类、补齐聊天接梗触发词并调用 apply_tag_batch（传入 cleanup_sheet_path）保存。`;
     },

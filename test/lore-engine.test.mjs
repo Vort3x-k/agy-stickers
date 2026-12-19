@@ -786,6 +786,12 @@ test('Gate 6: Fast vs Precision dual-mode prepare_tag_batch, HD GIF Hero PNG zoo
     assert.match(prepPrec.next_step, /AT MOST 2 parallel verification rounds/);
     assert.match(prepPrec.next_step, /NEVER Round 3/);
     assert.match(prepPrec.next_step, /ALWAYS read zoom_path instead of raw \.gif/);
+    assert.match(prepPrec.next_step, /<=5 search_web/);
+    assert.match(prepPrec.next_step, /<=2 search_web/);
+    assert.match(prepPrec.next_step, /NEVER fire redundant search_web/);
+    assert.match(prepPrec.next_step, /max 1 search per cell/);
+    assert.match(prepPrec.next_step, /NEVER put hard quotes/);
+    assert.match(prepPrec.next_step, /multiple recognizable people appear together/);
 
     const gifItem = prepPrec.sheet_items.find((it) => it.id === sGif.id);
     const staticItem = prepPrec.sheet_items.find((it) => it.id === sStatic.id);
@@ -826,7 +832,22 @@ test('Gate 6: Fast vs Precision dual-mode prepare_tag_batch, HD GIF Hero PNG zoo
       gw2.addFrame(0, 0, 32, 24, px, { palette: pal2, delay: 12 });
     }
     const extraGif = store.addSticker({ name: 'second_gif', category: '日常反应', keywords: '', buffer: gifRaw2.subarray(0, gw2.end()), pendingTag: true }).sticker;
-    const prepBatchA = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'zh', mode: 'precision' }).structuredContent;
+    const prepBatchA = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'zh', mode: 'precision', context_hint: '战队甲 战队乙' }).structuredContent;
+    assert.match(prepBatchA.next_step, /≤5 条 search_web/);
+    assert.match(prepBatchA.next_step, /≤2 条 search_web/);
+    assert.match(prepBatchA.next_step, /高置信认出/);
+    assert.match(prepBatchA.next_step, /同一格第 1 轮最多 1 搜/);
+    assert.match(prepBatchA.next_step, /外貌\/生僻线索禁套死引号/);
+    assert.match(prepBatchA.next_step, /画面多位可辨识人物同框/);
+    assert.match(prepBatchA.next_step, /若提示列有多个团\/队\/作品/);
+    assert.match(UI_STRINGS.en.autoTagPrompt(10, '', 'precision'), /<=5 searches, max 1 search per cell/);
+    assert.match(UI_STRINGS.en.autoTagPrompt(10, '', 'precision'), /<=2 searches ONLY for new zoom clues/);
+    assert.match(UI_STRINGS.en.autoTagPrompt(10, '', 'precision'), /skip redundant search_web/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '', 'precision'), /搜网 ≤5 条，单格限 1 搜/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '', 'precision'), /搜网 ≤2 条/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '', 'precision'), /高置信已认出严禁冗余搜网/);
+    assert.match(UI_STRINGS.zh.autoTagPrompt(10, '', 'fast'), /严格 0 放图、0 搜网/);
+    assert.match(UI_STRINGS.en.autoTagPrompt(10, '', 'fast'), /strictly 0 single-cell zooms and 0 web searches/);
     const prepBatchB = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'zh', mode: 'precision' }).structuredContent;
     const heroA = prepBatchA.sheet_items.find((it) => it.id === extraGif.id).zoom_path;
     const heroB = prepBatchB.sheet_items.find((it) => it.id === extraGif.id).zoom_path;
