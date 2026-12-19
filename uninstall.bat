@@ -13,6 +13,13 @@ if not defined NODE_BIN (
   pause
   exit /b 1
 )
+set "NODE_MAJOR=0"
+for /f "tokens=1 delims=.v" %%v in ('"%NODE_BIN%" -v 2^>nul') do set "NODE_MAJOR=%%v"
+if %NODE_MAJOR% LSS 20 (
+  echo [ERROR] Node.js 20+ is required. Please upgrade Node.js LTS from https://nodejs.org/ and retry.
+  pause
+  exit /b 1
+)
 chcp 65001 >nul 2>nul
 "%NODE_BIN%" "%SCRIPT_DIR%dist\cli.mjs" uninstall --interactive %*
 set "EXIT_CODE=%errorlevel%"

@@ -6,6 +6,7 @@ import { StickerStore, resolveDataDir } from '../core/store.mjs';
 import { searchStickers } from '../core/search.mjs';
 import { COLLOQUIAL_SYNONYMS } from '../core/suggest.mjs';
 import { categoryLabel, detectSystemLang } from '../core/i18n.mjs';
+import { isMainEntry } from '../core/runtime.mjs';
 
 const TOKEN_RE = /:([^:\r\n]{1,32}):/g;
 const MAX_PALETTE = 18;
@@ -448,11 +449,7 @@ export function runHookPayload(payload) {
   return msg ? injectMsg(msg) : {};
 }
 
-const isEntry =
-  process.argv[1] &&
-  path.resolve(process.argv[1]).toLowerCase() === path.resolve(fileURLToPath(import.meta.url)).toLowerCase();
-
-if (isEntry) {
+if (isMainEntry(import.meta.url)) {
   try {
     const raw = fs.readFileSync(0, 'utf8').trim();
     process.stdout.write(JSON.stringify(runHookPayload(raw ? JSON.parse(raw) : {})));

@@ -5,6 +5,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { detectSystemLang } from './core/i18n.mjs';
+import { formatShellNodeCommand, samePath } from './core/runtime.mjs';
 import { APP_VERSION } from './core/version.mjs';
 import { StickerStore, atomicWriteFileSync, resolveDataDir } from './core/store.mjs';
 import { exportStickerPack, importLocalFolder, importStickerPack } from './core/pack.mjs';
@@ -173,12 +174,47 @@ function parseFlags(argv) {
   return { pos, flags };
 }
 
+function resolvedNodeExecutable() {
+  const bin = String(process.execPath || '').trim();
+  return bin || 'node';
+}
+
+function pinNodeInInstalledConfigs(dest, mcpSrc) {
+  const nodeBin = resolvedNodeExecutable();
+  const mcpDoc = JSON.parse(fs.readFileSync(mcpSrc, 'utf8'));
+  if (mcpDoc?.mcpServers && typeof mcpDoc.mcpServers === 'object') {
+    for (const srv of Object.values(mcpDoc.mcpServers)) {
+      if (srv && typeof srv === 'object' && srv.command === 'node') {
+        srv.command = nodeBin;
+      }
+    }
+  }
+  fs.writeFileSync(path.join(dest, 'mcp_config.json'), JSON.stringify(mcpDoc, null, 2) + '\n', 'utf8');
+
+  const hooksPath = path.join(dest, 'hooks.json');
+  if (fs.existsSync(hooksPath)) {
+    const hooksDoc = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
+    for (const group of Object.values(hooksDoc || {})) {
+      if (!group || typeof group !== 'object') continue;
+      for (const list of Object.values(group)) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (item && typeof item === 'object' && typeof item.command === 'string' && /^node\s+/.test(item.command)) {
+            item.command = formatShellNodeCommand(nodeBin, item.command.replace(/^node\s+/, ''));
+          }
+        }
+      }
+    }
+    fs.writeFileSync(hooksPath, JSON.stringify(hooksDoc, null, 2) + '\n', 'utf8');
+  }
+}
+
 function installPlugin(targetDir, { lang, dataDir } = {}) {
   const T = CLI_TEXT[detectSystemLang(lang)];
   const srcRoot = resolveSourceRoot();
   if (!fs.existsSync(path.join(srcRoot, 'dist', 'server.mjs'))) throw new Error(T.missingServer);
   const dest = path.resolve(targetDir || defaultPluginInstallDir());
-  if (path.resolve(srcRoot).toLowerCase() === dest.toLowerCase()) {
+  if (samePath(srcRoot, dest)) {
     console.log(T.alreadyInTarget(dest));
     return;
   }
@@ -222,7 +258,7 @@ function installPlugin(targetDir, { lang, dataDir } = {}) {
 
   const mcpSrc = [path.join(srcRoot, 'assets', 'mcp.template.json'), path.join(srcRoot, 'mcp_config.json')].find((p) => fs.existsSync(p));
   if (!mcpSrc) throw new Error(T.missingMcpTpl);
-  fs.copyFileSync(mcpSrc, path.join(dest, 'mcp_config.json'));
+  pinNodeInInstalledConfigs(dest, mcpSrc);
 
   try {
     if (new StickerStore(resolveDataDir(dataDir)).ensureStarterSeeded(dest, { lang })) console.log(T.seededStarter);
@@ -310,7 +346,7 @@ function assertSafeRemoveDir(dirPath, kind) {
     if (!hasKnownData && fs.existsSync(libPath)) {
       try { hasKnownData = Array.isArray(JSON.parse(fs.readFileSync(libPath, 'utf8'))?.stickers); } catch {}
     }
-    const osDefaultData = path.resolve(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-stickers');
+    const osDefaultData = path.resolve(home, '.gemini', 'antigravity', 'plugin_data', 'agy-stickers');
     const isDefaultPath = norm(real) === norm(osDefaultData);
     if (base !== 'agy-stickers' && !hasKnownData && !isDefaultPath) {
       throw new Error(`Refusing to purge "${real}": not a recognized agy-stickers data directory`);
@@ -319,9 +355,7 @@ function assertSafeRemoveDir(dirPath, kind) {
 }
 
 function isDefaultPluginDir(dirPath) {
-  const dest = path.resolve(dirPath || defaultPluginInstallDir());
-  const def = path.resolve(defaultPluginInstallDir());
-  return process.platform === 'win32' ? dest.toLowerCase() === def.toLowerCase() : dest === def;
+  return samePath(dirPath || defaultPluginInstallDir(), defaultPluginInstallDir());
 }
 
 function shouldTouchGlobalConfig(targetDir, configPath) {
@@ -457,7 +491,11 @@ function enableSidecarMode(targetDir, { configPath } = {}) {
   );
   if (!tplSrc) throw new Error('Missing assets/sidecar.template.json; rebuild or re-download release ZIP.');
   fs.mkdirSync(dir, { recursive: true });
-  fs.copyFileSync(tplSrc, file);
+  const sidecarDoc = JSON.parse(fs.readFileSync(tplSrc, 'utf8'));
+  if (sidecarDoc && typeof sidecarDoc === 'object' && sidecarDoc.command === 'node') {
+    sidecarDoc.command = resolvedNodeExecutable();
+  }
+  fs.writeFileSync(file, JSON.stringify(sidecarDoc, null, 2) + '\n', 'utf8');
   if (shouldTouchGlobalConfig(dest, configPath)) {
     updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), true);
   }
@@ -518,6 +556,10 @@ async function getSidecarStatus({ targetDir, target, dataDir, configPath } = {})
 const printJson = (obj) => console.log(JSON.stringify(obj, null, 2));
 
 async function main() {
+  const nodeMajor = Number(String(process.versions?.node || '0').split('.')[0]) || 0;
+  if (nodeMajor < 20) {
+    throw new Error(`Node.js 20+ is required (found v${process.versions?.node || 'unknown'}). Please upgrade from https://nodejs.org/`);
+  }
   const { pos, flags } = parseFlags(process.argv.slice(2));
   const cmd = pos[0];
   const lang = flags.lang;
@@ -581,8 +623,12 @@ async function main() {
     return;
   }
 
+  if (cmd === 'stats') {
+    const readOnlyStore = new StickerStore(dataDir, { createDirs: false });
+    return printJson({ dataDir: readOnlyStore.dataDir, ...readOnlyStore.stats() });
+  }
+
   const store = new StickerStore(dataDir);
-  if (cmd === 'stats') return printJson({ dataDir: store.dataDir, ...store.stats() });
   if (cmd === 'import-folder') {
     if (!pos[1]) throw new Error('Please specify a local folder path');
     return printJson(

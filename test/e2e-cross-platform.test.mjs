@@ -11,6 +11,7 @@ import { GifWriter } from 'omggif';
 import { zipSync } from 'fflate';
 import { createMcpHandler } from '../src/mcp/server.mjs';
 import { hasMacAsarIntegrityFuse } from '../src/desktop/manager.mjs';
+import { formatShellNodeCommand } from '../src/core/runtime.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -180,5 +181,106 @@ test('macOS ElectronAsarIntegrity fuse detection safely blocks patching signed b
     assert.equal(hasMacAsarIntegrityFuse(asarPath), true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Symlinked entrypoints execute normally, installed configs pin Node binary safely, and stats stays read-only', () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-symlink-e2e-'));
+  const linkRoot = path.join(sandbox, 'linked-plugin');
+  const pluginDir = path.join(sandbox, 'installed', 'agy-stickers');
+  const dataDir = path.join(sandbox, 'data', 'agy-stickers');
+  const linkDataDir = path.join(sandbox, 'symlink-data');
+  const emptyStatsDir = path.join(sandbox, 'never-created-stats-dir');
+  const sandboxCfg = path.join(sandbox, 'config.json');
+
+  try {
+    // 1. Real OS symlink (junction on Windows requires no admin; dir symlink on POSIX)
+    fs.symlinkSync(ROOT, linkRoot, process.platform === 'win32' ? 'junction' : 'dir');
+
+    // 1a. Built dist/hook.mjs MUST NOT silently exit with 0 bytes when invoked via symlink
+    const hookOut = execFileSync(process.execPath, [path.join(linkRoot, 'dist', 'hook.mjs')], {
+      input: JSON.stringify({ event: 'SessionStart', conversation_id: 'symlink-test' }),
+      encoding: 'utf8',
+      env: { ...process.env, AGY_STICKERS_DATA_DIR: linkDataDir, AGY_STICKERS_LANG: 'en' },
+    });
+    assert.ok(hookOut.trim().startsWith('{'), `symlinked dist/hook.mjs produced empty/invalid output: ${JSON.stringify(hookOut)}`);
+
+    // 1b. Built dist/server.mjs MUST answer initialize JSON-RPC when invoked via symlink
+    const initReq = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
+    });
+    const mcpOut = execFileSync(process.execPath, [path.join(linkRoot, 'dist', 'server.mjs'), `--data-dir=${linkDataDir}`], {
+      input: `${initReq}\n`,
+      encoding: 'utf8',
+    });
+    const mcpResp = JSON.parse(mcpOut.trim().split(/\r?\n/)[0]);
+    assert.equal(mcpResp.id, 1);
+    assert.equal(mcpResp.result?.serverInfo?.name, 'agy-stickers');
+
+    // 1c. Built dist/sidecar.mjs --once MUST output JSON when invoked via symlink
+    const sidecarOut = execFileSync(process.execPath, [path.join(linkRoot, 'dist', 'sidecar.mjs'), '--once'], {
+      encoding: 'utf8',
+      env: { ...process.env, AGY_STICKERS_DATA_DIR: linkDataDir, AGY_CDP_PORT: '1' },
+    });
+    const sidecarResp = JSON.parse(sidecarOut.trim());
+    assert.equal(typeof sidecarResp.connected, 'boolean');
+
+    // 2. Read-only `cli.mjs stats` MUST NOT create any directory on disk
+    const statsOut = JSON.parse(
+      execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'stats', '--data-dir', emptyStatsDir], {
+        encoding: 'utf8',
+      }),
+    );
+    assert.equal(statsOut.total, 0);
+    assert.equal(fs.existsSync(emptyStatsDir), false, 'stats must not create dataDir on disk');
+
+    // 3. Installed configs pin absolute process.execPath (while repo templates remain portable "node")
+    execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.mjs'), 'install', '--dir', pluginDir, '--data-dir', dataDir], {
+      encoding: 'utf8',
+      env: { ...process.env, AGY_STICKERS_LANG: 'en' },
+    });
+    const installedMcp = JSON.parse(fs.readFileSync(path.join(pluginDir, 'mcp_config.json'), 'utf8'));
+    assert.equal(installedMcp.mcpServers.agy_stickers.command, process.execPath);
+
+    const installedHooks = JSON.parse(fs.readFileSync(path.join(pluginDir, 'hooks.json'), 'utf8'));
+    const hookCmd = installedHooks['agy-stickers-instant-palette'].SessionStart[0].command;
+    assert.equal(hookCmd.includes(process.execPath), true);
+
+    // Execute the exact generated hooks.json shell command in pluginDir (verifies space-quoting works live!)
+    const shellOut = execFileSync(
+      process.platform === 'win32' ? 'cmd.exe' : 'sh',
+      process.platform === 'win32' ? ['/c', hookCmd] : ['-c', hookCmd],
+      {
+        cwd: pluginDir,
+        input: JSON.stringify({ event: 'SessionStart', conversation_id: 'hook-cmd-test' }),
+        encoding: 'utf8',
+        env: { ...process.env, AGY_STICKERS_DATA_DIR: dataDir, AGY_STICKERS_LANG: 'en' },
+      },
+    );
+    assert.ok(shellOut.trim().startsWith('{'), `generated hooks.json shell command failed: ${JSON.stringify(shellOut)}`);
+
+    // Sidecar config also pins process.execPath
+    execFileSync(
+      process.execPath,
+      [path.join(ROOT, 'dist', 'cli.mjs'), 'desktop', 'sidecar-enable', '--dir', pluginDir, '--config', sandboxCfg],
+      { encoding: 'utf8' },
+    );
+    const installedSidecar = JSON.parse(fs.readFileSync(path.join(pluginDir, 'sidecars', 'agy_stickers', 'sidecar.json'), 'utf8'));
+    assert.equal(installedSidecar.command, process.execPath);
+
+    // Repo templates remain untouched portable "node"
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'mcp.template.json'), 'utf8')).mcpServers.agy_stickers.command, 'node');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'sidecar.template.json'), 'utf8')).command, 'node');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks.json'), 'utf8'))['agy-stickers-instant-palette'].SessionStart[0].command, 'node ./dist/hook.mjs');
+
+    // Quoting unit checks across OSes
+    assert.equal(formatShellNodeCommand('/opt/homebrew/bin/node', './dist/hook.mjs', 'darwin'), '/opt/homebrew/bin/node ./dist/hook.mjs');
+    assert.equal(formatShellNodeCommand('C:\\Program Files\\nodejs\\node.exe', './dist/hook.mjs', 'win32'), '"C:\\Program Files\\nodejs\\node.exe" ./dist/hook.mjs');
+    assert.equal(formatShellNodeCommand("/opt/my node/o'neil/bin/node", './dist/hook.mjs', 'linux'), "'/opt/my node/o'\\''neil/bin/node' ./dist/hook.mjs");
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
   }
 });

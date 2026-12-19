@@ -26,6 +26,7 @@ import {
 } from '../core/pack.mjs';
 import { listByokVisionModels, runByokTagBatch, sanitizeErrorSnippet } from '../core/vlm.mjs';
 import { APP_VERSION } from '../core/version.mjs';
+import { isMainEntry } from '../core/runtime.mjs';
 
 export const APP_URI = 'ui://agy-stickers/studio.html';
 export const APP_MIME = 'text/html;profile=mcp-app';
@@ -744,9 +745,4 @@ export function startStdioServer(argv = process.argv.slice(2)) {
   });
 }
 
-const isEntry =
-  process.argv[1] &&
-  (process.platform === 'win32'
-    ? path.resolve(process.argv[1]).toLowerCase() === path.resolve(__filename).toLowerCase()
-    : path.resolve(process.argv[1]) === path.resolve(__filename));
-if (isEntry) startStdioServer();
+if (isMainEntry(import.meta.url)) startStdioServer();

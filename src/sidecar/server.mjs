@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_VERSION } from '../core/version.mjs';
+import { isMainEntry } from '../core/runtime.mjs';
 import { StickerStore, resolveDataDir } from '../core/store.mjs';
 import { buildCdpOverlayScript } from '../desktop/overlay.mjs';
 import { defaultPortFile, filterChatPages, listDevToolsTargets, readDevToolsPort, withCdpSession } from './cdp-client.mjs';
@@ -445,11 +446,7 @@ export class SidecarController {
   }
 }
 
-const isEntry =
-  process.argv[1] &&
-  path.resolve(process.argv[1]).toLowerCase() === path.resolve(fileURLToPath(import.meta.url)).toLowerCase();
-
-if (isEntry) {
+if (isMainEntry(import.meta.url)) {
   const once = process.argv.includes('--once');
   const controller = new SidecarController();
   controller
