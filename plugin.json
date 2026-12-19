@@ -2,7 +2,7 @@
   "name": "agy-stickers",
   "displayName": "AGY Stickers",
   "version": "1.2.0",
-  "description": "Local-first bilingual (EN/ZH) personal meme & sticker studio and MCP App for Antigravity: zero-image-token instant replies, 16-in-1 filmstrip vision tagging (built-in, standard env BYOK, or pure manual), live GIF support, and optional desktop UI enhancement.",
+  "description": "Local-first bilingual (EN/ZH) personal meme & sticker picker and MCP App for Google Antigravity: Alt+E inline popup picker, type-to-suggest semantic autocomplete, full-speed animated GIF bubbles, 16-in-1 no-key filmstrip vision tagging, 4-stage pixel deduplication, zero-image-token replies, and one-click install.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the AGY Stickers studio",

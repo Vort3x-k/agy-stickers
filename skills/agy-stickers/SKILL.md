@@ -1,6 +1,6 @@
 ---
 name: agy-stickers
-description: "Manage a local personal meme & sticker library (AGY Stickers): zero-image-token instant replies, interactive bilingual Studio, human annotation overrides, ZIP packs, and 3-mode tagging (built-in lightweight 4x4 filmstrip vision, zero-disk external BYOK APIs, or pure manual queue)."
+description: "Manage a local personal meme & sticker library for Google Antigravity (AGY Stickers): Alt+E popup picker, inline type-to-suggest autocomplete, full-speed animated GIF bubbles, zero-image-token instant replies, 4-stage pixel dedup, interactive bilingual Studio, ZIP packs, and 3-mode vision tagging (built-in 4x4 filmstrip, zero-disk BYOK, or pure manual)."
 metadata:
   display-name: "AGY Stickers — Personal Meme Studio & Vision Tagging"
 ---

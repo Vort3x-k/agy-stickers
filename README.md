@@ -29,7 +29,7 @@
 
 Many developers now spend more hours every day chatting with AI Agents than messaging friends, where reaction memes and GIFs naturally carry tone and humor. Dropping raw meme images into chat burns multimodal tokens fast, while writing scripts and paying for external vision APIs just to label a folder of personal memes is a hassle.
 
-**AGY Stickers** is a local-first personal meme & sticker library plugin (MCP App, MIT-licensed) built for **Google Antigravity**. Drop in your own folder of GIFs and memes, let Antigravity's built-in vision tag up to **16 memes at once on a single contact sheet with no extra API key**, send replies via local links at **0 image tokens**, and optionally enable a **WeChat-style inline sticker picker** right above the composer. Everything stays strictly on your own disk.
+**AGY Stickers** is a local-first personal meme & GIF picker and MCP App (MIT, pure Node.js `20+`, zero cloud uploads) for **Google Antigravity**. Drop in your own folder of memes and animated GIFs — **4-stage pixel dedup** + **16-in-1 no-key filmstrip vision tagging** (~118 input tokens/sticker), **0-image-token** silent hook replies, plus an optional **`Alt+E` popup sticker picker**, **inline semantic type-to-suggest autocomplete**, and **full-speed animated GIF chat bubbles**.
 
 ## 30-Second Quick Start
 
@@ -41,7 +41,7 @@ Prerequisites: Antigravity Desktop (with MCP Apps support) and Node.js `20+`.
 2. Unzip it and run the installer for your OS:
    - **Windows**: double-click `install.bat`
    - **macOS / Linux**: run `./install.sh` (or `sh install.sh`)
-3. The wizard installs the **100% zero-modification official core plugin** first, then asks whether to enable the optional Desktop UI enhancement (inline type-to-suggest + animated user bubbles). Enter `Y` for both, or `N` to stay strictly unmodified.
+3. The wizard installs the **100% zero-modification official core plugin** first, then asks whether to enable the optional inline composer UI (`Alt+E` popup sticker picker + semantic type-to-suggest autocomplete + full-speed animated GIF user bubbles). Enter `Y` for both, or `N` to stay strictly unmodified.
 4. Enable **AGY Stickers** in Antigravity's Plugins Manager, open **AGY Stickers** from the sidebar `+` menu, and drag your own meme folder straight in (toggle English / Chinese anytime from the topbar `🌐` button).
 
 ### Option 2: Let Antigravity Install It for You
