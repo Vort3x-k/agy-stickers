@@ -160,12 +160,17 @@ export function sanitizeName(raw) {
   return cleaned.length > 32 ? cleaned.slice(0, 32).trim() : cleaned;
 }
 
-export function sanitizeKeywords(raw) {
-  return String(raw ?? '')
+const FORMAT_NOISE_KW_RE = /^(?:动图|动态图|静态图|静图|gif|gif图|animated|animation)$/i;
+
+export function sanitizeKeywords(raw, { stripFormatNoise = false } = {}) {
+  const cleaned = String(raw ?? '')
     .replace(/[\x00-\x1f\x7f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 500);
+  if (!stripFormatNoise || !cleaned) return cleaned;
+  const kept = cleaned.split(' ').filter((tok) => tok && !FORMAT_NOISE_KW_RE.test(tok));
+  return kept.length > 0 ? kept.join(' ') : cleaned;
 }
 
 export const LORE_PLACEHOLDER_RE = /^(?:\(?选填\)?|\(?optional\)?|无|暂无|没有|普通图|none|null|n\/a|-)$/i;
@@ -717,7 +722,7 @@ export class StickerStore {
         }
         try {
           const cleanName = item.name && String(item.name).trim() ? sanitizeName(item.name) : '';
-          const cleanKw = item.keywords !== undefined ? sanitizeKeywords(item.keywords) : undefined;
+          const cleanKw = item.keywords !== undefined ? sanitizeKeywords(item.keywords, { stripFormatNoise: !markAnnotated }) : undefined;
           if (onlyPending && (!cleanName || !cleanKw)) {
             errors.push(`${key}: missing required name or keywords`);
             continue;

@@ -33,10 +33,11 @@ Use Antigravity's built-in vision with zero external API keys:
          - Plain pets, emojis, text-only memes, or cells whose exact person/character/meme name you already know with high confidence need **0 zooms and 0 searches** (NEVER fire redundant `search_web` checks for already-named cells; finish in 1 shot if the whole batch is named).
          - For real faces, anime/VTuber characters, or film/esports frames that are small, blurry, lookalike-prone, or only recognized by appearance/team so far — **do NOT rush a 1-shot guess even when `context_hint` is provided**: merge Round 1 breadth-first (`<=6` `read_file(zoom_path)` + `<=5` `search_web` for visible lines/clues, max 1 search/cell) in parallel; allow at most Round 2 targeted follow-up (`<=3` `zoom_path` + `<=2` `search_web` ONLY for new zoom text/logo/sponsor clues or EN↔ZH language switch; never repeat/reorder failed Round 1 appearance queries; max 2 searches/cell total); **NEVER Round 3**.
          - Query discipline: wrap only exact verbatim on-screen dialogue in `""` (never hard-quote appearance/obscure clues); match ZH/EN to image context (for textless 3D/cartoon memes in Chinese libraries, prefer Chinese queries or switch EN→ZH in Round 2); include recognized logos/sponsors/titles.
-       - **Dual-Boundary `lore` & Two-Tier Safety Valve (`risk`)**:
-         - Fill optional `lore` ONLY for high-confidence known memes/irony (**<=18 CJK / <=35 EN chars**, usage boundary FIRST); omit for ordinary reactions/pets or when unsure.
-         - `risk: "high"` (hate speech, racism, extremists, regional-hate, slurs, harsh attacks) -> auto `manual_only` (AI never initiates).
-         - `risk: "edgy"` (fandom/hater irony, sharp roasting, widely deconstructed dark/sports parody) -> auto `dampen` (start `lore` with `禁主动仅接梗；` / `mirror-only;`).
+       - **Pragmatic `lore` & Safety Valve (`risk`, Never Over-Block)**:
+         - Fill optional `lore` ONLY for high-confidence known memes/subtext (**<=18 CJK / <=35 EN chars**, concise context cue); omit for ordinary reactions/pets or when unsure.
+         - Keep **self-deprecating dark humor, exaggerated roasting/venting, absurd/edgy banter, and ordinary parody** as default (`safe` / normal — AI may use them naturally when banter fits).
+         - `risk: "high"` (strictly real hate speech, racism, extremism, regional-hate, slurs, or malicious personal attacks) -> auto `manual_only` (AI never initiates).
+         - `risk: "edgy"` (ONLY sensitive orientation/identity jabs, targeted fandom flamebait, or real-tragedy gallows humor) -> auto `dampen` (brief context cue in `lore`, e.g., `熟人调侃·看场合` / `banter only`).
          - Omit `risk` for ordinary memes; report `safety_protected` items at the end.
        - **Circle Hint, Anti-Anchoring & Reference-Photo Batch Recognition**:
          - Pass user-supplied circle hints as one-time `context_hint` (never persisted). Actively identify matching in-circle figures/memes while keeping clearly unrelated or merely lookalike cells objective with no `lore`; when a hint lists multiple groups/teams/titles, never force-fit a partially similar member. If Fast Mode left niche faces generic, politely mention Precision Mode in the closing summary.
@@ -44,7 +45,7 @@ Use Antigravity's built-in vision with zero external API keys:
      - **Output fields (`apply_tag_batch`)**:
        - `name`: Short catchy cue (2–5 EN words or 3–8 ZH chars, no colons/punctuation, never mention frames/collage).
        - `category`: 1 from `allowed_categories`.
-       - `keywords`: 8–12 space-separated terms = visual (2–3) + action/caption (2) + real chat triggers (5–7; include 2–4 catchphrases for famous memes).
+       - `keywords`: 8–12 space-separated terms = visual (2–3) + action/caption (2) + real chat triggers (5–7; include 2–4 catchphrases for famous memes; **NEVER put format filler words like `动图`/`gif`/`animated`**, as animation is tracked automatically).
        - Optional `lore` / `risk`; pass `cleanup_sheet_path=contact_sheet_path`.
   3. Summarize total imported, GIF count, category breakdown, any `safety_protected` items, and remind the user they can fine-tune any cue/lore in 1 second inside AGY Stickers Studio (`✎`) with permanent priority boost.
 

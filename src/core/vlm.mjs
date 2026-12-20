@@ -260,9 +260,9 @@ export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', c
       '1. 粉色「GIF 1>2>3」/「GIF 1>2」格内金色边框大图(上方或左侧)是相邻连帧的高清主帧放大，整格同属同一动图绝不数成多物体，兼看大主帧五官细节与 F1→F3 动作和字幕演变。',
       '2. 认人/认角色优先：出现可辨识的真实人物(明星/歌手/爱豆/主播/选手)、动漫或游戏角色、虚拟主播、影视剧名场面或热梗原型时，务必将准确姓名/角色名/作品名写入 name 或 keywords（有字幕或已认出剧名也绝不只抄字，必补具体人物/角色名与出处）；真人撞脸无队服/剧集铁证时宁写战队/作品名+外貌，严禁张冠李戴错认他人或虚拟主播。',
       `3. name: 3~8字中文暗号(无标点、禁写“三帧/拼图/胶片”、批内不重名)；category 单选: ${cats}。`,
-      '4. keywords: 6~10个空格词=人物/主体+动作/字+聊天触发词；若属知名热梗，务必补入2~4个聊天常用接梗口头禅/对暗号短词/原台词。',
-      '5. lore(选填，≤18字，禁忌前置；普通图或拿不准必留空严禁瞎编): 仅高置信认出知名梗/反讽/圈层黑梗时填写，先把禁忌/语气放最前(如“禁主动仅接梗；反讽吹捧非真夸”)。',
-      '6. risk(选填，默认"safe"): 仇恨极端/种族歧视/地域黑/恶性人身攻击填"high"；粉黑反讽/强阴阳/已高度解构的体育或亚文化恶搞梗填"edgy"(lore以“禁主动仅接梗；”开头)；普通图省略。',
+      '4. keywords: 6~10个空格词=人物/主体+动作/字+聊天触发词（禁写“动图/GIF/静态图/表情包”等格式废词）；若属知名热梗，务必补入2~4个聊天常用接梗口头禅/对暗号短词/原台词。',
+      '5. lore(选填，≤18字；普通图或拿不准必留空严禁瞎编): 仅高置信认出知名梗/特定语境时填写简洁提示(如“自嘲认错用”“熟人调侃·看场合”)。',
+      '6. risk(选填，默认"safe"，从宽不滥拦): 自嘲黑色幽默/夸张吐槽/中二抽象/普通恶搞一律省略；仅现实仇恨/种族地域歧视/针对具体真人的恶性人身攻击填"high"；仅涉性取向敏感/指名粉黑引战/真灾祸地狱梗填"edgy"。',
     ];
     if (isPrecision) {
       lines.push(
@@ -286,9 +286,9 @@ export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', c
     '1. Pink "GIF 1>2>3" / "GIF 1>2" cells show a gold-bordered enlarged Hero keyframe (top or left) beside the chronological F1->F3 strip—all ONE animated subject (never count multiples); use the Hero frame for crisp faces/text and the strip for motion & caption punchlines.',
     '2. Identity-first: whenever a cell depicts a recognizable real person (celebrity/idol/streamer/athlete/pro), anime/game character, VTuber, film/TV scene, or known meme, put their accurate name/character/source in name or keywords (never merely copy on-screen captions or stop at only the show name—include the character/actor/figure too); when live-action faces look similar without matching jersey/show proof, prefer team/show + objective appearance rather than misattributing a teammate or VTuber.',
     `3. name: 2-4 word cue (no colons/punctuation, never "filmstrip/grid/frames", unique); category (one of): ${cats}.`,
-    '4. keywords: 6-10 space-separated words (person/subject + emotion/text + chat slang; for known memes, include 2-4 real reply catchphrases, slang triggers, or iconic quote words people type in chat).',
-    '5. lore (optional, <=35 chars, boundary FIRST; OMIT for ordinary memes or when unsure—never hallucinate): only for high-confidence memes/irony/subculture jokes, put usage boundary first (e.g., "mirror-only; ironic praise").',
-    '6. risk (optional, default "safe"): "high" for hate speech/racism/extremist figures/regional-hate/slurs/direct personal attacks; "edgy" for fandom/hater irony or widely deconstructed dark/sports parody memes (start lore with "mirror-only;"); omit for normal memes.',
+    '4. keywords: 6-10 space-separated words (person/subject + emotion/text + chat slang; never waste slots on format filler like "gif/animated"; for known memes, include 2-4 real reply catchphrases or iconic quote words people type in chat).',
+    '5. lore (optional, <=35 chars; OMIT for ordinary memes or when unsure—never hallucinate): only for high-confidence memes/subtext, write a concise context cue (e.g., "self-roast apology", "banter only").',
+    '6. risk (optional, default "safe" — pragmatic, never over-block): keep self-deprecating dark humor, exaggerated roasting/venting, absurd banter, and ordinary parody as default ("safe"); use "high" strictly for hate speech/racism/extremism/slurs/malicious personal attacks, and "edgy" ONLY for sensitive orientation/identity jabs, targeted fandom flamebait, or real-tragedy gallows humor.',
   ];
   if (isPrecision) {
     lines.push(

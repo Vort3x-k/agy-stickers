@@ -903,3 +903,39 @@ test('Gate 6: Fast vs Precision dual-mode prepare_tag_batch, HD GIF Hero PNG zoo
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('AI batch tagging strips useless format filler keywords (动图/gif/animated) and uses pragmatic dark-humor safety prompts', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-fmt-kw-'));
+  try {
+    const store = new StickerStore(tmp);
+    const added = store.addStickersBatch([
+      { name: 'pending_gif_1', category: '日常反应', keywords: '', buffer: makeTinyPng(41), pendingTag: true },
+      { name: 'pending_gif_2', category: '日常反应', keywords: '', buffer: makeTinyPng(42), pendingTag: true },
+    ]).added;
+
+    // 1. AI batch tagging (markAnnotated: false) strips pure format filler tokens while preserving real triggers
+    store.applyBatchTags(
+      [
+        { id: added[0].id, name: '点头猫', category: '点赞收到', keywords: '猫咪 点头 动图 GIF animated 收到 同意 动态图' },
+        { id: added[1].id, name: '纯占位', category: '日常反应', keywords: '动图 gif' }, // fallback keeps non-empty if all tokens were noise
+      ],
+      { markAnnotated: false, onlyPending: true },
+    );
+    assert.equal(store.getById(added[0].id).keywords, '猫咪 点头 收到 同意');
+    assert.equal(store.getById(added[1].id).keywords, '动图 gif');
+
+    // 2. Human manual edits (updateSticker) are never silently stripped
+    store.updateSticker(added[0].id, { keywords: '猫咪 动图 收到' });
+    assert.equal(store.getById(added[0].id).keywords, '猫咪 动图 收到');
+
+    // 3. Prompts instruct models to skip format filler & keep self-deprecating dark humor normal
+    const zhPrompt = buildCompactVisionPrompt([{ id: 'stk_1', cellNumber: 1 }], { lang: 'zh', mode: 'sheet', tagMode: 'fast' });
+    const enPrompt = buildCompactVisionPrompt([{ id: 'stk_1', cellNumber: 1 }], { lang: 'en', mode: 'sheet', tagMode: 'fast' });
+    assert.match(zhPrompt, /禁写“动图\/GIF/);
+    assert.match(zhPrompt, /自嘲黑色幽默/);
+    assert.match(enPrompt, /format filler like "gif\/animated"/);
+    assert.match(enPrompt, /self-deprecating dark humor/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
