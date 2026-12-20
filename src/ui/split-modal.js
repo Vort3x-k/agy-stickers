@@ -31,19 +31,28 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     return !$('splitDrawer').classList.contains('hidden');
   }
 
+  function getAutoProposal(analysis) {
+    if (analysis?.detected) return analysis;
+    if (analysis?.manualSuggestion && Array.isArray(analysis.manualSuggestion.colCuts) && Array.isArray(analysis.manualSuggestion.rowCuts)) {
+      return analysis.manualSuggestion;
+    }
+    return null;
+  }
+
   function currentCuts() {
     if (!active) return { colCuts: [0, 100], rowCuts: [0, 100] };
     const { width, height, rows, cols, marginPct, useAutoCuts, analysis } = active;
+    const prop = getAutoProposal(analysis);
     if (
       useAutoCuts &&
-      analysis?.detected &&
-      rows === analysis.rows &&
-      cols === analysis.cols &&
+      prop &&
+      rows === prop.rows &&
+      cols === prop.cols &&
       marginPct === 0 &&
-      Array.isArray(analysis.colCuts) &&
-      Array.isArray(analysis.rowCuts)
+      Array.isArray(prop.colCuts) &&
+      Array.isArray(prop.rowCuts)
     ) {
-      return { colCuts: analysis.colCuts, rowCuts: analysis.rowCuts };
+      return { colCuts: prop.colCuts, rowCuts: prop.rowCuts };
     }
     return {
       colCuts: buildUniformCuts(width, cols, marginPct),
@@ -60,7 +69,14 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     svg.innerHTML = '';
 
-    const strokeW = Math.max(1.8, Math.min(w, h) * 0.0045);
+    // Scale stroke width & cell badge radius in real CSS pixels so 3x7 / 4K sheets stay crisp and readable!
+    const rect = svg.getBoundingClientRect?.() || { width: 0, height: 0 };
+    const dispW = rect.width > 40 ? rect.width : 340;
+    const dispH = rect.height > 40 ? rect.height : Math.min(248, (dispW * h) / Math.max(1, w));
+    const cssScale = Math.min(dispW / Math.max(1, w), dispH / Math.max(1, h));
+    const pxToVb = cssScale > 0 ? 1 / cssScale : Math.max(w, h) / 340;
+
+    const strokeW = clamp(1.5 * pxToVb, 1.5, Math.min(w, h) * 0.012);
     const casingW = strokeW * 2.1;
     const x0 = colCuts[0];
     const x1 = colCuts[colCuts.length - 1];
@@ -109,10 +125,10 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       svg.appendChild(makeSvgEl('line', { x1: x0, y1: y, x2: x1, y2: y, stroke: '#ff6b35', 'stroke-width': strokeW, 'stroke-dasharray': `${strokeW * 3.5} ${strokeW * 2}` }));
     }
 
-    // Compact cell index badges (1..N)
+    // Compact cell index badges (1..N) scaled in CSS pixels (~6.5-8.5 CSS px) so high-density 3x7/6x4 grids stay legible!
     const minCell = Math.min((x1 - x0) / cols, (y1 - y0) / rows);
-    const badgeR = clamp(minCell * 0.12, 7, 16);
-    const fontSize = Math.round(badgeR * 1.12);
+    const badgeR = clamp(7.2 * pxToVb, 5 * pxToVb, minCell * 0.19);
+    const fontSize = Math.round(badgeR * 1.18);
     let idx = 0;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -139,10 +155,11 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     if (!active) return;
     const L = t();
     const { analysis, rows, cols, marginPct, useAutoCuts, sourceKind, totalInQueue, queuePos } = active;
+    const prop = getAutoProposal(analysis);
     const cells = rows * cols;
     const estCount =
-      useAutoCuts && analysis?.detected && rows === analysis.rows && cols === analysis.cols && active.skipEmpty
-        ? analysis.nonEmptyCount || cells
+      useAutoCuts && prop && rows === prop.rows && cols === prop.cols && active.skipEmpty
+        ? prop.nonEmptyCount || cells
         : cells;
 
     $('txtSplitTitle').textContent =
@@ -151,6 +168,9 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     const pill = $('splitDetectPill');
     if (analysis?.detected) {
       pill.textContent = L.splitDetectedBadge(analysis.rows, analysis.cols, analysis.nonEmptyCount || analysis.totalCells);
+      pill.className = 'status-pill ok';
+    } else if (prop) {
+      pill.textContent = L.splitManualSnapBadge(prop.rows, prop.cols, prop.nonEmptyCount || prop.totalCells);
       pill.className = 'status-pill ok';
     } else {
       pill.textContent = L.splitManualBadge(active.width, active.height);
@@ -163,13 +183,13 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     $('splitMarginVal').textContent = `${marginPct}%`;
 
     const autoChip = $('btnSplitPresetAuto');
-    autoChip.classList.toggle('hidden', !analysis?.detected);
-    autoChip.classList.toggle('active', Boolean(useAutoCuts && analysis?.detected));
-    autoChip.textContent = analysis?.detected ? `${L.splitPresetAuto} (${analysis.rows}×${analysis.cols})` : L.splitPresetAuto;
+    autoChip.classList.toggle('hidden', !prop);
+    autoChip.classList.toggle('active', Boolean(useAutoCuts && prop));
+    autoChip.textContent = prop ? `${L.splitPresetAuto} (${prop.rows}×${prop.cols})` : L.splitPresetAuto;
 
     for (const btn of $('splitPresetRow').querySelectorAll('[data-grid]')) {
       const [pr, pc] = btn.dataset.grid.split('x').map(Number);
-      const isAct = (!useAutoCuts || !analysis?.detected) && rows === pr && cols === pc && marginPct === 0;
+      const isAct = (!useAutoCuts || !prop) && rows === pr && cols === pc && marginPct === 0;
       btn.classList.toggle('active', isAct);
     }
 
@@ -190,7 +210,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     renderPreviewOverlay();
   }
 
-  function showNextInQueue() {
+  function showNextInQueue({ preserveToast = false } = {}) {
     if (queue.length === 0) {
       active = null;
       busy = false;
@@ -202,9 +222,12 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     const img = $('splitPreviewImg');
     img.src = next.previewDataUrl;
     $('splitStageInner').style.aspectRatio = `${next.width} / ${next.height}`;
-    $('toast')?.classList.add('hidden');
+    if (!preserveToast) $('toast')?.classList.add('hidden');
     setDrawerOpen('splitDrawer', true);
     renderModal();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => renderPreviewOverlay());
+    }
   }
 
   function openSheetItem({ sourceKind, id = '', file = null, filename = 'sheet', previewDataUrl, analysis, totalInQueue = 1, queuePos = 1 }) {
@@ -212,6 +235,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       showToast(t().toastSplitUnsupported, 3000);
       return false;
     }
+    const prop = getAutoProposal(analysis);
     const item = {
       sourceKind, // 'upload' | 'existing' | 'manual_file'
       id,
@@ -221,10 +245,10 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       analysis,
       width: analysis.width,
       height: analysis.height,
-      rows: analysis.detected ? analysis.rows : 2,
-      cols: analysis.detected ? analysis.cols : 2,
+      rows: prop ? prop.rows : 2,
+      cols: prop ? prop.cols : 2,
       marginPct: 0,
-      useAutoCuts: Boolean(analysis.detected),
+      useAutoCuts: Boolean(prop),
       trimMargins: true,
       skipEmpty: true,
       deleteOriginal: sourceKind === 'existing',
@@ -312,19 +336,16 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     renderModal();
     const L = t();
     try {
-      const useDetectedCuts =
-        active.useAutoCuts &&
-        active.analysis?.detected &&
-        active.rows === active.analysis.rows &&
-        active.cols === active.analysis.cols &&
-        active.marginPct === 0;
+      // Always pass the exact previewed `colCuts / rowCuts` so confirmed cuts are 100% WYSIWYG!
+      const cuts = currentCuts();
       const payload = {
         rows: active.rows,
         cols: active.cols,
         marginPct: active.marginPct,
         trimMargins: active.trimMargins,
         skipEmpty: active.skipEmpty,
-        ...(useDetectedCuts ? { colCuts: active.analysis.colCuts, rowCuts: active.analysis.rowCuts } : {}),
+        colCuts: cuts.colCuts,
+        rowCuts: cuts.rowCuts,
         ...(active.sourceKind === 'existing'
           ? { id: active.id, deleteOriginal: active.deleteOriginal }
           : { data: active.previewDataUrl, filename: active.filename }),
@@ -332,9 +353,9 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       const sc = await callTool('ui_split_sheet', payload);
       if (sc?.deletedOriginal && active.id) state.mediaCache.delete(active.id);
       await refreshLibrary();
-      showToast(L.toastSplitDone(sc?.added || 0, sc?.duplicates || 0, sc?.skippedEmpty || 0), 3800);
+      showToast(L.toastSplitDone(sc?.added || 0, sc?.duplicates || 0, sc?.skippedEmpty || 0), 4600);
       busy = false;
-      showNextInQueue();
+      showNextInQueue({ preserveToast: true });
     } catch (err) {
       busy = false;
       renderModal();
@@ -366,7 +387,10 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
   function handleDismissCurrent() {
     if (!active || busy) return;
-    showNextInQueue();
+    if (active.sourceKind === 'upload') {
+      showToast(t().btnSplitCancel, 1800);
+    }
+    showNextInQueue({ preserveToast: active.sourceKind === 'upload' });
   }
 
   function bindSplitEvents() {
@@ -375,9 +399,10 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     $('btnSplitConfirm').onclick = handleConfirmSplit;
 
     $('btnSplitPresetAuto').onclick = () => {
-      if (!active || !active.analysis?.detected || busy) return;
-      active.rows = active.analysis.rows;
-      active.cols = active.analysis.cols;
+      const prop = getAutoProposal(active?.analysis);
+      if (!active || !prop || busy) return;
+      active.rows = prop.rows;
+      active.cols = prop.cols;
       active.marginPct = 0;
       active.useAutoCuts = true;
       renderModal();
@@ -396,7 +421,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
     const step = (field, delta) => {
       if (!active || busy) return;
-      const next = clamp(active[field] + delta, 1, 8);
+      const next = clamp(active[field] + delta, 1, 10);
       const other = field === 'rows' ? active.cols : active.rows;
       if (next * other < 2) return;
       active[field] = next;

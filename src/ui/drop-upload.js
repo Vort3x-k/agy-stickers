@@ -162,6 +162,7 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
 
     // High-confidence sticker-sheet auto-probe for small static PNG/JPG uploads (never slows down large folder drops!)
     if (typeof onSheetsDetected === 'function' && files.length <= MAX_AUTO_PROBE_FILES) {
+      let showedProbeToast = false;
       for (const f of files) {
         const isStaticCandidate =
           f.size >= MIN_AUTO_PROBE_BYTES &&
@@ -171,10 +172,16 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
           continue;
         }
         try {
+          if (!showedProbeToast) {
+            showToast(L.toastSplitAnalyzing, 4000);
+            showedProbeToast = true;
+          }
           const dataUrl = await fileToBase64(f);
           preReadMap.set(f, dataUrl);
           const dims = await probeDataUrlDims(dataUrl);
-          if (dims.width >= 280 && dims.height >= 280) {
+          const is2dCandidate = dims.width >= 260 && dims.height >= 260;
+          const isStripCandidate = dims.width >= 340 && dims.height >= 110 && dims.width / Math.max(1, dims.height) >= 2.2;
+          if (is2dCandidate || isStripCandidate) {
             const analysis = await callTool('ui_analyze_sheet', { data: dataUrl, filename: f.name });
             if (analysis?.detected) {
               detectedSheets.push({ file: f, dataUrl, analysis });

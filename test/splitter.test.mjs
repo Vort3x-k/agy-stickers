@@ -116,8 +116,8 @@ function makeAnimatedGif(w = 320, h = 320) {
   return out.subarray(0, gw.end());
 }
 
-test('analyzeStickerSheetBuffer accurately detects white, transparent, dark, JPEG, empty-slot, drawn-border, and flush collages', () => {
-  const cases = [
+test('analyzeStickerSheetBuffer auto-prompts floating/card sticker sheets and demotes full-bleed collages to manualSuggestion', () => {
+  const autoCases = [
     ['white 2x2', makeGutterSheet(2, 2), 2, 2, 'gutter'],
     ['white 3x3', makeGutterSheet(3, 3), 3, 3, 'gutter'],
     ['white 4x4', makeGutterSheet(4, 4, { w: 1024, h: 1024 }), 4, 4, 'gutter'],
@@ -125,19 +125,35 @@ test('analyzeStickerSheetBuffer accurately detects white, transparent, dark, JPE
     ['transparent 3x3', makeGutterSheet(3, 3, { bg: [0, 0, 0, 0] }), 3, 3, 'gutter'],
     ['dark 3x3', makeGutterSheet(3, 3, { bg: [18, 22, 30, 255] }), 3, 3, 'gutter'],
     ['jpeg82 3x3 padded', makeGutterSheet(3, 3, { margin: 80, gap: 20, asJpeg: true }), 3, 3, 'gutter'],
-    ['collage border 2x2', makeFullBleedCollage(2, 2, { borderPx: 4 }), 2, 2, 'gradient'],
-    ['collage border 3x3', makeFullBleedCollage(3, 3, { borderPx: 3 }), 3, 3, 'gradient'],
-    ['collage flush 2x2', makeFullBleedCollage(2, 2, { borderPx: 0 }), 2, 2, 'gradient'],
   ];
 
-  for (const [label, buf, expR, expC, expMethod] of cases) {
+  for (const [label, buf, expR, expC, expMethod] of autoCases) {
     const res = analyzeStickerSheetBuffer(buf);
     assert.equal(res.canSplit, true, `${label}: canSplit must be true`);
     assert.equal(res.detected, true, `${label}: detected must be true`);
+    assert.equal(res.autoPrompt, true, `${label}: autoPrompt must be true`);
     assert.equal(res.rows, expR, `${label}: rows mismatch`);
     assert.equal(res.cols, expC, `${label}: cols mismatch`);
     assert.equal(res.method, expMethod, `${label}: method mismatch`);
     assert.ok(res.confidence >= 0.72, `${label}: confidence ${res.confidence} below gate`);
+  }
+
+  // Full-bleed photo collages MUST NOT auto-prompt (prevents splitting 2x2/3x3 meme comics & alignment charts),
+  // but MUST populate `manualSuggestion` for instant 1-click snap when user opens Split Sheet manually!
+  const manualCases = [
+    ['collage border 2x2', makeFullBleedCollage(2, 2, { borderPx: 4 }), 2, 2],
+    ['collage border 3x3', makeFullBleedCollage(3, 3, { borderPx: 3 }), 3, 3],
+    ['collage flush 2x2', makeFullBleedCollage(2, 2, { borderPx: 0 }), 2, 2],
+  ];
+  for (const [label, buf, expR, expC] of manualCases) {
+    const res = analyzeStickerSheetBuffer(buf);
+    assert.equal(res.canSplit, true, `${label}: canSplit must be true`);
+    assert.equal(res.detected, false, `${label}: full-bleed collage must NOT auto-prompt`);
+    assert.equal(res.autoPrompt, false, `${label}: autoPrompt must be false`);
+    assert.ok(res.manualSuggestion, `${label}: manualSuggestion should be pre-snapped`);
+    assert.equal(res.manualSuggestion.rows, expR, `${label}: manual rows mismatch`);
+    assert.equal(res.manualSuggestion.cols, expC, `${label}: manual cols mismatch`);
+    assert.equal(res.manualSuggestion.method, 'gradient', `${label}: manual method mismatch`);
   }
 });
 
@@ -297,8 +313,8 @@ test('MCP App-only ui_analyze_sheet & ui_split_sheet preserve 12 LLM tools, dedu
   }
 });
 
-test('Regression: wild stress-test hardening (blank alignment table, uneven 2x3 comic, antialiased 3x3 collage, top-header sheet, hollow transparent PNG)', () => {
-  // 1) Blank 4x4 alignment chart template with black gridlines + sparse header text + empty white cells MUST NOT false-split
+test('Regression: 3x7 rounded-card sheets, clipped-edge rows, 1x4 strips vs comics, text banners & blank tables', () => {
+  // 1) Blank 4x4 alignment chart template with black gridlines + sparse header text MUST NOT auto-prompt
   {
     const png = makeCanvas(720, 720, [255, 255, 255, 255]);
     const step = 180;
@@ -313,7 +329,6 @@ test('Regression: wild stress-test hardening (blank alignment table, uneven 2x3 
         }
       }
     }
-    // Sparse fake text bars inside row 0 and col 0 headers only; the 9 inner cells remain pure blank white!
     for (const [cx, cy] of [[240, 80], [420, 80], [600, 80], [60, 260], [60, 440], [60, 620]]) {
       for (let y = cy; y < cy + 16; y += 4) {
         for (let x = cx; x < cx + 70; x++) {
@@ -325,99 +340,176 @@ test('Regression: wild stress-test hardening (blank alignment table, uneven 2x3 
       }
     }
     const res = analyzeStickerSheetBuffer(PNG.sync.write(png));
-    assert.equal(res.detected, false, 'Blank grid table with sparse text headers must NOT false-split');
+    assert.equal(res.detected, false, 'Blank grid table with sparse text headers must NOT auto-prompt');
   }
 
-  // 2) Uneven-width 2x3 framed comic (col 1 wider 42%, cols 2 & 3 each 29%) must detect 2x3, NEVER under-split as 2x2
-  {
-    const png = makeCanvas(600, 520, [255, 255, 255, 255]);
-    const colBounds = [[14, 254], [272, 424], [442, 586]];
-    const rowBounds = [[14, 248], [268, 506]];
-    let seed = 11;
-    for (const [ry0, ry1] of rowBounds) {
-      for (const [cx0, cx1] of colBounds) {
+  // 2) Drawn dark-frame comic panels (BOTH 3px AND 1px hairline black-bordered 3x3 panels) MUST NOT auto-prompt!
+  for (const strokeW of [3, 1]) {
+    const png = makeCanvas(760, 760, [255, 255, 255, 255]);
+    let seed = 11 + strokeW * 5;
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
         seed += 9;
-        // Draw crisp black panel frame
+        const cx0 = 20 + c * 244;
+        const cx1 = cx0 + 228;
+        const ry0 = 20 + r * 244;
+        const ry1 = ry0 + 228;
         for (let x = cx0; x <= cx1; x++) {
-          for (const y of [ry0, ry0 + 1, ry1 - 1, ry1]) {
-            const p = (y * 600 + x) << 2;
-            png.data[p] = png.data[p + 1] = png.data[p + 2] = 16;
+          for (let k = 0; k < strokeW; k++) {
+            for (const y of [ry0 + k, ry1 - k]) {
+              const p = (y * 760 + x) << 2;
+              png.data[p] = png.data[p + 1] = png.data[p + 2] = 16;
+            }
           }
         }
         for (let y = ry0; y <= ry1; y++) {
-          for (const x of [cx0, cx0 + 1, cx1 - 1, cx1]) {
-            const p = (y * 600 + x) << 2;
-            png.data[p] = png.data[p + 1] = png.data[p + 2] = 16;
+          for (let k = 0; k < strokeW; k++) {
+            for (const x of [cx0 + k, cx1 - k]) {
+              const p = (y * 760 + x) << 2;
+              png.data[p] = png.data[p + 1] = png.data[p + 2] = 16;
+            }
           }
         }
-        drawDistinctBlob(png, cx0 + 12, ry0 + 12, cx1 - cx0 - 24, ry1 - ry0 - 24, seed);
+        drawDistinctBlob(png, cx0 + 26, ry0 + 26, 176, 176, seed);
       }
     }
     const res = analyzeStickerSheetBuffer(PNG.sync.write(png));
-    assert.equal(res.detected, true, 'Uneven 2x3 framed comic should be detected');
-    assert.equal(res.rows, 2);
-    assert.equal(res.cols, 3, 'Must detect exact 2x3 instead of under-splitting cols 2+3 into a bogus 2x2');
+    assert.equal(res.detected, false, `Drawn ${strokeW}px dark-bordered 3x3 comic panels must NOT auto-prompt`);
+    assert.ok(res.manualSuggestion, `Framed ${strokeW}px 3x3 comic should still pre-snap in manual Split Sheet`);
+    assert.equal(res.manualSuggestion.rows, 3);
+    assert.equal(res.manualSuggestion.cols, 3);
   }
 
-  // 3) Full-bleed 3x3 JPEG collage with soft antialiased 3px seams must still detect 3x3 cleanly
+  // 2b) Dark-mode flat sheet must preserve subtle dark-brown ahoge/hair details during trimMargins (zero clipping!)
   {
-    const png = makeCanvas(900, 900, [0, 0, 0, 255]);
+    const darkSheet = makeGutterSheet(3, 3, { w: 900, h: 900, bg: [18, 22, 30, 255], margin: 36, gap: 22 });
+    const parsed = PNG.sync.read(darkSheet);
+    // Draw a 26px tall dark-brown ahoge (RGB 38,24,18 — L1=34 < 38 coarse threshold, but > 14 tight trim threshold!)
+    for (let y = 58; y < 86; y++) {
+      for (let x = 162; x < 170; x++) {
+        const p = (y * 900 + x) << 2;
+        parsed.data[p] = 38;
+        parsed.data[p + 1] = 24;
+        parsed.data[p + 2] = 18;
+        parsed.data[p + 3] = 255;
+      }
+    }
+    const buf = PNG.sync.write(parsed);
+    const det = analyzeStickerSheetBuffer(buf);
+    assert.equal(det.detected, true);
+    const sliced = splitStickerSheetBuffer(buf, { rows: det.rows, cols: det.cols, colCuts: det.colCuts, rowCuts: det.rowCuts, trimMargins: true });
+    const tile0 = PNG.sync.read(sliced.cells[0].buffer);
+    let hasDarkBrownAhoge = false;
+    for (let y = 0; y < Math.min(28, tile0.height); y++) {
+      for (let x = 0; x < tile0.width; x++) {
+        const p = (y * tile0.width + x) << 2;
+        if (tile0.data[p] === 38 && tile0.data[p + 1] === 24 && tile0.data[p + 2] === 18) hasDarkBrownAhoge = true;
+      }
+    }
+    assert.equal(hasDarkBrownAhoge, true, 'Dark-mode trimMargins must preserve dark-brown ahoge hair pixels');
+  }
+
+  // 2c) Malformed trailing NaN in custom colCuts safely falls back without throwing
+  {
+    const sheet = makeGutterSheet(2, 2, { w: 480, h: 480 });
+    const res = splitStickerSheetBuffer(sheet, { rows: 2, cols: 2, colCuts: [0, 240, Number.NaN], rowCuts: [0, 240, 480] });
+    assert.equal(res.cells.length, 4);
+  }
+
+  // 3) 3x7 rounded white UI cards on soft gradient blue canvas (Bilibili/WeChat pack screenshot) MUST auto-prompt 3x7!
+  {
+    const W = 1800;
+    const H = 780;
+    const png = makeCanvas(W, H, [224, 234, 251, 255]);
+    // Add gentle horizontal webpage blue gradient
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const p = (y * W + x) << 2;
+        const g = Math.round(Math.sin((x / W) * Math.PI) * 10);
+        png.data[p] = Math.min(255, 221 + g);
+        png.data[p + 1] = Math.min(255, 231 + g);
+        png.data[p + 2] = Math.min(255, 249 + Math.round(g * 0.5));
+        png.data[p + 3] = 255;
+      }
+    }
+    const padX = 24;
+    const padY = 24;
+    const gap = 26;
+    const cw = Math.floor((W - padX * 2 - gap * 6) / 7);
+    const ch = Math.floor((H - padY * 2 - gap * 2) / 3);
     let idx = 0;
     for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 3; c++) {
+      for (let c = 0; c < 7; c++) {
         idx++;
-        const x0 = c * 300;
-        const y0 = r * 300;
-        const br = 30 + ((idx * 71) % 195);
-        const bg = 30 + ((idx * 127) % 195);
-        const bb = 30 + ((idx * 181) % 195);
-        for (let y = y0; y < y0 + 300; y++) {
-          for (let x = x0; x < x0 + 300; x++) {
-            const p = (y * 900 + x) << 2;
-            const wave = Math.sin((x - x0) * 0.06 + idx) * 35 + Math.cos((y - y0) * 0.07 + idx) * 35;
-            png.data[p] = Math.max(0, Math.min(255, Math.round(br + wave)));
-            png.data[p + 1] = Math.max(0, Math.min(255, Math.round(bg - wave * 0.5)));
-            png.data[p + 2] = Math.max(0, Math.min(255, Math.round(bb + wave * 0.4)));
-            png.data[p + 3] = 255;
+        const x0 = padX + c * (cw + gap);
+        const y0 = padY + r * (ch + gap);
+        for (let y = y0; y < y0 + ch; y++) {
+          for (let x = x0; x < x0 + cw; x++) {
+            const p = (y * W + x) << 2;
+            png.data[p] = png.data[p + 1] = png.data[p + 2] = 255;
           }
         }
-        drawDistinctBlob(png, x0 + 20, y0 + 20, 260, 260, idx * 7);
+        drawDistinctBlob(png, x0 + 22, y0 + 22, cw - 44, ch - 44, idx * 11);
       }
     }
-    // Soften seam band by averaging 3px across internal cuts (simulating scaled JPEG collage seams)
-    for (const cut of [300, 600]) {
-      for (let y = 0; y < 900; y++) {
-        for (let d = -1; d <= 1; d++) {
-          const p = (y * 900 + cut + d) << 2;
-          const pL = (y * 900 + cut - 2) << 2;
-          const pR = (y * 900 + cut + 2) << 2;
-          png.data[p] = (png.data[pL] + png.data[pR]) >> 1;
-          png.data[p + 1] = (png.data[pL + 1] + png.data[pR + 1]) >> 1;
-          png.data[p + 2] = (png.data[pL + 2] + png.data[pR + 2]) >> 1;
-        }
-      }
-      for (let x = 0; x < 900; x++) {
-        for (let d = -1; d <= 1; d++) {
-          const p = ((cut + d) * 900 + x) << 2;
-          const pU = ((cut - 2) * 900 + x) << 2;
-          const pD = ((cut + 2) * 900 + x) << 2;
-          png.data[p] = (png.data[pU] + png.data[pD]) >> 1;
-          png.data[p + 1] = (png.data[pU + 1] + png.data[pD + 1]) >> 1;
-          png.data[p + 2] = (png.data[pU + 2] + png.data[pD + 2]) >> 1;
-        }
-      }
-    }
-    const jpgBuf = jpeg.encode({ data: png.data, width: 900, height: 900 }, 80).data;
-    const res = analyzeStickerSheetBuffer(jpgBuf);
-    assert.equal(res.detected, true, 'Full-bleed 3x3 JPEG collage with soft seams should be detected');
+    const res = analyzeStickerSheetBuffer(jpeg.encode({ data: png.data, width: W, height: H }, 85).data);
+    assert.equal(res.detected, true, '3x7 rounded white-card sheet on soft blue gradient must auto-prompt');
     assert.equal(res.rows, 3);
-    assert.equal(res.cols, 3);
+    assert.equal(res.cols, 7);
   }
 
-  // 4) Sheet with a narrow top spanning title banner strips banner and detects the 3x3 body cleanly
+  // 4) Sloppy webpage screenshot with bottom partial cropped row (2 full rows + 45% of 3rd row x 4 cols) strips clipped row -> 2x4!
+  {
+    const png = makeCanvas(760, 440, [255, 255, 255, 255]);
+    let idx = 0;
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 4; c++) {
+        idx++;
+        drawDistinctBlob(png, 22 + c * 184, 18 + r * 176, 150, 144, idx * 13);
+      }
+    }
+    const res = analyzeStickerSheetBuffer(PNG.sync.write(png));
+    assert.equal(res.detected, true, 'Sheet with bottom half-cropped row should strip partial row and auto-prompt 2x4');
+    assert.equal(res.rows, 2);
+    assert.equal(res.cols, 4);
+  }
+
+  // 5) Horizontal 1x4 sticker strip auto-prompts 1x4, while monochrome 4-glyph horizontal text banner MUST NOT split!
+  {
+    const strip = makeCanvas(740, 184, [255, 255, 255, 255]);
+    for (let c = 0; c < 4; c++) {
+      drawDistinctBlob(strip, 24 + c * 178, 28, 134, 128, (c + 1) * 19);
+    }
+    const sRes = analyzeStickerSheetBuffer(PNG.sync.write(strip));
+    assert.equal(sRes.detected, true, 'Horizontal 1x4 sticker strip should auto-prompt');
+    assert.equal(sRes.rows, 1);
+    assert.equal(sRes.cols, 4);
+    assert.equal(sRes.method, 'gutter_strip');
+
+    // Solid red monochrome 4-block "glyph" banner (simulates 4-character Chinese text banner like "真 有 你 的")
+    const banner = makeCanvas(740, 184, [255, 255, 255, 255]);
+    for (let c = 0; c < 4; c++) {
+      const bx = 40 + c * 172;
+      for (let y = 44; y < 140; y++) {
+        for (let x = bx; x < bx + 96; x++) {
+          const stroke = Math.abs(y - 92) < 9 || Math.abs(x - (bx + 48)) < 9 || (c % 2 === 0 && Math.abs(y - 56) < 8);
+          if (stroke) {
+            const p = (y * 740 + x) << 2;
+            banner.data[p] = 217;
+            banner.data[p + 1] = 45;
+            banner.data[p + 2] = 32;
+            banner.data[p + 3] = 255;
+          }
+        }
+      }
+    }
+    const bRes = analyzeStickerSheetBuffer(PNG.sync.write(banner));
+    assert.equal(bRes.detected, false, 'Monochrome 4-char horizontal text banner must NOT false-split');
+  }
+
+  // 6) Sheet with a narrow top spanning title banner strips banner and detects the 3x3 body cleanly
   {
     const png = makeCanvas(760, 840, [255, 255, 255, 255]);
-    // Spanning centered title bar in top 6%
     for (let y = 20; y < 50; y++) {
       for (let x = 120; x < 640; x++) {
         if ((x + y) % 2 === 0) {
@@ -426,7 +518,6 @@ test('Regression: wild stress-test hardening (blank alignment table, uneven 2x3 
         }
       }
     }
-    // 3x3 stickers below y=88
     let idx = 0;
     for (let r = 0; r < 3; r++) {
       for (let c = 0; c < 3; c++) {
@@ -440,10 +531,9 @@ test('Regression: wild stress-test hardening (blank alignment table, uneven 2x3 
     assert.equal(res.cols, 3);
   }
 
-  // 5) Transparent 2x2 hollow window icon + floating transparent parts MUST NOT false-split
+  // 7) Transparent 2x2 hollow window icon MUST NOT false-split
   {
     const png = makeCanvas(600, 600, [0, 0, 0, 0]);
-    // Outer wooden frame + inner cross muntins with 4 transparent panes
     for (let y = 90; y < 510; y++) {
       for (let x = 90; x < 510; x++) {
         const onOuter = x < 120 || x >= 480 || y < 120 || y >= 480;
