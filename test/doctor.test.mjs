@@ -38,6 +38,7 @@ test('Desktop IPC bridge rejects remote origins, subframes, and missing senders 
       name: 'red_ok',
       category: '点赞收到',
       keywords: 'ok nice',
+      lore: 'bridge lore check',
       pendingTag: false,
     });
 
@@ -119,6 +120,7 @@ test('Desktop IPC bridge rejects remote origins, subframes, and missing senders 
     const list = toHost(handlers.get('agy-stickers:list')(trustedEvt));
     assert.equal(list.length, 1);
     assert.equal(list[0].name, 'red_ok');
+    assert.equal(list[0].lore, 'bridge lore check');
 
     const dataUrl = handlers.get('agy-stickers:media')(trustedEvt, { hash: sticker.hash, ext: sticker.ext });
     assert.ok(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png;base64,'));

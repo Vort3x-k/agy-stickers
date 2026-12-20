@@ -12,7 +12,7 @@ import { CATEGORY_MAP } from '../core/i18n.mjs';
  */
 export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '', instanceId = '' } = {}) {
   const serializedRules = COLLOQUIAL_SYNONYMS.map(
-    (r) => `{ match: ${r.match.toString()}, expand: ${JSON.stringify(r.expand)} }`,
+    (r) => `{ match: ${r.match.toString()}, expand: ${JSON.stringify(r.expand)}${Array.isArray(r.branches) ? `, branches: ${JSON.stringify(r.branches)}` : ''} }`,
   ).join(',\n      ');
   const catEnJson = JSON.stringify(Object.fromEntries(CATEGORY_MAP.map((c) => [c.key, c.en])));
   const isHttp = mode === 'http';
@@ -382,8 +382,9 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           const enCat = (CAT_EN[s.category] || '').toLowerCase();
           s._nameL = (s.name || '').toLowerCase();
           s._kwL = (s.keywords || '').toLowerCase();
+          s._loreL = (s.lore || '').toLowerCase();
           s._catL = (s.category || '').toLowerCase() + (enCat ? ' ' + enCat : '');
-          s._hay = s._nameL + ' ' + s._catL + ' ' + s._kwL;
+          s._hay = s._nameL + ' ' + s._catL + ' ' + s._kwL + (s._loreL ? ' ' + s._loreL : '');
           s._boost = (s.annotated ? 18 : 0) + (s.pinned ? 14 : 0) + Math.min(8, s.useCount || 0);
         }
         stickers = list;

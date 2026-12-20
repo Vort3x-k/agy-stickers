@@ -130,6 +130,7 @@ export class SidecarController {
         name: s.name,
         category: s.category || '日常反应',
         keywords: s.keywords || '',
+        lore: s.lore || '',
         ext: s.ext,
         hash: s.hash,
         animated: Boolean(s.animated),

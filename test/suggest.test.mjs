@@ -108,3 +108,114 @@ test('matchInlineSuggestions blocks colon autocomplete in URLs, IPv6, JSON, TS, 
   assert.equal(standalone('`:why', portFixture, COLLOQUIAL_SYNONYMS, 5), null);
   assert.equal(standalone('``a ` b`` :cat', portFixture, COLLOQUIAL_SYNONYMS, 5)?.items[0].name, 'cat');
 });
+
+test('matchInlineSuggestions unlocks direct keywords & lore hits without 40-score deadlock', () => {
+  const loreFixture = [
+    { id: 'l1', name: '墨镜凝视', category: '无语吐槽', keywords: '墨镜 审视', lore: '老吴直播反讽凝视', annotated: false, pinned: false, useCount: 0 },
+    { id: 'l2', name: '打工人趴桌', category: '日常反应', keywords: '摸鱼 划水', lore: '', annotated: false, pinned: false, useCount: 0 },
+    { id: 'l3', name: '抽象微笑', category: '无语吐槽', keywords: '微笑 阴阳', lore: '经典反讽微笑，仅接梗', annotated: true, pinned: false, useCount: 1 },
+  ];
+
+  // Mode 1 `:colon` autocomplete matches `lore`
+  const rColonLore = matchInlineSuggestions(':反讽', loreFixture);
+  assert.ok(rColonLore && rColonLore.mode === 'colon');
+  assert.equal(rColonLore.items[0].name, '抽象微笑');
+  assert.ok(rColonLore.items.some((s) => s.name === '墨镜凝视'));
+
+  // Mode 2 natural phrase matches `lore` & `keywords` directly (both exact 2-char and sentence-end suffix with modal particle)
+  assert.equal(matchInlineSuggestions('老吴', loreFixture)?.items[0].name, '墨镜凝视');
+  assert.equal(matchInlineSuggestions('感觉像老吴', loreFixture)?.items[0].name, '墨镜凝视');
+  assert.equal(matchInlineSuggestions('摸鱼', loreFixture)?.items[0].name, '打工人趴桌');
+  assert.equal(matchInlineSuggestions('今天想摸鱼', loreFixture)?.items[0].name, '打工人趴桌');
+  assert.equal(matchInlineSuggestions('我想摸鱼了', loreFixture)?.items[0].name, '打工人趴桌');
+
+  // Stopwords & normal coding sentences stay silent
+  assert.equal(matchInlineSuggestions('这个', loreFixture), null);
+  assert.equal(matchInlineSuggestions('什么', loreFixture), null);
+  assert.equal(matchInlineSuggestions('帮我检查一下这个文件有没有报错', loreFixture), null);
+});
+
+test('matchInlineSuggestions preserves multi-word English phrases, >10-char words, and strict ASCII word boundaries', () => {
+  const phraseFixture = [
+    { id: 'e1', name: 'Not Like Us', category: '无语吐槽', keywords: 'not like us roast', lore: 'diss classic', annotated: true, pinned: false, useCount: 1 },
+    { id: 'e2', name: 'Chef Cook', category: '膜拜夸赞', keywords: 'let him cook chef', lore: '', annotated: true, pinned: false, useCount: 1 },
+    { id: 'e3', name: 'Side Eye Dog', category: '疑惑思考', keywords: 'side-eye skeptical', lore: '', annotated: false, pinned: false, useCount: 1 },
+    { id: 'e4', name: 'AI Bot', category: '日常反应', keywords: 'ai gemini', lore: 'smart assistant', annotated: false, pinned: false, useCount: 1 },
+    { id: 'e5', name: 'OK Bear', category: '点赞收到', keywords: 'ok good approved', lore: '', annotated: true, pinned: true, useCount: 5 },
+    { id: 'e6', name: 'Wave Cat', category: '可爱卖萌', keywords: 'hello morning wave cute', lore: '', annotated: false, pinned: false, useCount: 1 },
+    { id: 'e7', name: 'Party Pop', category: '开心大笑', keywords: 'congratulations party celebrate', lore: 'antigravity launch', annotated: false, pinned: false, useCount: 1 },
+    { id: 'e8', name: 'Sleepy Cat', category: '日常反应', keywords: 'sleep goodbye night cat', lore: '', annotated: false, pinned: false, useCount: 1 },
+  ];
+
+  // Multi-word English phrases NOT chopped on spaces
+  assert.equal(matchInlineSuggestions('not like us', phraseFixture)?.items[0].name, 'Not Like Us');
+  assert.equal(matchInlineSuggestions('bro let him cook', phraseFixture)?.items[0].name, 'Chef Cook');
+  // Space <-> hyphen phrase equivalence
+  assert.equal(matchInlineSuggestions('side eye', phraseFixture)?.items[0].name, 'Side Eye Dog');
+  // >10-char English words NOT truncated by .slice(-10)
+  assert.equal(matchInlineSuggestions('congratulations', phraseFixture)?.items[0].name, 'Party Pop');
+  assert.equal(matchInlineSuggestions('antigravity', phraseFixture)?.items[0].name, 'Party Pop');
+  // "good morning" / "good night" must NOT falsely trigger Approval ("good" -> OK Bear), and "not good" stays silent
+  assert.equal(matchInlineSuggestions('good morning', phraseFixture)?.items[0].name, 'Wave Cat');
+  assert.equal(matchInlineSuggestions('good night', phraseFixture)?.items[0].name, 'Sleepy Cat');
+  assert.equal(matchInlineSuggestions('not good', phraseFixture), null);
+  assert.equal(matchInlineSuggestions('all good', phraseFixture)?.items[0].name, 'OK Bear');
+  // Mixed CJK+ASCII embedded tokens work cleanly
+  assert.equal(matchInlineSuggestions('用gemini写', phraseFixture)?.items[0].name, 'AI Bot');
+  assert.equal(matchInlineSuggestions('很ok', phraseFixture)?.items[0].name, 'OK Bear');
+
+  // Strict ASCII word-boundary & code-statement guards prevent false positives
+  assert.equal(matchInlineSuggestions('daily standup', phraseFixture), null);
+  assert.equal(matchInlineSuggestions('look at this', phraseFixture), null);
+  assert.equal(matchInlineSuggestions('I know the category', phraseFixture), null);
+  assert.equal(matchInlineSuggestions('const cat = 1', phraseFixture), null);
+  assert.equal(matchInlineSuggestions('let x = 42', phraseFixture), null);
+  assert.equal(matchInlineSuggestions('a === b', phraseFixture), null);
+});
+
+test('matchInlineSuggestions fans out polysemous slang across all semantic branches (哈基米) and stays standalone', () => {
+  // 6 heavily-pinned cats + 4 other distinct branches, with ZERO stickers literally mentioning "哈基米"
+  const polyFixture = [
+    { id: 'c1', name: '耄耋哈气', category: '无语吐槽', keywords: '耄耋 坏猫 哈气 猫', lore: '', annotated: true, pinned: true, useCount: 10 },
+    { id: 'c2', name: '坏猫瞪眼', category: '无语吐槽', keywords: '坏猫 猫猫', lore: '', annotated: true, pinned: true, useCount: 9 },
+    { id: 'c3', name: '橘猫呆滞', category: '日常反应', keywords: '橘猫 猫', lore: '', annotated: true, pinned: true, useCount: 8 },
+    { id: 'c4', name: '白猫圆眼', category: '可爱卖萌', keywords: '小猫 猫', lore: '', annotated: true, pinned: true, useCount: 7 },
+    { id: 'c5', name: '黑猫无语', category: '无语吐槽', keywords: '黑猫 猫', lore: '', annotated: true, pinned: true, useCount: 6 },
+    { id: 'c6', name: '三花猫猫', category: '可爱卖萌', keywords: '猫猫 cat', lore: '', annotated: true, pinned: true, useCount: 5 },
+    { id: 'b0', name: '蜂蜜罐', category: '可爱卖萌', keywords: '蜂蜜 甜 honey', lore: '', annotated: false, pinned: false, useCount: 0 },
+    { id: 'b1', name: '赛马娘曼波', category: '开心大笑', keywords: '赛马娘 曼波 mambo', lore: '', annotated: false, pinned: false, useCount: 0 },
+    { id: 'b3', name: 'Gemini思考', category: '疑惑思考', keywords: 'gemini ai', lore: '', annotated: false, pinned: false, useCount: 0 },
+    { id: 'b4', name: '墨镜凝视', category: '无语吐槽', keywords: '凝视', lore: '老吴直播名场面', annotated: false, pinned: false, useCount: 0 },
+  ];
+
+  const r = matchInlineSuggestions('哈基米', polyFixture, { limit: 5 });
+  assert.ok(r && r.mode === 'phrase');
+  const names = r.items.map((s) => s.name);
+  assert.equal(names.length, 5);
+  assert.ok(names.includes('蜂蜜罐'), `expected honey branch in ${names}`);
+  assert.ok(names.includes('赛马娘曼波'), `expected Uma/Mambo branch in ${names}`);
+  assert.ok(names.some((n) => n === '耄耋哈气' || n === '坏猫瞪眼'), `expected top cat branch in ${names}`);
+  assert.ok(names.includes('Gemini思考'), `expected Gemini branch in ${names}`);
+  assert.ok(names.includes('墨镜凝视'), `expected 老吴 lore branch in ${names}`);
+
+  // Modal particle & romanization variants also trigger all 5 branches
+  const r2 = matchInlineSuggestions('哈基米啊', polyFixture, { limit: 5 });
+  assert.equal(r2?.items.length, 5);
+  assert.ok(r2.items.some((s) => s.name === 'Gemini思考'));
+  const r3 = matchInlineSuggestions('hajimi', polyFixture, { limit: 5 });
+  assert.equal(r3?.items.length, 5);
+  assert.ok(r3.items.some((s) => s.name === '蜂蜜罐'));
+
+  // Cat-only library gracefully fills all 5 slots with cats
+  const catsOnly = polyFixture.slice(0, 6);
+  const rCats = matchInlineSuggestions('哈基米', catsOnly, { limit: 5 });
+  assert.equal(rCats?.items.length, 5);
+  assert.ok(rCats.items.every((s) => catsOnly.includes(s)));
+
+  // Standalone .toString() execution covers lore + multi-branch + ASCII word boundaries with zero closures
+  const standalone = new Function(`return (${matchInlineSuggestionsCore.toString()});`)();
+  const rs = standalone('哈基米', polyFixture, COLLOQUIAL_SYNONYMS, 5);
+  assert.equal(rs?.items.length, 5);
+  assert.ok(rs.items.some((s) => s.name === '墨镜凝视'));
+  assert.equal(standalone('daily standup', polyFixture, COLLOQUIAL_SYNONYMS, 5), null);
+});

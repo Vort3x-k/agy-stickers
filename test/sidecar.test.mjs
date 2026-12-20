@@ -98,7 +98,7 @@ test('filterChatPages strictly keeps loopback Antigravity chat pages and rejects
 test('SidecarController enforces token & bound origin allowlist and serves list, prefs, media, media-batch, and pin', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sidecar-http-'));
   const store = new StickerStore(tmpDir);
-  const added = store.addSticker({ buffer: TINY_PNG, name: '侧车猫', category: '开心大笑', keywords: 'haha' });
+  const added = store.addSticker({ buffer: TINY_PNG, name: '侧车猫', category: '开心大笑', keywords: 'haha', lore: 'sidecar lore check' });
   const stk = added.sticker;
 
   const ctrl = new SidecarController({ dataDir: tmpDir, allowedOrigins: ['http://127.0.0.1:4100'] });
@@ -138,6 +138,7 @@ test('SidecarController enforces token & bound origin allowlist and serves list,
     const list = await listRes.json();
     assert.equal(list.length, 1);
     assert.equal(list[0].name, '侧车猫');
+    assert.equal(list[0].lore, 'sidecar lore check');
 
     const mediaRes = await fetch(`${baseUrl}/api/media?hash=${stk.hash}&ext=${stk.ext}`, { headers: authHeaders });
     assert.equal(mediaRes.status, 200);
