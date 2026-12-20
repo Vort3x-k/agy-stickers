@@ -36,6 +36,7 @@ import {
   updateUsageState,
 } from '../core/usage.mjs';
 import { buildContactSheet, encodeFrameToPng, inspectImage } from '../core/media.mjs';
+import { analyzeStickerSheetBuffer, splitStickerSheetBuffer } from '../core/splitter.mjs';
 import {
   buildDedupIndexFromStore,
   exportStickerPack,
@@ -298,6 +299,26 @@ export const TOOLS = [
   makeTool('ui_byok_env', 'Inspect allowlisted standard Vision API env vars in memory (names only).', {}, [], APP_ONLY),
   makeTool('ui_byok_models', 'Fetch live multimodal vision model IDs via GET /models.', BYOK_BASE_PROPS, ['provider'], APP_ONLY),
   makeTool('ui_byok_tag', 'Run one contact-sheet batch via external vision API (zero-disk keys; fast=16/batch or precision=8/batch HD).', { ...BYOK_BASE_PROPS, model: P_STR(), lang: P_STR(), mode: P_STR(), batchSize: P_INT(), contextHint: P_STR() }, ['provider'], APP_ONLY),
+  makeTool('ui_analyze_sheet', 'Analyze a static image (by sticker id or base64 data) for high-confidence sticker-sheet grid lines.', { id: P_STR(), data: P_STR(), filename: P_STR() }, [], APP_ONLY),
+  makeTool(
+    'ui_split_sheet',
+    'Slice a static sticker sheet into individual PNG stickers and import them with 4-stage dedup.',
+    {
+      id: P_STR(),
+      data: P_STR(),
+      filename: P_STR(),
+      rows: P_INT(),
+      cols: P_INT(),
+      colCuts: { type: 'array', items: P_INT() },
+      rowCuts: { type: 'array', items: P_INT() },
+      marginPct: { type: 'number' },
+      trimMargins: P_BOOL(),
+      skipEmpty: P_BOOL(),
+      deleteOriginal: P_BOOL(),
+    },
+    ['rows', 'cols'],
+    APP_ONLY,
+  ),
 ];
 
 const jsonRes = (out, pretty = false) => ({
@@ -876,6 +897,107 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         return jsonRes({
           added: batchRes.added.length,
           duplicates: duplicates + batchRes.duplicates.length,
+          errors: [...errors, ...batchRes.errors],
+          stats: store.stats(),
+        });
+      }
+
+      case 'ui_analyze_sheet': {
+        let buf = null;
+        let previewDataUrl = '';
+        let filename = String(args.filename || 'sheet').trim() || 'sheet';
+        let stickerId = '';
+        if (args.id) {
+          let rec = store.getById(args.id) || store.getByName(args.id);
+          if (!rec) {
+            store.readIndex({ fresh: true });
+            rec = store.getById(args.id) || store.getByName(args.id);
+          }
+          if (!rec) throw new Error('Sticker not found');
+          buf = store.readMediaBytes(rec);
+          previewDataUrl = store.readMediaDataUrl(rec);
+          filename = rec.name;
+          stickerId = rec.id;
+        } else if (args.data) {
+          buf = decodeBase64Limited(args.data, MAX_IMAGE_BYTES);
+        } else {
+          throw new Error('Provide sticker id or image data');
+        }
+        const analysis = analyzeStickerSheetBuffer(buf);
+        return okRes({
+          id: stickerId || undefined,
+          filename,
+          previewDataUrl: previewDataUrl || undefined,
+          ...analysis,
+        });
+      }
+
+      case 'ui_split_sheet': {
+        let buf = null;
+        let origRec = null;
+        let baseName = 'sticker';
+        if (args.id) {
+          origRec = store.getById(args.id) || store.getByName(args.id);
+          if (!origRec) {
+            store.readIndex({ fresh: true });
+            origRec = store.getById(args.id) || store.getByName(args.id);
+          }
+          if (!origRec) throw new Error('Sticker not found');
+          buf = store.readMediaBytes(origRec);
+          baseName = String(origRec.name || 'sticker').slice(0, 18) || 'sticker';
+        } else if (args.data) {
+          buf = decodeBase64Limited(args.data, MAX_IMAGE_BYTES);
+          baseName = path.parse(String(args.filename || 'sheet')).name.slice(0, 18) || 'sheet';
+        } else {
+          throw new Error('Provide sticker id or image data');
+        }
+
+        const sliced = splitStickerSheetBuffer(buf, {
+          rows: args.rows,
+          cols: args.cols,
+          colCuts: Array.isArray(args.colCuts) ? args.colCuts : null,
+          rowCuts: Array.isArray(args.rowCuts) ? args.rowCuts : null,
+          marginPct: Number(args.marginPct) || 0,
+          trimMargins: args.trimMargins !== false,
+          skipEmpty: args.skipEmpty !== false,
+        });
+
+        const dedup = buildDedupIndexFromStore(store, { includePerceptual: true });
+        const staged = [];
+        let duplicates = 0;
+        const errors = [];
+        for (const cell of sliced.cells) {
+          try {
+            const name = `${baseName}_${cell.row + 1}_${cell.col + 1}`;
+            const res = stageStickerCandidate(dedup, cell.buffer, {
+              dedupePerceptual: true,
+              name,
+              category: '日常反应',
+              keywords: '',
+              annotated: false,
+              pendingTag: true,
+            });
+            if (res.status === 'ok') staged.push(res.entry);
+            else if (res.status === 'exact_dup' || res.status === 'perceptual_dup') duplicates++;
+            else errors.push(`${name}: ${res.status}`);
+          } catch (err) {
+            errors.push(`${baseName}_${cell.row + 1}_${cell.col + 1}: ${err.message}`);
+          }
+        }
+        const batchRes = store.addStickersBatch(staged);
+        let deletedOriginal = false;
+        if (args.deleteOriginal === true && origRec && batchRes.added.length > 0) {
+          try {
+            store.deleteSticker(origRec.id);
+            deletedOriginal = true;
+          } catch {}
+        }
+        return jsonRes({
+          added: batchRes.added.length,
+          duplicates: duplicates + batchRes.duplicates.length,
+          skippedEmpty: sliced.skippedEmpty,
+          totalSliced: sliced.cells.length,
+          deletedOriginal,
           errors: [...errors, ...batchRes.errors],
           stats: store.stats(),
         });

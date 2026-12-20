@@ -25,6 +25,7 @@ import {
 } from './state.js';
 import { createMediaLoader } from './media-loader.js';
 import { createByokDrawer } from './byok-drawer.js';
+import { createSplitModal } from './split-modal.js';
 import { MEDIA_EXT_RE, createDropUploader, resolveDroppedFiles, snapshotDropSources } from './drop-upload.js';
 
 const app = new App({ name: 'AGY Stickers Studio', version: STUDIO_VERSION }, {});
@@ -52,7 +53,7 @@ function schedulePendingLiveSync() {
   pendingSyncTimer = null;
   if (!(state.stats.pendingTag > 0)) return;
   pendingSyncTimer = setTimeout(async () => {
-    if (!document.hidden && !state.apiRunning && $('drawer').classList.contains('hidden')) {
+    if (!document.hidden && !state.apiRunning && $('drawer').classList.contains('hidden') && !splitModal.isOpen()) {
       try { await refreshLibrary({ silent: true }); } catch {}
     }
     if (state.stats.pendingTag > 0) schedulePendingLiveSync();
@@ -101,7 +102,17 @@ async function refreshLibrary({ silent = false } = {}) {
 }
 
 const byokDrawer = createByokDrawer({ callTool, refreshLibrary, closeMenus });
-const dropUploader = createDropUploader({ callTool, refreshLibrary });
+let dropUploader = null;
+const splitModal = createSplitModal({
+  callTool,
+  refreshLibrary,
+  uploadSingleOriginal: (file, dataUrl) => dropUploader.uploadSingleOriginal(file, dataUrl),
+});
+dropUploader = createDropUploader({
+  callTool,
+  refreshLibrary,
+  onSheetsDetected: (items) => splitModal.openUploadQueue(items),
+});
 
 function clearAutoTagCopyState() {
   clearTimeout(state.autoTagPulseTimer);
@@ -157,6 +168,7 @@ function applyStaticLocaleText() {
   for (const b of $('cooldownLevelPicker').querySelectorAll('.menu-opt')) b.textContent = L.cooldownLevels[b.dataset.cooldown] || b.dataset.cooldown;
   for (const b of $('aiPolicyGroup').querySelectorAll('.policy-btn')) b.textContent = L.aiPolicies[b.dataset.policy] || b.dataset.policy;
   for (const b of $('clickModeGroup').querySelectorAll('.seg-btn')) b.textContent = L.clickModes[b.dataset.mode] || b.dataset.mode;
+  if (splitModal.isOpen()) splitModal.renderModal();
 
   syncTagModeUi();
   $('btnApiRun').textContent = state.apiRunning
@@ -622,6 +634,7 @@ function openDrawer(id) {
   stEl.textContent = s.pendingTag ? L.statusPending : s.annotated ? L.statusAnnotated : L.statusAuto;
   stEl.className = s.pendingTag ? 'status-pill warn' : s.annotated ? 'status-pill ok' : 'status-pill';
   $('drawerMeta').textContent = `${s.ext.toUpperCase()}${s.animated ? ` · ${L.metaGif}` : ''}${s.width ? ` · ${s.width}×${s.height}` : ''}`;
+  $('btnDrawerSplit').classList.toggle('hidden', Boolean(s.animated) || s.ext === 'webp');
 
   const img = $('drawerImg');
   img.removeAttribute('src');
@@ -799,6 +812,10 @@ function bindEvents() {
   $('btnEmptyFolder').onclick = () => $('folderInput').click();
   $('btnImportFolder').onclick = () => { closeMenus(); $('folderInput').click(); };
   $('btnImportZip').onclick = () => { closeMenus(); $('zipInput').click(); };
+  $('btnMenuSplitSheet').onclick = () => { closeMenus(); $('splitInput').click(); };
+  $('btnDrawerSplit').onclick = () => {
+    if (state.editingId) splitModal.openForExistingSticker(state.editingId);
+  };
   $('fileInput').onchange = $('folderInput').onchange = (e) => {
     dropUploader.uploadImageFiles(e.target.files);
     e.target.value = '';
@@ -807,6 +824,11 @@ function bindEvents() {
     dropUploader.uploadZipFile(e.target.files?.[0]);
     e.target.value = '';
   };
+  $('splitInput').onchange = (e) => {
+    splitModal.openForLocalFile(e.target.files?.[0]);
+    e.target.value = '';
+  };
+  splitModal.bindSplitEvents();
 
   $('btnOpenByok').onclick = $('btnOpenByokMenu').onclick = byokDrawer.openApiDrawer;
   $('btnApiClose').onclick = $('apiDrawerBackdrop').onclick = byokDrawer.closeApiDrawer;
@@ -993,6 +1015,7 @@ function bindEvents() {
   };
 
   window.addEventListener('keydown', (e) => {
+    if (splitModal.isOpen()) return void (e.key === 'Escape' && $('btnSplitClose').click());
     if (!$('apiDrawer').classList.contains('hidden')) return void (e.key === 'Escape' && byokDrawer.closeApiDrawer());
     if (!$('drawer').classList.contains('hidden')) {
       if (e.key === 'Escape') closeDrawer();

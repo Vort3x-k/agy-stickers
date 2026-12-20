@@ -1,7 +1,10 @@
 import { showToast, t } from './state.js';
 
 export const MEDIA_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
+const STATIC_SHEET_EXT_RE = /\.(png|jpe?g)$/i;
 const MEDIA_OR_ZIP_RE = /\.(png|jpe?g|gif|webp|zip)$/i;
+const MAX_AUTO_PROBE_FILES = 6;
+const MIN_AUTO_PROBE_BYTES = 10 * 1024;
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -9,6 +12,16 @@ function fileToBase64(file) {
     reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
     reader.readAsDataURL(file);
+  });
+}
+
+function probeDataUrlDims(dataUrl) {
+  return new Promise((resolve) => {
+    if (typeof Image !== 'function') return resolve({ width: 999, height: 999 });
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth || 0, height: img.naturalHeight || 0 });
+    img.onerror = () => resolve({ width: 0, height: 0 });
+    img.src = dataUrl;
   });
 }
 
@@ -121,7 +134,21 @@ export async function resolveDroppedFiles(snapshot) {
   return collected;
 }
 
-export function createDropUploader({ callTool, refreshLibrary }) {
+export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected = null }) {
+  async function uploadSingleOriginal(file, cachedDataUrl = '') {
+    const L = t();
+    try {
+      const data = cachedDataUrl || (await fileToBase64(file));
+      const sc = await callTool('ui_upload_files', { files: [{ filename: file.name, data }] });
+      await refreshLibrary();
+      showToast(L.toastImported(sc?.added || 0, sc?.duplicates || 0), 3000);
+      return sc;
+    } catch (err) {
+      showToast(L.toastImportFail(err?.message || String(err)), 3600);
+      return null;
+    }
+  }
+
   async function uploadImageFiles(fileList) {
     const files = Array.from(fileList || []).filter(
       (f) => f && f.size > 0 && (MEDIA_EXT_RE.test(f.name) || (f.type && f.type.startsWith('image/'))),
@@ -129,35 +156,75 @@ export function createDropUploader({ callTool, refreshLibrary }) {
     if (files.length === 0) return { added: 0, duplicates: 0 };
 
     const L = t();
-    showToast(L.toastImporting(files.length), 15000);
+    const detectedSheets = [];
+    const regularFiles = [];
+    const preReadMap = new Map();
+
+    // High-confidence sticker-sheet auto-probe for small static PNG/JPG uploads (never slows down large folder drops!)
+    if (typeof onSheetsDetected === 'function' && files.length <= MAX_AUTO_PROBE_FILES) {
+      for (const f of files) {
+        const isStaticCandidate =
+          f.size >= MIN_AUTO_PROBE_BYTES &&
+          (STATIC_SHEET_EXT_RE.test(f.name) || f.type === 'image/png' || f.type === 'image/jpeg');
+        if (!isStaticCandidate) {
+          regularFiles.push(f);
+          continue;
+        }
+        try {
+          const dataUrl = await fileToBase64(f);
+          preReadMap.set(f, dataUrl);
+          const dims = await probeDataUrlDims(dataUrl);
+          if (dims.width >= 280 && dims.height >= 280) {
+            const analysis = await callTool('ui_analyze_sheet', { data: dataUrl, filename: f.name });
+            if (analysis?.detected) {
+              detectedSheets.push({ file: f, dataUrl, analysis });
+              continue;
+            }
+          }
+        } catch {}
+        regularFiles.push(f);
+      }
+    } else {
+      regularFiles.push(...files);
+    }
+
     let totalAdded = 0;
     let totalDup = 0;
     const failMsgs = [];
-    for (let i = 0; i < files.length; i += 8) {
-      const slice = files.slice(i, i + 8);
-      try {
-        const payload = await Promise.all(slice.map(async (f) => ({ filename: f.name, data: await fileToBase64(f) })));
-        const sc = await callTool('ui_upload_files', { files: payload });
-        if (sc) {
-          totalAdded += sc.added || 0;
-          totalDup += sc.duplicates || 0;
-          if (Array.isArray(sc.errors) && sc.errors.length > 0) failMsgs.push(...sc.errors);
+    if (regularFiles.length > 0) {
+      showToast(L.toastImporting(regularFiles.length), 15000);
+      for (let i = 0; i < regularFiles.length; i += 8) {
+        const slice = regularFiles.slice(i, i + 8);
+        try {
+          const payload = await Promise.all(
+            slice.map(async (f) => ({ filename: f.name, data: preReadMap.get(f) || (await fileToBase64(f)) })),
+          );
+          const sc = await callTool('ui_upload_files', { files: payload });
+          if (sc) {
+            totalAdded += sc.added || 0;
+            totalDup += sc.duplicates || 0;
+            if (Array.isArray(sc.errors) && sc.errors.length > 0) failMsgs.push(...sc.errors);
+          }
+        } catch (err) {
+          failMsgs.push(err?.message || String(err));
         }
-      } catch (err) {
-        failMsgs.push(err?.message || String(err));
+        const done = Math.min(regularFiles.length, i + slice.length);
+        if (regularFiles.length > 8 && done < regularFiles.length) showToast(L.toastImportingProgress(done, regularFiles.length, totalAdded), 15000);
       }
-      const done = Math.min(files.length, i + slice.length);
-      if (files.length > 8 && done < files.length) showToast(L.toastImportingProgress(done, files.length, totalAdded), 15000);
+      await refreshLibrary();
+      if (failMsgs.length > 0 && totalAdded === 0 && totalDup === 0) {
+        showToast(L.toastImportFail(failMsgs[0]), 4200);
+      } else if (failMsgs.length > 0) {
+        showToast(`${L.toastImported(totalAdded, totalDup)} · ${failMsgs.length} failed (${failMsgs[0]})`, 4500);
+      } else {
+        showToast(L.toastImported(totalAdded, totalDup), 3600);
+      }
     }
-    await refreshLibrary();
-    if (failMsgs.length > 0 && totalAdded === 0 && totalDup === 0) {
-      showToast(L.toastImportFail(failMsgs[0]), 4200);
-    } else if (failMsgs.length > 0) {
-      showToast(`${L.toastImported(totalAdded, totalDup)} · ${failMsgs.length} failed (${failMsgs[0]})`, 4500);
-    } else {
-      showToast(L.toastImported(totalAdded, totalDup), 3600);
+
+    if (detectedSheets.length > 0 && typeof onSheetsDetected === 'function') {
+      onSheetsDetected(detectedSheets);
     }
-    return { added: totalAdded, duplicates: totalDup, errors: failMsgs };
+    return { added: totalAdded, duplicates: totalDup, detectedSheets: detectedSheets.length, errors: failMsgs };
   }
 
   async function uploadZipFile(file) {
@@ -173,5 +240,5 @@ export function createDropUploader({ callTool, refreshLibrary }) {
     }
   }
 
-  return { uploadImageFiles, uploadZipFile };
+  return { uploadImageFiles, uploadSingleOriginal, uploadZipFile };
 }
