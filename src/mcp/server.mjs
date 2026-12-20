@@ -292,7 +292,7 @@ export const TOOLS = [
   makeTool('ui_import_zip', 'Import a ZIP pack selected inside Studio.', { data: P_STR() }, ['data'], APP_ONLY),
   makeTool('ui_export_zip', 'Export a portable ZIP pack from Studio.', {}, [], APP_ONLY),
   makeTool('ui_toggle_pin', 'Pin or unpin a favorite sticker in Studio.', { id: P_STR() }, ['id'], APP_ONLY),
-  makeTool('ui_save_prefs', 'Persist Studio preferences (never stores API keys).', { surface: P_STR(), density: P_STR(), clickMode: P_STR(), lang: P_STR(), autoTagGuided: P_BOOL(), aiCooldownLevel: P_STR() }, [], APP_ONLY),
+  makeTool('ui_save_prefs', 'Persist Studio preferences (never stores API keys).', { surface: P_STR(), density: P_STR(), clickMode: P_STR(), lang: P_STR(), autoTagGuided: P_BOOL(), aiCooldownLevel: P_STR(), customAliases: { type: 'object' } }, [], APP_ONLY),
   makeTool('ui_cooldown_reset', 'Reset runtime cooldown for one sticker or all stickers (usage-state.json only).', { id: P_STR(), clearAll: P_BOOL() }, [], APP_ONLY),
   makeTool('ui_load_demo_pack', 'Load 4 bundled original CC0 demo stickers.', { lang: P_STR() }, [], APP_ONLY),
   makeTool('ui_byok_env', 'Inspect allowlisted standard Vision API env vars in memory (names only).', {}, [], APP_ONLY),
@@ -800,6 +800,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
             ...(args.lang ? { lang: args.lang } : {}),
             ...(args.autoTagGuided !== undefined ? { autoTagGuided: Boolean(args.autoTagGuided) } : {}),
             ...(args.aiCooldownLevel ? { aiCooldownLevel: args.aiCooldownLevel } : {}),
+            ...(args.customAliases !== undefined ? { customAliases: args.customAliases } : {}),
           }),
         });
 

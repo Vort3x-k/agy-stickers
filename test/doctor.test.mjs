@@ -121,6 +121,8 @@ test('Desktop IPC bridge rejects remote origins, subframes, and missing senders 
     assert.equal(list.length, 1);
     assert.equal(list[0].name, 'red_ok');
     assert.equal(list[0].lore, 'bridge lore check');
+    const prefsOut = toHost(handlers.get('agy-stickers:prefs')(trustedEvt));
+    assert.deepEqual(prefsOut.customAliases, {});
 
     const dataUrl = handlers.get('agy-stickers:media')(trustedEvt, { hash: sticker.hash, ext: sticker.ext });
     assert.ok(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png;base64,'));

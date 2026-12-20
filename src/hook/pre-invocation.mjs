@@ -198,18 +198,92 @@ export function buildCorePalette(stickers, maxCount = MAX_PALETTE, options = {})
   return sampleCorePalette(stickers, maxCount, options);
 }
 
-function extractIntentQuery(text, { allowShortFallback = true } = {}) {
+const HOOK_ZH_NEG_RE = /(?:不怎么|不是|不要|不太|并非|绝不|并不|并未|还没|没太|不|没|别|勿|非)(?:太|很|真|算|挺|蛮|怎么|那么|这么)?\s*$/;
+const HOOK_EN_NEG_RE = /\b(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint|hardly|barely)(?:\s+(?:really|very|so|too|that|even|at\s+all))?\s+$/i;
+
+function isHookMatchNegated(str, idx) {
+  if (idx <= 0) return false;
+  const before = str.slice(Math.max(0, idx - 24), idx);
+  return Boolean(before && (HOOK_EN_NEG_RE.test(before) || HOOK_ZH_NEG_RE.test(before)));
+}
+
+function extractIntentQuery(text, { allowShortFallback = true, customAliases = null } = {}) {
   const trimmed = String(text || '').trim();
   if (!trimmed || trimmed.length > 260) return '';
   if (hasCodeFenceOrDecl(trimmed)) return '';
 
   const expanded = new Set();
+  let exclusiveMatched = false;
+
+  // Pass 1: Explicit unambiguous pragmatic rules (Comfort / Unhappy / Overwhelmed idiom)
   for (const rule of COLLOQUIAL_SYNONYMS) {
-    if (rule.match.test(trimmed)) {
+    if (!rule.exclusive) continue;
+    if (rule.match.exec(trimmed)) {
+      exclusiveMatched = true;
       for (const kw of rule.expand) expanded.add(kw);
+      break;
     }
   }
+
+  // Pass 2: General colloquial rules (honoring bilingual pre-negation guard)
+  if (!exclusiveMatched) {
+    for (const rule of COLLOQUIAL_SYNONYMS) {
+      if (rule.exclusive) continue;
+      const m = rule.match.exec(trimmed);
+      if (!m) continue;
+      if (!rule.allowNegated && isHookMatchNegated(trimmed, m.index)) continue;
+      for (const kw of rule.expand) expanded.add(kw);
+    }
+
+    // Pass 3: Optional user-defined local `prefs.customAliases` (1D flat or 2D multi-branch interleaved)
+    if (customAliases && typeof customAliases === 'object' && !Array.isArray(customAliases)) {
+      const low = trimmed.toLowerCase();
+      for (const [rawKey, rawVal] of Object.entries(customAliases).slice(0, 64)) {
+        if (!rawKey || !Array.isArray(rawVal) || rawVal.length === 0) continue;
+        const triggers = String(rawKey).split('|').map((t) => t.trim().toLowerCase()).filter(Boolean);
+        let hit = false;
+        for (const trig of triggers) {
+          const isAscii = /^[\x00-\x7f]+$/.test(trig);
+          let idx = -1;
+          if (isAscii) {
+            const esc = trig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const m = new RegExp(`(?<![a-z0-9_])${esc}(?![a-z0-9_])`, 'i').exec(low);
+            if (m) idx = m.index;
+          } else {
+            idx = low.indexOf(trig);
+          }
+          if (idx >= 0 && !isHookMatchNegated(low, idx)) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) continue;
+        if (rawVal.some((v) => Array.isArray(v))) {
+          const branches = rawVal.filter((b) => Array.isArray(b) && b.length > 0).slice(0, 8);
+          const maxDepth = Math.max(0, ...branches.map((b) => b.length));
+          for (let d = 0; d < maxDepth && expanded.size < 8; d++) {
+            for (const br of branches) {
+              if (d < br.length && br[d]) expanded.add(String(br[d]).trim());
+              if (expanded.size >= 8) break;
+            }
+          }
+        } else {
+          for (const term of rawVal.slice(0, 12)) {
+            if (term) expanded.add(String(term).trim());
+          }
+        }
+      }
+    }
+  }
+
   if (expanded.size > 0) return Array.from(expanded).slice(0, 8).join(' ');
+  // Do not fall back to raw negated evaluations in short text
+  if (
+    /^(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint)\s+/i.test(trimmed) ||
+    /^(?:不是|并非)?(?:不怎么|不要|不太|不|没|别|勿|非)(?:好笑|搞笑|开心|高兴|生气|啥意思|意思|好|错|稳|行)/.test(trimmed)
+  ) {
+    return '';
+  }
   return allowShortFallback && trimmed.length >= 2 && trimmed.length <= 24 ? trimmed : '';
 }
 
@@ -606,7 +680,7 @@ export function runHookPayload(payload, options = {}) {
         : MAX_TURN_EXTRAS;
     if (extrasBudget > 0 && userText) {
       const intentQuery =
-        extractIntentQuery(cleanedForIntent, { allowShortFallback: !hasDelta }) ||
+        extractIntentQuery(cleanedForIntent, { allowShortFallback: !hasDelta, customAliases: prefs?.customAliases }) ||
         (tokenHints.length > 0 ? tokenHints.slice(0, 4).join(' ') : '');
       if (intentQuery) {
         const excludeForExtras = new Set([

@@ -11,9 +11,13 @@ import { CATEGORY_MAP } from '../core/i18n.mjs';
  * - Style-isolated Alt+E popover, inline type-to-suggest dock, live host luminance sampling, bilingual EN/ZH UI
  */
 export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '', instanceId = '' } = {}) {
-  const serializedRules = COLLOQUIAL_SYNONYMS.map(
-    (r) => `{ match: ${r.match.toString()}, expand: ${JSON.stringify(r.expand)}${Array.isArray(r.branches) ? `, branches: ${JSON.stringify(r.branches)}` : ''} }`,
-  ).join(',\n      ');
+  const serializedRules = COLLOQUIAL_SYNONYMS.map((r) => {
+    const extras = [];
+    if (r.allowNegated) extras.push('allowNegated: true');
+    if (r.exclusive) extras.push('exclusive: true');
+    if (Array.isArray(r.branches)) extras.push(`branches: ${JSON.stringify(r.branches)}`);
+    return `{ match: ${r.match.toString()}, expand: ${JSON.stringify(r.expand)}${extras.length ? `, ${extras.join(', ')}` : ''} }`;
+  }).join(',\n      ');
   const catEnJson = JSON.stringify(Object.fromEntries(CATEGORY_MAP.map((c) => [c.key, c.en])));
   const isHttp = mode === 'http';
   const inst = String(instanceId || (isHttp ? 'sidecar' : 'ipc'));
@@ -208,6 +212,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     };
 
     let prefLang = 'auto';
+    let customAliases = {};
     const activeLang = () => (prefLang === 'zh' || prefLang === 'en' ? prefLang : String(navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
     const ot = () => OV_TEXT[activeLang()] || OV_TEXT.en;
     const catLabel = (cat) => (activeLang() === 'zh' ? cat : (CAT_EN[cat] || cat));
@@ -376,6 +381,10 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         if (prefs && typeof prefs.lang === 'string') {
           prefLang = prefs.lang === 'zh' || prefs.lang === 'en' ? prefs.lang : 'auto';
         }
+        customAliases =
+          prefs && prefs.customAliases && typeof prefs.customAliases === 'object' && !Array.isArray(prefs.customAliases)
+            ? prefs.customAliases
+            : {};
         syncOverlayLocale();
         if (!Array.isArray(list)) return false;
         for (const s of list) {
@@ -732,7 +741,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       const raw = readEditorText(editor);
       const trimmed = raw.trim();
       if (!trimmed || trimmed === dismissedText) return clearAndPreview();
-      const res = matchInlineSuggestionsCore(raw, stickers, INLINE_RULES, 5);
+      const res = matchInlineSuggestionsCore(raw, stickers, INLINE_RULES, 5, customAliases);
       if (!res) return clearAndPreview();
       draftBarEl?.classList.remove('open');
       suggestEditor = editor;

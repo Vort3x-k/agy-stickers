@@ -41,7 +41,71 @@ const DEFAULT_PREFS = Object.freeze({
   lang: 'auto',
   autoTagGuided: false,
   aiCooldownLevel: 'balanced',
+  customAliases: Object.freeze({}),
 });
+
+export function sanitizeCustomAliases(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  const cleanTerm = (v) =>
+    String(v ?? '')
+      .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 32);
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 64) break;
+    const key = String(k ?? '')
+      .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 48);
+    if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    if (Array.isArray(v)) {
+      if (v.some((item) => Array.isArray(item))) {
+        const branches = [];
+        for (const br of v) {
+          if (branches.length >= 8) break;
+          if (!Array.isArray(br)) continue;
+          const terms = [];
+          for (const t of br) {
+            if (terms.length >= 12) break;
+            const ct = cleanTerm(t);
+            if (ct && !terms.includes(ct)) terms.push(ct);
+          }
+          if (terms.length > 0) branches.push(terms);
+        }
+        if (branches.length > 0) {
+          out[key] = branches;
+          count++;
+        }
+      } else {
+        const terms = [];
+        for (const t of v) {
+          if (terms.length >= 24) break;
+          const ct = cleanTerm(t);
+          if (ct && !terms.includes(ct)) terms.push(ct);
+        }
+        if (terms.length > 0) {
+          out[key] = terms;
+          count++;
+        }
+      }
+    } else if (typeof v === 'string') {
+      const terms = v
+        .split(/[,，、\s]+/)
+        .map(cleanTerm)
+        .filter(Boolean)
+        .slice(0, 24);
+      if (terms.length > 0) {
+        out[key] = Array.from(new Set(terms));
+        count++;
+      }
+    }
+  }
+  return out;
+}
 
 const MIME_BY_EXT = {
   png: 'image/png',
@@ -171,22 +235,29 @@ export class StickerStore {
     return {
       schemaVersion: SCHEMA_VERSION,
       updatedAt: new Date().toISOString(),
-      prefs: { ...DEFAULT_PREFS },
+      prefs: { ...DEFAULT_PREFS, customAliases: {} },
       stickers: [],
     };
   }
 
   getPrefs() {
-    return { ...DEFAULT_PREFS, ...(this.readIndex().prefs || {}) };
+    const rawPrefs = this.readIndex().prefs || {};
+    return {
+      ...DEFAULT_PREFS,
+      ...rawPrefs,
+      customAliases: sanitizeCustomAliases(rawPrefs.customAliases),
+    };
   }
 
   savePrefs(partial = {}) {
     return withFileLockSync(this.lockPath, () => {
       const doc = this.readIndex({ fresh: true });
+      const prevAliases = sanitizeCustomAliases(doc.prefs?.customAliases);
       const next = { ...DEFAULT_PREFS, ...(doc.prefs || {}), ...partial };
       if (partial.lang !== undefined) next.lang = normalizeLang(partial.lang);
       if (partial.autoTagGuided !== undefined) next.autoTagGuided = Boolean(partial.autoTagGuided);
       if (partial.aiCooldownLevel !== undefined) next.aiCooldownLevel = normalizeCooldownLevel(partial.aiCooldownLevel);
+      next.customAliases = partial.customAliases !== undefined ? sanitizeCustomAliases(partial.customAliases) : prevAliases;
       doc.prefs = next;
       this._writeIndex(doc);
       return doc.prefs;

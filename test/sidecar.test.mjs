@@ -140,6 +140,10 @@ test('SidecarController enforces token & bound origin allowlist and serves list,
     assert.equal(list[0].name, '侧车猫');
     assert.equal(list[0].lore, 'sidecar lore check');
 
+    const prefsRes = await fetch(`${baseUrl}/api/prefs`, { headers: authHeaders });
+    assert.equal(prefsRes.status, 200);
+    assert.deepEqual((await prefsRes.json()).customAliases, {});
+
     const mediaRes = await fetch(`${baseUrl}/api/media?hash=${stk.hash}&ext=${stk.ext}`, { headers: authHeaders });
     assert.equal(mediaRes.status, 200);
     assert.match((await mediaRes.json()).url, /^data:image\/png;base64,/);

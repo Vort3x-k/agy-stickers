@@ -138,7 +138,14 @@ export class SidecarController {
         pinned: Boolean(s.pinned),
         useCount: Number(s.useCount || 0),
       }));
-      const prefs = doc && typeof doc.prefs === 'object' && doc.prefs ? doc.prefs : {};
+      const rawPrefs = doc && typeof doc.prefs === 'object' && doc.prefs ? doc.prefs : {};
+      const prefs = {
+        ...rawPrefs,
+        customAliases:
+          rawPrefs.customAliases && typeof rawPrefs.customAliases === 'object' && !Array.isArray(rawPrefs.customAliases)
+            ? rawPrefs.customAliases
+            : {},
+      };
       this._libCache = { mtimeMs: st.mtimeMs, size: st.size, list, prefs, sig: `${st.mtimeMs}:${st.size}` };
       return this._libCache;
     } catch {

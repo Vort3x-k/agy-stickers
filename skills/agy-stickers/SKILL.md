@@ -16,7 +16,7 @@ metadata:
 ### Mode A · Built-in Zero-Key 4×4 Filmstrip Vision (Recommended Default)
 Use Antigravity's built-in vision with zero external API keys:
 - **Quota & Model Tier Guide**:
-  1. **Model tier**: Use a lightweight `Low` vision tier (e.g., `Hydrogen (Low)` or equivalent) for lowest quota and fastest speed; for ultra-hard niche faces, switch to a **flagship vision tier at `Low` reasoning** — avoid raising a lightweight tier to `Medium`/`High` (doubles thinking tokens without expanding face memory).
+  1. **Model tier**: Use a lightweight `Low` vision tier for lowest quota and fastest speed; for ultra-hard niche faces, switch to a **flagship vision tier at `Low` reasoning** — avoid raising a lightweight tier to `Medium`/`High` (doubles thinking tokens without expanding face memory).
   2. **Fresh chat & small chunks**: Start in a fresh chat; for libraries >48 memes, split into 2–3 sheet chunks via fresh lightweight subagents so earlier PNGs do not snowball in history.
   3. **Fast (`mode="fast"`) vs. Precision (`mode="precision"`)**:
      - **Fast (default for pets / daily / pure emotions)**: Strictly **0 zooms, 0 `search_web`, 1-shot pure vision** on the 400px Hero contact sheet.

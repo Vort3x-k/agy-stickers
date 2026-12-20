@@ -296,16 +296,19 @@ test('matchInlineSuggestionsCore stays 100% self-contained with zero closure dep
   const fn = vm.runInNewContext(`(${matchInlineSuggestionsCore.toString()})`, {});
   const stickers = [
     { id: '1', name: '白狗问号', category: '疑惑思考', keywords: '为什么 问号 疑惑 why', lore: '', _nameL: '白狗问号', _catL: '疑惑思考 confused', _kwL: '为什么 问号 疑惑 why', _loreL: '', _hay: '白狗问号 疑惑思考 confused 为什么 问号 疑惑 why', _boost: 10 },
-    { id: '2', name: '墨镜凝视', category: '无语吐槽', keywords: '凝视', lore: '老吴名场面', _nameL: '墨镜凝视', _catL: '无语吐槽 speechless', _kwL: '凝视', _loreL: '老吴名场面', _hay: '墨镜凝视 无语吐槽 speechless 凝视 老吴名场面', _boost: 4 },
+    { id: '2', name: '墨镜凝视', category: '无语吐槽', keywords: '凝视', lore: '反讽名场面', _nameL: '墨镜凝视', _catL: '无语吐槽 speechless', _kwL: '凝视', _loreL: '反讽名场面', _hay: '墨镜凝视 无语吐槽 speechless 凝视 反讽名场面', _boost: 4 },
   ];
   const res = fn('为什么会这样', stickers, COLLOQUIAL_SYNONYMS, 5);
   assert.ok(res && res.items.length === 1 && res.items[0].name === '白狗问号');
-  const loreRes = fn('哈基米', stickers, COLLOQUIAL_SYNONYMS, 5);
-  assert.ok(loreRes && loreRes.items.length === 1 && loreRes.items[0].name === '墨镜凝视');
-  // Overlay kernel serializes branches & precomputes _loreL cleanly
+  const loreRes = fn('alpha_slang', stickers, COLLOQUIAL_SYNONYMS, 5, { alpha_slang: [['反讽'], ['问号']] });
+  assert.ok(loreRes && loreRes.items.length === 2 && loreRes.items.some((s) => s.name === '墨镜凝视'));
+  assert.equal(fn('not nice', stickers, COLLOQUIAL_SYNONYMS, 5), null);
+  // Overlay kernel serializes allowNegated/exclusive flags, reads prefs.customAliases, and precomputes _loreL cleanly
   const kernelSrc = buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:41234', token: 'tok', instanceId: 'inst' });
   assert.doesNotThrow(() => new vm.Script(kernelSrc));
-  assert.match(kernelSrc, /branches:\s*\[\[/);
+  assert.match(kernelSrc, /allowNegated:\s*true/);
+  assert.match(kernelSrc, /exclusive:\s*true/);
+  assert.match(kernelSrc, /customAliases/);
   assert.match(kernelSrc, /s\._loreL\s*=/);
 });
 
