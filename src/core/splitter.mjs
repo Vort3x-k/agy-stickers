@@ -173,6 +173,7 @@ function measureCellStats(work, bg, x0, x1, y0, y1) {
   let edgeCnt = 0;
   let sumL = 0;
   let sumL2 = 0;
+  const colorBuckets = new Map();
   const sigR = new Float64Array(16);
   const sigG = new Float64Array(16);
   const sigB = new Float64Array(16);
@@ -191,6 +192,8 @@ function measureCellStats(work, bg, x0, x1, y0, y1) {
       const lum = a < 20 ? 255 : 0.299 * r + 0.587 * g + 0.114 * b;
       sumL += lum;
       sumL2 += lum * lum;
+      const bKey = a < 20 ? -1 : ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+      colorBuckets.set(bKey, (colorBuckets.get(bKey) || 0) + 1);
 
       const bx = Math.min(3, Math.floor(((x - x0) * 4) / cw));
       const bi = by * 4 + bx;
@@ -222,6 +225,11 @@ function measureCellStats(work, bg, x0, x1, y0, y1) {
   const edgeEnergy = edgeCnt > 0 ? edgeSum / edgeCnt : 0;
   const meanL = total > 0 ? sumL / total : 0;
   const lumaStd = Math.sqrt(Math.max(0, (total > 0 ? sumL2 / total : 0) - meanL * meanL));
+  let maxBucket = 0;
+  for (const c of colorBuckets.values()) {
+    if (c > maxBucket) maxBucket = c;
+  }
+  const modalRatio = total > 0 ? maxBucket / total : 1;
   const bboxW = fgCount > 0 ? (maxFx - minFx + 1) / cw : 0;
   const bboxH = fgCount > 0 ? (maxFy - minFy + 1) / ch : 0;
 
@@ -257,7 +265,7 @@ function measureCellStats(work, bg, x0, x1, y0, y1) {
     sig[i * 3 + 1] = sigG[i] / c;
     sig[i * 3 + 2] = sigB[i] / c;
   }
-  return { fgRatio, edgeEnergy, lumaStd, bboxW, bboxH, sig };
+  return { fgRatio, edgeEnergy, lumaStd, modalRatio, bboxW, bboxH, sig };
 }
 
 function meanCellPairwiseMad(sigs) {
@@ -324,15 +332,217 @@ function findValleyCut(occ, lo, hi, ideal, maxLow = 0.025) {
 }
 
 /**
- * Method A: High-confidence gutter/valley projection on uniform solid or transparent sticker sheets.
+ * Check whether an axis interval [a, b) still conceals a clean full-span zero-foreground gutter inside its middle region
+ * (catching under-split grids like merging 2 panels of a 2x3 comic into one wide column of a bogus 2x2).
  */
-function detectByGutterProjection(frame, work, bg) {
-  if (bg.kind === 'none') return null;
+function hasInternalCleanSplit(occ, a, b) {
+  const span = b - a;
+  if (span < 28) return false;
+  const margin = Math.max(8, Math.floor(span * 0.2));
+  const lo = a + margin;
+  const hi = b - margin;
+  if (hi <= lo + 2) return false;
+
+  let runStart = -1;
+  for (let i = lo; i <= hi + 1; i++) {
+    const isZero = i <= hi && occ[i] <= 0.004;
+    if (isZero) {
+      if (runStart < 0) runStart = i;
+    } else if (runStart >= 0) {
+      const runEnd = i - 1;
+      if (runEnd - runStart + 1 >= 3) {
+        let leftPk = 0;
+        let leftThick = 0;
+        for (let k = a; k < runStart; k++) {
+          if (occ[k] > leftPk) leftPk = occ[k];
+          if (occ[k] >= 0.05) leftThick++;
+        }
+        let rightPk = 0;
+        let rightThick = 0;
+        for (let k = runEnd + 1; k < b; k++) {
+          if (occ[k] > rightPk) rightPk = occ[k];
+          if (occ[k] >= 0.05) rightThick++;
+        }
+        // Only reject when BOTH halves carry substantial panel thickness (>=22% of cell span),
+        // so caption labels sitting below an image inside the same cell are never mistaken for an unsplit row.
+        if (leftPk >= 0.14 && rightPk >= 0.14 && leftThick >= span * 0.22 && rightThick >= span * 0.22) {
+          return true;
+        }
+      }
+      runStart = -1;
+    }
+  }
+  return false;
+}
+
+/**
+ * Extract all clean full-span zero/near-zero gutter centers inside [lo, hi) bounded by strong foreground bands.
+ */
+function extractCleanValleys(occ, lo, hi) {
+  const valleys = [];
+  let runStart = -1;
+  const edgePad = Math.max(8, Math.floor((hi - lo) * 0.08));
+  const start = lo + edgePad;
+  const end = hi - edgePad;
+  if (end <= start + 4) return valleys;
+
+  for (let i = start; i <= end + 1; i++) {
+    const isLow = i <= end && occ[i] <= 0.006;
+    if (isLow) {
+      if (runStart < 0) runStart = i;
+    } else if (runStart >= 0) {
+      const runEnd = i - 1;
+      const width = runEnd - runStart + 1;
+      if (width >= 3) {
+        const center = Math.round((runStart + runEnd) / 2);
+        let mn = 1;
+        for (let k = runStart; k <= runEnd; k++) if (occ[k] < mn) mn = occ[k];
+        valleys.push({ pos: center, occ: mn, valleyWidth: width });
+      }
+      runStart = -1;
+    }
+  }
+  return valleys;
+}
+
+/**
+ * Evaluate a single candidate (colCuts, rowCuts) on work projection arrays for Method A.
+ */
+function evaluateGutterCandidate(frame, work, bg, occX, occY, colCuts, rowCuts, maxCutOcc, meanCutOcc, minValleyW, maxReg = 1.4) {
+  const { sx, sy } = work;
+  const cols = colCuts.length - 1;
+  const rows = rowCuts.length - 1;
+  if (rows < 2 || cols < 2 || rows > MAX_AUTO_GRID || cols > MAX_AUTO_GRID) return null;
+  if (maxCutOcc > 0.032 || meanCutOcc > 0.014) return null;
+  if (minValleyW < 2 && maxCutOcc > 0.008) return null;
+
+  let minSpanW = Infinity;
+  let maxSpanW = 0;
+  for (let c = 0; c < cols; c++) {
+    const s = colCuts[c + 1] - colCuts[c];
+    if (s < minSpanW) minSpanW = s;
+    if (s > maxSpanW) maxSpanW = s;
+    if (hasInternalCleanSplit(occX, colCuts[c], colCuts[c + 1])) return null;
+  }
+  let minSpanH = Infinity;
+  let maxSpanH = 0;
+  for (let r = 0; r < rows; r++) {
+    const s = rowCuts[r + 1] - rowCuts[r];
+    if (s < minSpanH) minSpanH = s;
+    if (s > maxSpanH) maxSpanH = s;
+    if (hasInternalCleanSplit(occY, rowCuts[r], rowCuts[r + 1])) return null;
+  }
+  if (minSpanW <= 0 || minSpanH <= 0) return null;
+  if (minSpanW * sx < MIN_AUTO_CELL_PX || minSpanH * sy < MIN_AUTO_CELL_PX) return null;
+  const regW = maxSpanW / minSpanW;
+  const regH = maxSpanH / minSpanH;
+  if (regW > maxReg || regH > maxReg) return null;
+
+  const estAspect = ((colCuts[cols] - colCuts[0]) * sx / cols) / ((rowCuts[rows] - rowCuts[0]) * sy / rows);
+  if (estAspect < 0.45 || estAspect > 2.25) return null;
+
+  // Verify interior occupancy contrast in every row & col band (blocks single-object split!)
+  let bandPeakOk = true;
+  let bandMeanSum = 0;
+  for (let c = 0; c < cols; c++) {
+    let pk = 0;
+    let sm = 0;
+    const a = colCuts[c];
+    const b = colCuts[c + 1];
+    for (let x = a; x < b; x++) {
+      if (occX[x] > pk) pk = occX[x];
+      sm += occX[x];
+    }
+    if (pk < 0.14) bandPeakOk = false;
+    bandMeanSum += sm / Math.max(1, b - a);
+  }
+  for (let r = 0; r < rows; r++) {
+    let pk = 0;
+    let sm = 0;
+    const a = rowCuts[r];
+    const b = rowCuts[r + 1];
+    for (let y = a; y < b; y++) {
+      if (occY[y] > pk) pk = occY[y];
+      sm += occY[y];
+    }
+    if (pk < 0.14) bandPeakOk = false;
+    bandMeanSum += sm / Math.max(1, b - a);
+  }
+  if (!bandPeakOk) return null;
+  const meanBandOcc = bandMeanSum / (rows + cols);
+  const contrastRatio = meanBandOcc / (meanCutOcc + 0.004);
+  if (contrastRatio < 6.5) return null;
+
+  // Per-cell content & diversity verification
+  let populated = 0;
+  const sigs = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const st = measureCellStats(work, bg, colCuts[c], colCuts[c + 1], rowCuts[r], rowCuts[r + 1]);
+      if (
+        st.fgRatio >= 0.045 &&
+        st.fgRatio <= 0.95 &&
+        st.edgeEnergy >= 4.2 &&
+        st.bboxW >= 0.22 &&
+        st.bboxH >= 0.22
+      ) {
+        populated++;
+        sigs.push(st.sig);
+      }
+    }
+  }
+  const totalCells = rows * cols;
+  const populatedRatio = populated / totalCells;
+  if (populated < 4 || populatedRatio < 0.75) return null;
+
+  // Reject repetitive patterns / symmetric decorative frames / checkerboard tiles (low inter-cell diversity)
+  const cellDiv = meanCellPairwiseMad(sigs);
+  if (cellDiv < 7.5) return null;
+
+  const cleanScore = clamp(1 - maxCutOcc / 0.035, 0, 1) * 0.6 + clamp(1 - meanCutOcc / 0.016, 0, 1) * 0.4;
+  const regScore = clamp(1 - (Math.max(regW, regH) - 1) / (maxReg - 0.95), 0, 1);
+  const aspectDist = Math.abs(Math.log(estAspect));
+  const aspectScore = clamp(1 - aspectDist / 0.85, 0, 1);
+  const contrastScore = clamp((contrastRatio - 5) / 18, 0, 1);
+  const confidence = clamp(
+    0.38 * cleanScore + 0.24 * populatedRatio + 0.16 * regScore + 0.12 * contrastScore + 0.1 * aspectScore,
+    0,
+    0.99,
+  );
+  if (confidence < 0.72) return null;
+
+  const selectionScore = confidence + Math.min(0.18, Math.log2(totalCells) * 0.045) + (minValleyW >= 3 ? 0.02 : 0);
+  const origColCuts = colCuts.map((x, idx) =>
+    idx === 0 ? Math.max(0, Math.round(x * sx)) : idx === cols ? Math.min(frame.width, Math.round(x * sx)) : Math.round(x * sx),
+  );
+  const origRowCuts = rowCuts.map((y, idx) =>
+    idx === 0 ? Math.max(0, Math.round(y * sy)) : idx === rows ? Math.min(frame.height, Math.round(y * sy)) : Math.round(y * sy),
+  );
+  return {
+    detected: true,
+    method: 'gutter',
+    confidence: Number(confidence.toFixed(3)),
+    selectionScore,
+    rows,
+    cols,
+    colCuts: origColCuts,
+    rowCuts: origRowCuts,
+    nonEmptyCount: populated,
+    totalCells,
+  };
+}
+
+/**
+ * Run Method A gutter projection within vertical slice [yStart, yEnd).
+ */
+function runGutterProjectionInRange(frame, work, bg, yStart, yEnd) {
   const { width: w, height: h, data, sx, sy } = work;
+  const sliceH = yEnd - yStart;
+  if (sliceH < 32) return null;
 
   const occX = new Float32Array(w);
   const occY = new Float32Array(h);
-  for (let y = 0; y < h; y++) {
+  for (let y = yStart; y < yEnd; y++) {
     const row = y * w;
     let rowFg = 0;
     for (let x = 0; x < w; x++) {
@@ -343,7 +553,7 @@ function detectByGutterProjection(frame, work, bg) {
     }
     occY[y] = rowFg / w;
   }
-  for (let x = 0; x < w; x++) occX[x] /= h;
+  for (let x = 0; x < w; x++) occX[x] /= sliceH;
 
   // Locate tight content bounding box (strips white/transparent outer margins!)
   const trimThresh = 0.015;
@@ -351,9 +561,9 @@ function detectByGutterProjection(frame, work, bg) {
   while (x0 < w - 1 && occX[x0] < trimThresh) x0++;
   let x1 = w - 1;
   while (x1 > x0 && occX[x1] < trimThresh) x1--;
-  let y0 = 0;
-  while (y0 < h - 1 && occY[y0] < trimThresh) y0++;
-  let y1 = h - 1;
+  let y0 = yStart;
+  while (y0 < yEnd - 1 && occY[y0] < trimThresh) y0++;
+  let y1 = yEnd - 1;
   while (y1 > y0 && occY[y1] < trimThresh) y1--;
 
   const cw = x1 - x0 + 1;
@@ -364,11 +574,11 @@ function detectByGutterProjection(frame, work, bg) {
 
   // Pad outer content bounds slightly into margin so edge stickers aren't clipped
   const padX = Math.min(Math.floor(cw * 0.025), x0, w - 1 - x1);
-  const padY = Math.min(Math.floor(ch * 0.025), y0, h - 1 - y1);
+  const padY = Math.min(Math.floor(ch * 0.025), y0 - yStart, yEnd - 1 - y1);
   const bx0 = Math.max(0, x0 - padX);
   const bx1 = Math.min(w, x1 + 1 + padX);
-  const by0 = Math.max(0, y0 - padY);
-  const by1 = Math.min(h, y1 + 1 + padY);
+  const by0 = Math.max(yStart, y0 - padY);
+  const by1 = Math.min(yEnd, y1 + 1 + padY);
   const bw = bx1 - bx0;
   const bh = by1 - by0;
 
@@ -417,128 +627,74 @@ function detectByGutterProjection(frame, work, bg) {
       rowCuts.push(by1);
 
       const meanCutOcc = cutCount > 0 ? sumCutOcc / cutCount : 1;
-      if (maxCutOcc > 0.032 || meanCutOcc > 0.014) continue;
-      // Require either visible gutter width (>= 2 work px) or near-zero clean separation
-      if (minValleyW < 2 && maxCutOcc > 0.008) continue;
-
-      // Verify cell span regularity
-      let minSpanW = Infinity;
-      let maxSpanW = 0;
-      for (let c = 0; c < cols; c++) {
-        const s = colCuts[c + 1] - colCuts[c];
-        if (s < minSpanW) minSpanW = s;
-        if (s > maxSpanW) maxSpanW = s;
-      }
-      let minSpanH = Infinity;
-      let maxSpanH = 0;
-      for (let r = 0; r < rows; r++) {
-        const s = rowCuts[r + 1] - rowCuts[r];
-        if (s < minSpanH) minSpanH = s;
-        if (s > maxSpanH) maxSpanH = s;
-      }
-      if (minSpanW <= 0 || minSpanH <= 0) continue;
-      if (minSpanW * sx < MIN_AUTO_CELL_PX || minSpanH * sy < MIN_AUTO_CELL_PX) continue;
-      const regW = maxSpanW / minSpanW;
-      const regH = maxSpanH / minSpanH;
-      if (regW > 1.4 || regH > 1.4) continue;
-
-      // Verify interior occupancy contrast in every row & col band (blocks single-object split!)
-      let bandPeakOk = true;
-      let bandMeanSum = 0;
-      for (let c = 0; c < cols; c++) {
-        let pk = 0;
-        let sm = 0;
-        const a = colCuts[c];
-        const b = colCuts[c + 1];
-        for (let x = a; x < b; x++) {
-          if (occX[x] > pk) pk = occX[x];
-          sm += occX[x];
-        }
-        if (pk < 0.14) bandPeakOk = false;
-        bandMeanSum += sm / Math.max(1, b - a);
-      }
-      for (let r = 0; r < rows; r++) {
-        let pk = 0;
-        let sm = 0;
-        const a = rowCuts[r];
-        const b = rowCuts[r + 1];
-        for (let y = a; y < b; y++) {
-          if (occY[y] > pk) pk = occY[y];
-          sm += occY[y];
-        }
-        if (pk < 0.14) bandPeakOk = false;
-        bandMeanSum += sm / Math.max(1, b - a);
-      }
-      if (!bandPeakOk) continue;
-      const meanBandOcc = bandMeanSum / (rows + cols);
-      const contrastRatio = meanBandOcc / (meanCutOcc + 0.004);
-      if (contrastRatio < 6.5) continue;
-
-      // Per-cell content & diversity verification
-      let populated = 0;
-      const sigs = [];
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const st = measureCellStats(work, bg, colCuts[c], colCuts[c + 1], rowCuts[r], rowCuts[r + 1]);
-          if (
-            st.fgRatio >= 0.045 &&
-            st.fgRatio <= 0.95 &&
-            st.edgeEnergy >= 4.2 &&
-            st.bboxW >= 0.22 &&
-            st.bboxH >= 0.22
-          ) {
-            populated++;
-            sigs.push(st.sig);
-          }
-        }
-      }
-      const totalCells = rows * cols;
-      const populatedRatio = populated / totalCells;
-      if (populated < 4 || populatedRatio < 0.75) continue;
-
-      // Reject repetitive patterns / symmetric decorative frames / checkerboard tiles (low inter-cell diversity)
-      const cellDiv = meanCellPairwiseMad(sigs);
-      if (cellDiv < 7.5) continue;
-
-      const cleanScore = clamp(1 - maxCutOcc / 0.035, 0, 1) * 0.6 + clamp(1 - meanCutOcc / 0.016, 0, 1) * 0.4;
-      const regScore = clamp(1 - (Math.max(regW, regH) - 1) / 0.45, 0, 1);
-      const aspectDist = Math.abs(Math.log(estAspect));
-      const aspectScore = clamp(1 - aspectDist / 0.85, 0, 1);
-      const contrastScore = clamp((contrastRatio - 5) / 18, 0, 1);
-      const confidence = clamp(
-        0.38 * cleanScore + 0.24 * populatedRatio + 0.16 * regScore + 0.12 * contrastScore + 0.1 * aspectScore,
-        0,
-        0.99,
-      );
-      if (confidence < 0.72) continue;
-
-      // Model selection: prefer finer clean partition (e.g. 4x4 over 2x2) when cuts are clean and cells are populated
-      const selectionScore = confidence + Math.min(0.18, Math.log2(totalCells) * 0.045) + (minValleyW >= 3 ? 0.02 : 0);
-
-      if (!best || selectionScore > best.selectionScore) {
-        const origColCuts = colCuts.map((x, idx) =>
-          idx === 0 ? Math.max(0, Math.round(x * sx)) : idx === cols ? Math.min(frame.width, Math.round(x * sx)) : Math.round(x * sx),
-        );
-        const origRowCuts = rowCuts.map((y, idx) =>
-          idx === 0 ? Math.max(0, Math.round(y * sy)) : idx === rows ? Math.min(frame.height, Math.round(y * sy)) : Math.round(y * sy),
-        );
-        best = {
-          detected: true,
-          method: 'gutter',
-          confidence: Number(confidence.toFixed(3)),
-          selectionScore,
-          rows,
-          cols,
-          colCuts: origColCuts,
-          rowCuts: origRowCuts,
-          nonEmptyCount: populated,
-          totalCells,
-        };
+      const cand = evaluateGutterCandidate(frame, work, bg, occX, occY, colCuts, rowCuts, maxCutOcc, meanCutOcc, minValleyW, 1.4);
+      if (cand && (!best || cand.selectionScore > best.selectionScore)) {
+        best = cand;
       }
     }
   }
 
+  // Also test exact clean global-valley partition for slightly uneven comic grids (e.g. 2x3 comic where col 1 is wider)
+  const cleanX = extractCleanValleys(occX, bx0, bx1);
+  const cleanY = extractCleanValleys(occY, by0, by1);
+  if (cleanX.length >= 1 && cleanX.length < MAX_AUTO_GRID && cleanY.length >= 1 && cleanY.length < MAX_AUTO_GRID) {
+    const colCuts = [bx0, ...cleanX.map((v) => v.pos), bx1];
+    const rowCuts = [by0, ...cleanY.map((v) => v.pos), by1];
+    const allV = [...cleanX, ...cleanY];
+    const maxCutOcc = Math.max(...allV.map((v) => v.occ));
+    const meanCutOcc = allV.reduce((s, v) => s + v.occ, 0) / allV.length;
+    const minValleyW = Math.min(...allV.map((v) => v.valleyWidth));
+    const cand = evaluateGutterCandidate(frame, work, bg, occX, occY, colCuts, rowCuts, maxCutOcc, meanCutOcc, minValleyW, 1.65);
+    if (cand && (!best || cand.selectionScore > best.selectionScore)) {
+      best = cand;
+    }
+  }
+
   return best;
+}
+
+/**
+ * Method A: High-confidence gutter/valley projection on uniform solid or transparent sticker sheets.
+ * Falls back once to stripping a single narrow top title banner (<=14% height) separated by a clean horizontal gutter.
+ */
+function detectByGutterProjection(frame, work, bg) {
+  if (bg.kind === 'none') return null;
+  const { width: w, height: h, data } = work;
+
+  const fullHit = runGutterProjectionInRange(frame, work, bg, 0, h);
+  if (fullHit) return fullHit;
+
+  // Fallback: check if a narrow single-line header/title sits in the top <=16% separated by a clean horizontal gap
+  const occY = new Float32Array(h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let rf = 0;
+    for (let x = 0; x < w; x++) if (isFgPixel(data, (row + x) << 2, bg)) rf++;
+    occY[y] = rf / w;
+  }
+  const maxHeaderY = Math.min(h - 1, Math.floor(h * 0.16));
+  let seenHeaderInk = false;
+  let lastGapCenter = -1;
+  let runStart = -1;
+  for (let y = 0; y <= maxHeaderY + 1; y++) {
+    const val = y <= maxHeaderY ? occY[y] : 1;
+    if (val >= 0.06 && y <= maxHeaderY) seenHeaderInk = true;
+    const isGap = y <= maxHeaderY && val <= 0.018;
+    if (isGap) {
+      if (runStart < 0) runStart = y;
+    } else if (runStart >= 0) {
+      const runEnd = y - 1;
+      if (seenHeaderInk && runEnd - runStart + 1 >= 3 && runStart >= 6) {
+        lastGapCenter = Math.round((runStart + runEnd) / 2);
+      }
+      runStart = -1;
+    }
+  }
+  if (lastGapCenter > 0 && (h - lastGapCenter) / h >= 0.8) {
+    return runGutterProjectionInRange(frame, work, bg, lastGapCenter, h);
+  }
+
+  return null;
 }
 
 /**
@@ -562,10 +718,14 @@ function detectByEdgeGradientGrid(frame, work, bg) {
   const yStep = Math.max(1, Math.floor(sh / 180));
   const xStep = Math.max(1, Math.floor(sw / 180));
 
+  const wideStep = Math.min(3 * stride, Math.max(2 * stride, Math.round(Math.max(w, h) / 480)));
+
   for (let gx = 1; gx < sw - 1; gx++) {
     const ox = gx * stride;
     const oxL = Math.max(0, ox - stride);
     const oxR = Math.min(w - 1, ox + stride);
+    const oxL3 = Math.max(0, ox - wideStep);
+    const oxR3 = Math.min(w - 1, ox + wideStep);
     let gSum = 0;
     let vSum = 0;
     let jumps = 0;
@@ -578,13 +738,16 @@ function detectByEdgeGradientGrid(frame, work, bg) {
       const p = (row + ox) << 2;
       const pL = (row + oxL) << 2;
       const pR = (row + oxR) << 2;
+      const pL3 = (row + oxL3) << 2;
+      const pR3 = (row + oxR3) << 2;
       const diffLR = (Math.abs(data[pR] - data[pL]) + Math.abs(data[pR + 1] - data[pL + 1]) + Math.abs(data[pR + 2] - data[pL + 2])) / 3;
+      const diffLR3 = (Math.abs(data[pR3] - data[pL3]) + Math.abs(data[pR3 + 1] - data[pL3 + 1]) + Math.abs(data[pR3 + 2] - data[pL3 + 2])) / 3;
       const diffC =
         (Math.abs(data[p] - data[pL]) + Math.abs(data[p + 1] - data[pL + 1]) + Math.abs(data[p + 2] - data[pL + 2]) +
           Math.abs(data[p] - data[pR]) + Math.abs(data[p + 1] - data[pR + 1]) + Math.abs(data[p + 2] - data[pR + 2])) / 6;
-      const gVal = Math.max(diffLR, diffC);
+      const gVal = Math.max(diffLR, diffC, diffLR3 * 0.85);
       gSum += gVal;
-      if (gVal >= 18) jumps++;
+      if (Math.max(diffLR, diffC, diffLR3) >= 18) jumps++;
       if (prevR >= 0) {
         vSum += (Math.abs(data[p] - prevR) + Math.abs(data[p + 1] - prevG) + Math.abs(data[p + 2] - prevB)) / 3;
       }
@@ -602,6 +765,8 @@ function detectByEdgeGradientGrid(frame, work, bg) {
     const oy = gy * stride;
     const oyU = Math.max(0, oy - stride);
     const oyD = Math.min(h - 1, oy + stride);
+    const oyU3 = Math.max(0, oy - wideStep);
+    const oyD3 = Math.min(h - 1, oy + wideStep);
     let gSum = 0;
     let vSum = 0;
     let jumps = 0;
@@ -614,13 +779,16 @@ function detectByEdgeGradientGrid(frame, work, bg) {
       const p = (oy * w + ox) << 2;
       const pU = (oyU * w + ox) << 2;
       const pD = (oyD * w + ox) << 2;
+      const pU3 = (oyU3 * w + ox) << 2;
+      const pD3 = (oyD3 * w + ox) << 2;
       const diffUD = (Math.abs(data[pD] - data[pU]) + Math.abs(data[pD + 1] - data[pU + 1]) + Math.abs(data[pD + 2] - data[pU + 2])) / 3;
+      const diffUD3 = (Math.abs(data[pD3] - data[pU3]) + Math.abs(data[pD3 + 1] - data[pU3 + 1]) + Math.abs(data[pD3 + 2] - data[pU3 + 2])) / 3;
       const diffC =
         (Math.abs(data[p] - data[pU]) + Math.abs(data[p + 1] - data[pU + 1]) + Math.abs(data[p + 2] - data[pU + 2]) +
           Math.abs(data[p] - data[pD]) + Math.abs(data[p + 1] - data[pD + 1]) + Math.abs(data[p + 2] - data[pD + 2])) / 6;
-      const gVal = Math.max(diffUD, diffC);
+      const gVal = Math.max(diffUD, diffC, diffUD3 * 0.85);
       gSum += gVal;
-      if (gVal >= 18) jumps++;
+      if (Math.max(diffUD, diffC, diffUD3) >= 18) jumps++;
       if (prevR >= 0) {
         vSum += (Math.abs(data[p] - prevR) + Math.abs(data[p + 1] - prevG) + Math.abs(data[p + 2] - prevB)) / 3;
       }
@@ -723,17 +891,21 @@ function detectByEdgeGradientGrid(frame, work, bg) {
       if (!allOk) continue;
       rowCuts.push(h);
 
-      // Verify cells contain real varied visual content (reject blank grids, UI tables, checkerboards)
+      // Verify cells contain real varied pictorial content on an INSET inner rect (excludes gridlines & rejects blank tables!)
       let detailedCells = 0;
       const sigs = [];
       for (let r = 0; r < rows; r++) {
         const wy0 = Math.floor(rowCuts[r] / work.sy);
         const wy1 = Math.min(work.height, Math.ceil(rowCuts[r + 1] / work.sy));
+        const cellH = wy1 - wy0;
+        const inY = Math.min(Math.floor(cellH * 0.14), Math.max(4, Math.floor(cellH * 0.08)));
         for (let c = 0; c < cols; c++) {
           const wx0 = Math.floor(colCuts[c] / work.sx);
           const wx1 = Math.min(work.width, Math.ceil(colCuts[c + 1] / work.sx));
-          const st = measureCellStats(work, bg, wx0, wx1, wy0, wy1);
-          if (st.edgeEnergy >= 5.5 && st.lumaStd >= 12.0) {
+          const cellW = wx1 - wx0;
+          const inX = Math.min(Math.floor(cellW * 0.14), Math.max(4, Math.floor(cellW * 0.08)));
+          const st = measureCellStats(work, bg, wx0 + inX, wx1 - inX, wy0 + inY, wy1 - inY);
+          if (st.edgeEnergy >= 5.5 && st.lumaStd >= 12.0 && st.modalRatio <= 0.84) {
             detailedCells++;
             sigs.push(st.sig);
           }
