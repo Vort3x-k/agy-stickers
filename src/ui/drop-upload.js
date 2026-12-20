@@ -3,7 +3,7 @@ import { showToast, t } from './state.js';
 export const MEDIA_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
 const STATIC_SHEET_EXT_RE = /\.(png|jpe?g)$/i;
 const MEDIA_OR_ZIP_RE = /\.(png|jpe?g|gif|webp|zip)$/i;
-const MAX_AUTO_PROBE_FILES = 6;
+const MAX_AUTO_PROBE_FILES = 30;
 const MIN_AUTO_PROBE_BYTES = 10 * 1024;
 
 function fileToBase64(file) {
@@ -160,9 +160,14 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
     const regularFiles = [];
     const preReadMap = new Map();
 
-    // High-confidence sticker-sheet auto-probe for small static PNG/JPG uploads (never slows down large folder drops!)
+    // Batch sticker-sheet / suspected-collage probe (up to 30 static PNG/JPGs; never slows down huge folder dumps).
+    // High-confidence sheets AND uncertain suspected grids/comics are collected into ONE unified batch modal
+    // instead of annoying one-by-one popups!
     if (typeof onSheetsDetected === 'function' && files.length <= MAX_AUTO_PROBE_FILES) {
-      let showedProbeToast = false;
+      const staticFiles = files.filter(
+        (f) => f.size >= MIN_AUTO_PROBE_BYTES && (STATIC_SHEET_EXT_RE.test(f.name) || f.type === 'image/png' || f.type === 'image/jpeg'),
+      );
+      let probedCount = 0;
       for (const f of files) {
         const isStaticCandidate =
           f.size >= MIN_AUTO_PROBE_BYTES &&
@@ -172,10 +177,11 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
           continue;
         }
         try {
-          if (!showedProbeToast) {
-            showToast(L.toastSplitAnalyzing, 4000);
-            showedProbeToast = true;
-          }
+          probedCount++;
+          showToast(
+            staticFiles.length > 1 ? L.toastSplitScanningProgress(probedCount, staticFiles.length) : L.toastSplitAnalyzing,
+            6000,
+          );
           const dataUrl = await fileToBase64(f);
           preReadMap.set(f, dataUrl);
           const dims = await probeDataUrlDims(dataUrl);
@@ -184,7 +190,11 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
           if (is2dCandidate || isStripCandidate) {
             const analysis = await callTool('ui_analyze_sheet', { data: dataUrl, filename: f.name });
             if (analysis?.detected) {
-              detectedSheets.push({ file: f, dataUrl, analysis });
+              detectedSheets.push({ file: f, dataUrl, analysis, tier: 'high' });
+              continue;
+            }
+            if (analysis?.manualSuggestion) {
+              detectedSheets.push({ file: f, dataUrl, analysis, tier: 'uncertain' });
               continue;
             }
           }

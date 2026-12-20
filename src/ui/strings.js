@@ -153,7 +153,35 @@ export const UI_STRINGS = {
     btnSplitConfirm: (n) => `Split into ${n} Stickers`,
     splitRunning: 'Splitting…',
     toastSplitAnalyzing: 'Checking sticker grid lines…',
+    toastSplitScanningProgress: (done, total) => `Scanning possible grids (${done}/${total})…`,
     toastSplitDone: (a, d, e) => `✓ Split & imported ${a} sticker${a === 1 ? '' : 's'}${d ? ` (${d} duplicate skipped)` : ''}${e ? ` · ${e} empty skipped` : ''}${a > 0 ? ' — ready for Auto-Tag above!' : ''}`,
+    splitBatchTitle: 'Suspected Multi-Image Sheets',
+    splitBatchBadge: (n) => `${n} item${n === 1 ? '' : 's'}`,
+    splitBatchHint: 'Detected possible sticker sheets or multi-panel comics below. Checked items will be split into individual untagged stickers; unchecked items stay intact as 1 image.',
+    splitBatchBtnHigh: 'High-Confidence Only',
+    splitBatchBtnAll: 'Select All',
+    splitBatchBtnNone: 'Keep All Original',
+    splitBatchGroupHigh: 'High-Confidence Sticker Sheets',
+    splitBatchGroupHighSub: 'Pre-selected to split',
+    splitBatchGroupUncertain: 'Suspected Collage / Multi-Panel Comic',
+    splitBatchGroupUncertainSub: 'Unchecked by default (keep intact unless checked)',
+    splitBatchCardSplit: (r, c, n) => `Split ${r}×${c} (~${n})`,
+    splitBatchCardKeep: (r, c) => `Keep 1 (${r}×${c})`,
+    splitBatchBtnTweak: 'Adjust',
+    splitBatchBackToList: '← Back to List',
+    splitBatchSaveAndBack: 'Save & Back',
+    splitBatchKeepAllBtn: 'Import All as Original',
+    splitBatchConfirmSplitOnly: (sheets, tiles) => `Split ${sheets} Sheet${sheets === 1 ? '' : 's'} (~${tiles} Stickers)`,
+    splitBatchConfirmMixed: (sheets, keep) => `Confirm (Split ${sheets} · Keep ${keep})`,
+    splitBatchConfirmKeepOnly: (keep) => `Import All ${keep} as Original`,
+    splitBatchRunning: (done, total) => `Processing ${done}/${total}…`,
+    toastSplitBatchDone: (splitAdded, origAdded, dups) => {
+      const parts = [];
+      if (splitAdded > 0) parts.push(`split +${splitAdded} (ready to Auto-Tag)`);
+      if (origAdded > 0) parts.push(`kept ${origAdded} original`);
+      if (dups > 0) parts.push(`${dups} duplicate skipped`);
+      return `✓ Batch import done: ${parts.join(' · ') || 'up to date'}`;
+    },
     toastSplitNoGif: 'Animated GIFs cannot be split into static grid tiles',
     toastSplitUnsupported: 'Only static PNG / JPG images can be split into sticker tiles',
     toastSplitFail: (m) => `Split failed: ${m}`,
@@ -385,7 +413,35 @@ export const UI_STRINGS = {
     btnSplitConfirm: (n) => `一键拆成 ${n} 张导入`,
     splitRunning: '正在切图入库…',
     toastSplitAnalyzing: '正在探测合集切线…',
+    toastSplitScanningProgress: (done, total) => `正在扫描疑似多图拼图（${done}/${total}）…`,
     toastSplitDone: (a, d, e) => `✓ 切图完成：新增 ${a} 张${d ? `，去重跳过 ${d} 张` : ''}${e ? `，跳过 ${e} 个空白格` : ''}${a > 0 ? '（已进待打标队列，点上方自动打标即可批量识别）' : ''}`,
+    splitBatchTitle: '检测到疑似拼图或漫画',
+    splitBatchBadge: (n) => `共 ${n} 张待确认`,
+    splitBatchHint: '请勾选需要拆分的图片：高置信合集已默认勾选，不确定的拼图/漫画默认保留原图。拆出的单图会自动进入待打标队列。',
+    splitBatchBtnHigh: '仅选高置信',
+    splitBatchBtnAll: '全选拆分',
+    splitBatchBtnNone: '全保留原图',
+    splitBatchGroupHigh: '高置信表情包合集',
+    splitBatchGroupHighSub: '默认勾选拆分',
+    splitBatchGroupUncertain: '疑似拼图 / 漫画（不确定）',
+    splitBatchGroupUncertainSub: '默认保留原图，要切请勾选',
+    splitBatchCardSplit: (r, c, n) => `将拆 ${r}×${c}（约 ${n} 张）`,
+    splitBatchCardKeep: (r, c) => `保留原图（可拆 ${r}×${c}）`,
+    splitBatchBtnTweak: '微调',
+    splitBatchBackToList: '← 返回清单',
+    splitBatchSaveAndBack: '保存切线并返回',
+    splitBatchKeepAllBtn: '全部按原图导入',
+    splitBatchConfirmSplitOnly: (sheets, tiles) => `一键拆分 ${sheets} 组（约 ${tiles} 张）`,
+    splitBatchConfirmMixed: (sheets, keep) => `确认（拆 ${sheets} 组 · 留 ${keep} 原图）`,
+    splitBatchConfirmKeepOnly: (keep) => `确认（全部 ${keep} 张按原图导入）`,
+    splitBatchRunning: (done, total) => `正在处理 ${done}/${total}…`,
+    toastSplitBatchDone: (splitAdded, origAdded, dups) => {
+      const parts = [];
+      if (splitAdded > 0) parts.push(`拆出 ${splitAdded} 张新表情（已进待打标队列）`);
+      if (origAdded > 0) parts.push(`原图导入 ${origAdded} 张`);
+      if (dups > 0) parts.push(`去重跳过 ${dups} 张`);
+      return `✓ 批量处理完成：${parts.join('，') || '无新增'}`;
+    },
     toastSplitNoGif: '动图 GIF 不支持拆分为静态格子',
     toastSplitUnsupported: '仅支持对静态 PNG / JPG 大图执行切分',
     toastSplitFail: (m) => `切图失败：${m}`,

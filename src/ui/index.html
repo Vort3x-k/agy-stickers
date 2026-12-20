@@ -405,54 +405,66 @@
         </div>
 
         <div class="drawer-body">
-          <div class="split-stage">
-            <div id="splitStageInner" class="split-stage-inner">
-              <img id="splitPreviewImg" alt="Sticker sheet preview" />
-              <svg id="splitOverlaySvg" class="split-overlay" preserveAspectRatio="xMidYMid meet"></svg>
+          <div id="splitBatchView" class="split-batch-view hidden">
+            <div id="splitBatchHint" class="split-hint"></div>
+            <div class="split-batch-toolbar">
+              <button type="button" class="chip" id="btnSplitBatchHigh"></button>
+              <button type="button" class="chip" id="btnSplitBatchAll"></button>
+              <button type="button" class="chip" id="btnSplitBatchNone"></button>
             </div>
+            <div id="splitBatchSections" class="split-batch-sections"></div>
           </div>
 
-          <div id="splitHint" class="split-hint"></div>
-
-          <div id="splitPresetRow" class="preset-row">
-            <button type="button" class="chip active" id="btnSplitPresetAuto"></button>
-            <button type="button" class="chip" data-grid="2x2">2×2</button>
-            <button type="button" class="chip" data-grid="3x3">3×3</button>
-            <button type="button" class="chip" data-grid="4x4">4×4</button>
-            <button type="button" class="chip" data-grid="3x4">3×4</button>
-            <button type="button" class="chip" data-grid="4x3">4×3</button>
-          </div>
-
-          <div class="split-controls">
-            <div class="split-stepper">
-              <span id="lblSplitRows" class="split-ctrl-lbl">Rows</span>
-              <div class="stepper-box">
-                <button type="button" id="btnSplitRowsDec" class="step-btn" aria-label="Decrease rows">−</button>
-                <strong id="splitRowsVal">3</strong>
-                <button type="button" id="btnSplitRowsInc" class="step-btn" aria-label="Increase rows">+</button>
+          <div id="splitSingleView" class="split-single-view">
+            <div class="split-stage">
+              <div id="splitStageInner" class="split-stage-inner">
+                <img id="splitPreviewImg" alt="Sticker sheet preview" />
+                <svg id="splitOverlaySvg" class="split-overlay" preserveAspectRatio="xMidYMid meet"></svg>
               </div>
             </div>
-            <div class="split-stepper">
-              <span id="lblSplitCols" class="split-ctrl-lbl">Cols</span>
-              <div class="stepper-box">
-                <button type="button" id="btnSplitColsDec" class="step-btn" aria-label="Decrease columns">−</button>
-                <strong id="splitColsVal">3</strong>
-                <button type="button" id="btnSplitColsInc" class="step-btn" aria-label="Increase columns">+</button>
-              </div>
-            </div>
-            <div class="split-margin-ctrl">
-              <div class="split-margin-head">
-                <span id="lblSplitMargin" class="split-ctrl-lbl">Outer Margin</span>
-                <span id="splitMarginVal" class="split-margin-val">0%</span>
-              </div>
-              <input id="splitMarginRange" type="range" min="0" max="12" step="1" value="0" />
-            </div>
-          </div>
 
-          <div class="split-options">
-            <label class="split-check"><input type="checkbox" id="chkSplitTrim" checked /><span id="lblSplitTrim"></span></label>
-            <label class="split-check"><input type="checkbox" id="chkSplitSkipEmpty" checked /><span id="lblSplitSkipEmpty"></span></label>
-            <label class="split-check hidden" id="splitDeleteOrigRow"><input type="checkbox" id="chkSplitDeleteOrig" checked /><span id="lblSplitDeleteOrig"></span></label>
+            <div id="splitHint" class="split-hint"></div>
+
+            <div id="splitPresetRow" class="preset-row">
+              <button type="button" class="chip active" id="btnSplitPresetAuto"></button>
+              <button type="button" class="chip" data-grid="2x2">2×2</button>
+              <button type="button" class="chip" data-grid="3x3">3×3</button>
+              <button type="button" class="chip" data-grid="4x4">4×4</button>
+              <button type="button" class="chip" data-grid="3x4">3×4</button>
+              <button type="button" class="chip" data-grid="4x3">4×3</button>
+            </div>
+
+            <div class="split-controls">
+              <div class="split-stepper">
+                <span id="lblSplitRows" class="split-ctrl-lbl">Rows</span>
+                <div class="stepper-box">
+                  <button type="button" id="btnSplitRowsDec" class="step-btn" aria-label="Decrease rows">−</button>
+                  <strong id="splitRowsVal">3</strong>
+                  <button type="button" id="btnSplitRowsInc" class="step-btn" aria-label="Increase rows">+</button>
+                </div>
+              </div>
+              <div class="split-stepper">
+                <span id="lblSplitCols" class="split-ctrl-lbl">Cols</span>
+                <div class="stepper-box">
+                  <button type="button" id="btnSplitColsDec" class="step-btn" aria-label="Decrease columns">−</button>
+                  <strong id="splitColsVal">3</strong>
+                  <button type="button" id="btnSplitColsInc" class="step-btn" aria-label="Increase columns">+</button>
+                </div>
+              </div>
+              <div class="split-margin-ctrl">
+                <div class="split-margin-head">
+                  <span id="lblSplitMargin" class="split-ctrl-lbl">Outer Margin</span>
+                  <span id="splitMarginVal" class="split-margin-val">0%</span>
+                </div>
+                <input id="splitMarginRange" type="range" min="0" max="12" step="1" value="0" />
+              </div>
+            </div>
+
+            <div class="split-options">
+              <label class="split-check"><input type="checkbox" id="chkSplitTrim" checked /><span id="lblSplitTrim"></span></label>
+              <label class="split-check"><input type="checkbox" id="chkSplitSkipEmpty" checked /><span id="lblSplitSkipEmpty"></span></label>
+              <label class="split-check hidden" id="splitDeleteOrigRow"><input type="checkbox" id="chkSplitDeleteOrig" checked /><span id="lblSplitDeleteOrig"></span></label>
+            </div>
           </div>
         </div>
 

@@ -552,9 +552,13 @@ test('Regression: 3x7 rounded-card sheets, clipped-edge rows, 1x4 strips vs comi
   }
 });
 
-test('Built dist/studio.html bundles Split Sheet preview modal, edit-drawer trigger, and menu entry cleanly', () => {
+test('Built dist/studio.html bundles Split Sheet batch checklist, preview modal, edit-drawer trigger, and menu entry cleanly', () => {
   const html = fs.readFileSync(path.resolve('dist', 'studio.html'), 'utf8');
   assert.match(html, /id="splitDrawer"/);
+  assert.match(html, /id="splitBatchView"/);
+  assert.match(html, /id="splitBatchSections"/);
+  assert.match(html, /id="btnSplitBatchHigh"/);
+  assert.match(html, /id="splitSingleView"/);
   assert.match(html, /id="splitOverlaySvg"/);
   assert.match(html, /id="btnDrawerSplit"/);
   assert.match(html, /id="btnMenuSplitSheet"/);

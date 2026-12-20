@@ -22,49 +22,121 @@ function buildUniformCuts(totalPx, count, marginPct) {
   return out;
 }
 
+function getAutoProposal(analysis) {
+  if (analysis?.detected) return analysis;
+  if (analysis?.manualSuggestion && Array.isArray(analysis.manualSuggestion.colCuts) && Array.isArray(analysis.manualSuggestion.rowCuts)) {
+    return analysis.manualSuggestion;
+  }
+  return null;
+}
+
+function computeItemCuts(item) {
+  if (!item) return { colCuts: [0, 100], rowCuts: [0, 100] };
+  const { width, height, rows, cols, marginPct, useAutoCuts, analysis } = item;
+  const prop = getAutoProposal(analysis);
+  if (
+    useAutoCuts &&
+    prop &&
+    rows === prop.rows &&
+    cols === prop.cols &&
+    marginPct === 0 &&
+    Array.isArray(prop.colCuts) &&
+    Array.isArray(prop.rowCuts)
+  ) {
+    return { colCuts: prop.colCuts, rowCuts: prop.rowCuts };
+  }
+  return {
+    colCuts: buildUniformCuts(width, cols, marginPct),
+    rowCuts: buildUniformCuts(height, rows, marginPct),
+  };
+}
+
+function estimateItemTiles(item) {
+  if (!item) return 0;
+  const cells = item.rows * item.cols;
+  const prop = getAutoProposal(item.analysis);
+  if (item.useAutoCuts && prop && item.rows === prop.rows && item.cols === prop.cols && item.skipEmpty) {
+    return prop.nonEmptyCount || cells;
+  }
+  return cells;
+}
+
+function renderMiniOverlaySvg(svg, item) {
+  const { width: w, height: h } = item;
+  const { colCuts, rowCuts } = computeItemCuts(item);
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  svg.innerHTML = '';
+
+  const strokeW = Math.max(2, Math.max(w, h) * 0.014);
+  const casingW = strokeW * 2;
+  const x0 = colCuts[0];
+  const x1 = colCuts[colCuts.length - 1];
+  const y0 = rowCuts[0];
+  const y1 = rowCuts[rowCuts.length - 1];
+  const lineColor = item.selected ? '#ff6b35' : '#38bdf8';
+
+  if (x0 > 0 || y0 > 0 || x1 < w || y1 < h) {
+    const maskPath = `M0,0 H${w} V${h} H0 Z M${x0},${y0} V${y1} H${x1} V${y0} Z`;
+    svg.appendChild(makeSvgEl('path', { d: maskPath, fill: 'rgba(10,12,18,0.44)', 'fill-rule': 'evenodd' }));
+  }
+
+  svg.appendChild(makeSvgEl('rect', { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0), fill: 'none', stroke: 'rgba(0,0,0,0.6)', 'stroke-width': casingW }));
+  svg.appendChild(makeSvgEl('rect', { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0), fill: 'none', stroke: lineColor, 'stroke-width': strokeW }));
+
+  for (let c = 1; c < colCuts.length - 1; c++) {
+    const x = colCuts[c];
+    svg.appendChild(makeSvgEl('line', { x1: x, y1: y0, x2: x, y2: y1, stroke: 'rgba(0,0,0,0.6)', 'stroke-width': casingW }));
+    svg.appendChild(makeSvgEl('line', { x1: x, y1: y0, x2: x, y2: y1, stroke: lineColor, 'stroke-width': strokeW, 'stroke-dasharray': `${strokeW * 3} ${strokeW * 2}` }));
+  }
+  for (let r = 1; r < rowCuts.length - 1; r++) {
+    const y = rowCuts[r];
+    svg.appendChild(makeSvgEl('line', { x1: x0, y1: y, x2: x1, y2: y, stroke: 'rgba(0,0,0,0.6)', 'stroke-width': casingW }));
+    svg.appendChild(makeSvgEl('line', { x1: x0, y1: y, x2: x1, y2: y, stroke: lineColor, 'stroke-width': strokeW, 'stroke-dasharray': `${strokeW * 3} ${strokeW * 2}` }));
+  }
+}
+
 export function createSplitModal({ callTool, refreshLibrary, uploadSingleOriginal }) {
-  const queue = [];
-  let active = null;
+  // Modes: 'closed' | 'single' | 'batch' | 'batch_tweak'
+  let mode = 'closed';
+  let active = null; // current item in 'single' or 'batch_tweak'
+  let batchItems = []; // items shown in unified 'batch' checklist
+  let tweakIndex = -1; // index inside batchItems when mode === 'batch_tweak'
   let busy = false;
+  let busyText = '';
 
   function isOpen() {
     return !$('splitDrawer').classList.contains('hidden');
   }
 
-  function getAutoProposal(analysis) {
-    if (analysis?.detected) return analysis;
-    if (analysis?.manualSuggestion && Array.isArray(analysis.manualSuggestion.colCuts) && Array.isArray(analysis.manualSuggestion.rowCuts)) {
-      return analysis.manualSuggestion;
-    }
-    return null;
-  }
-
-  function currentCuts() {
-    if (!active) return { colCuts: [0, 100], rowCuts: [0, 100] };
-    const { width, height, rows, cols, marginPct, useAutoCuts, analysis } = active;
+  function buildItem({ sourceKind, id = '', file = null, filename = 'sheet', previewDataUrl, analysis, tier = 'high' }) {
     const prop = getAutoProposal(analysis);
-    if (
-      useAutoCuts &&
-      prop &&
-      rows === prop.rows &&
-      cols === prop.cols &&
-      marginPct === 0 &&
-      Array.isArray(prop.colCuts) &&
-      Array.isArray(prop.rowCuts)
-    ) {
-      return { colCuts: prop.colCuts, rowCuts: prop.rowCuts };
-    }
     return {
-      colCuts: buildUniformCuts(width, cols, marginPct),
-      rowCuts: buildUniformCuts(height, rows, marginPct),
+      sourceKind, // 'upload' | 'existing' | 'manual_file'
+      id,
+      file,
+      filename,
+      previewDataUrl,
+      analysis,
+      tier, // 'high' | 'uncertain'
+      selected: tier === 'high',
+      width: analysis.width,
+      height: analysis.height,
+      rows: prop ? prop.rows : 2,
+      cols: prop ? prop.cols : 2,
+      marginPct: 0,
+      useAutoCuts: Boolean(prop),
+      trimMargins: true,
+      skipEmpty: true,
+      deleteOriginal: sourceKind === 'existing',
     };
   }
 
   function renderPreviewOverlay() {
-    if (!active) return;
+    if (!active || (mode !== 'single' && mode !== 'batch_tweak')) return;
     const svg = $('splitOverlaySvg');
     const { width: w, height: h, rows, cols } = active;
-    const { colCuts, rowCuts } = currentCuts();
+    const { colCuts, rowCuts } = computeItemCuts(active);
 
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     svg.innerHTML = '';
@@ -83,13 +155,11 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     const y0 = rowCuts[0];
     const y1 = rowCuts[rowCuts.length - 1];
 
-    // Dim outer trimmed margin if inset > 0
     if (x0 > 0 || y0 > 0 || x1 < w || y1 < h) {
       const maskPath = `M0,0 H${w} V${h} H0 Z M${x0},${y0} V${y1} H${x1} V${y0} Z`;
       svg.appendChild(makeSvgEl('path', { d: maskPath, fill: 'rgba(10,12,18,0.44)', 'fill-rule': 'evenodd' }));
     }
 
-    // Outer crop frame
     svg.appendChild(
       makeSvgEl('rect', {
         x: x0,
@@ -113,7 +183,6 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       }),
     );
 
-    // Internal cut lines (dual-stroke for high contrast on both pure-white and pure-black sheets)
     for (let c = 1; c < colCuts.length - 1; c++) {
       const x = colCuts[c];
       svg.appendChild(makeSvgEl('line', { x1: x, y1: y0, x2: x, y2: y1, stroke: 'rgba(0,0,0,0.6)', 'stroke-width': casingW }));
@@ -125,7 +194,6 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       svg.appendChild(makeSvgEl('line', { x1: x0, y1: y, x2: x1, y2: y, stroke: '#ff6b35', 'stroke-width': strokeW, 'stroke-dasharray': `${strokeW * 3.5} ${strokeW * 2}` }));
     }
 
-    // Compact cell index badges (1..N) scaled in CSS pixels (~6.5-8.5 CSS px) so high-density 3x7/6x4 grids stay legible!
     const minCell = Math.min((x1 - x0) / cols, (y1 - y0) / rows);
     const badgeR = clamp(7.2 * pxToVb, 5 * pxToVb, minCell * 0.19);
     const fontSize = Math.round(badgeR * 1.18);
@@ -151,19 +219,155 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     }
   }
 
-  function renderModal() {
+  function renderBatchView() {
+    const L = t();
+    $('splitBatchView').classList.remove('hidden');
+    $('splitSingleView').classList.add('hidden');
+
+    $('txtSplitTitle').textContent = L.splitBatchTitle;
+    const pill = $('splitDetectPill');
+    pill.textContent = L.splitBatchBadge(batchItems.length);
+    pill.className = 'status-pill ok';
+
+    $('splitBatchHint').textContent = L.splitBatchHint;
+
+    const highItems = batchItems.map((it, idx) => ({ it, idx })).filter((x) => x.it.tier === 'high');
+    const uncItems = batchItems.map((it, idx) => ({ it, idx })).filter((x) => x.it.tier !== 'high');
+
+    const btnHigh = $('btnSplitBatchHigh');
+    const btnAll = $('btnSplitBatchAll');
+    const btnNone = $('btnSplitBatchNone');
+    btnHigh.textContent = L.splitBatchBtnHigh;
+    btnAll.textContent = L.splitBatchBtnAll;
+    btnNone.textContent = L.splitBatchBtnNone;
+    btnHigh.classList.toggle('hidden', highItems.length === 0 || uncItems.length === 0);
+
+    const selCount = batchItems.filter((it) => it.selected).length;
+    const keepCount = batchItems.length - selCount;
+    const estTotalTiles = batchItems.filter((it) => it.selected).reduce((s, it) => s + estimateItemTiles(it), 0);
+
+    const isOnlyHigh = highItems.length > 0 && batchItems.every((it) => it.selected === (it.tier === 'high'));
+    btnHigh.classList.toggle('active', isOnlyHigh && uncItems.length > 0);
+    btnAll.classList.toggle('active', selCount === batchItems.length && batchItems.length > 0);
+    btnNone.classList.toggle('active', selCount === 0);
+
+    const container = $('splitBatchSections');
+    container.innerHTML = '';
+
+    const buildGroup = (title, sub, list) => {
+      if (list.length === 0) return;
+      const grp = document.createElement('div');
+      grp.className = 'split-batch-group';
+      const hd = document.createElement('div');
+      hd.className = 'split-batch-group-hd';
+      const hdTitle = document.createElement('span');
+      hdTitle.textContent = `${title} (${list.length})`;
+      const hdSub = document.createElement('span');
+      hdSub.className = 'split-batch-group-sub';
+      hdSub.textContent = sub;
+      hd.appendChild(hdTitle);
+      hd.appendChild(hdSub);
+      grp.appendChild(hd);
+
+      const grid = document.createElement('div');
+      grid.className = 'split-batch-grid';
+      for (const { it, idx } of list) {
+        const card = document.createElement('div');
+        card.className = `split-bcard${it.selected ? ' selected' : ''}`;
+        card.dataset.idx = String(idx);
+
+        const thumb = document.createElement('div');
+        thumb.className = 'split-bcard-thumb';
+        const inner = document.createElement('div');
+        inner.className = 'split-bcard-inner';
+        inner.style.aspectRatio = `${it.width} / ${it.height}`;
+        const img = document.createElement('img');
+        img.src = it.previewDataUrl;
+        img.alt = it.filename;
+        const ov = makeSvgEl('svg', { class: 'split-bcard-ov' });
+        renderMiniOverlaySvg(ov, it);
+        inner.appendChild(img);
+        inner.appendChild(ov);
+        thumb.appendChild(inner);
+
+        const chk = document.createElement('span');
+        chk.className = 'split-bcard-chk';
+        chk.textContent = it.selected ? '✓' : '';
+        thumb.appendChild(chk);
+        card.appendChild(thumb);
+
+        const meta = document.createElement('div');
+        meta.className = 'split-bcard-meta';
+        const info = document.createElement('div');
+        info.className = 'split-bcard-info';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'split-bcard-name';
+        nameEl.textContent = it.filename;
+        nameEl.title = it.filename;
+        const subEl = document.createElement('div');
+        subEl.className = 'split-bcard-sub';
+        subEl.textContent = it.selected
+          ? L.splitBatchCardSplit(it.rows, it.cols, estimateItemTiles(it))
+          : L.splitBatchCardKeep(it.rows, it.cols);
+        info.appendChild(nameEl);
+        info.appendChild(subEl);
+
+        const tweakBtn = document.createElement('button');
+        tweakBtn.type = 'button';
+        tweakBtn.className = 'split-bcard-edit';
+        tweakBtn.textContent = L.splitBatchBtnTweak;
+        tweakBtn.onclick = (e) => {
+          e.stopPropagation();
+          if (busy) return;
+          enterBatchTweak(idx);
+        };
+
+        meta.appendChild(info);
+        meta.appendChild(tweakBtn);
+        card.appendChild(meta);
+
+        card.onclick = () => {
+          if (busy) return;
+          it.selected = !it.selected;
+          renderModal();
+        };
+
+        grid.appendChild(card);
+      }
+      grp.appendChild(grid);
+      container.appendChild(grp);
+    };
+
+    buildGroup(L.splitBatchGroupHigh, L.splitBatchGroupHighSub, highItems);
+    buildGroup(L.splitBatchGroupUncertain, L.splitBatchGroupUncertainSub, uncItems);
+
+    $('btnSplitKeep').textContent = L.splitBatchKeepAllBtn;
+    if (busy) {
+      $('btnSplitConfirm').textContent = busyText || L.splitRunning;
+    } else if (selCount > 0 && keepCount > 0) {
+      $('btnSplitConfirm').textContent = L.splitBatchConfirmMixed(selCount, keepCount);
+    } else if (selCount > 0) {
+      $('btnSplitConfirm').textContent = L.splitBatchConfirmSplitOnly(selCount, estTotalTiles);
+    } else {
+      $('btnSplitConfirm').textContent = L.splitBatchConfirmKeepOnly(keepCount);
+    }
+
+    for (const ctrl of $('splitDrawer').querySelectorAll('button, input')) {
+      ctrl.disabled = busy;
+    }
+  }
+
+  function renderSingleView() {
     if (!active) return;
     const L = t();
-    const { analysis, rows, cols, marginPct, useAutoCuts, sourceKind, totalInQueue, queuePos } = active;
-    const prop = getAutoProposal(analysis);
-    const cells = rows * cols;
-    const estCount =
-      useAutoCuts && prop && rows === prop.rows && cols === prop.cols && active.skipEmpty
-        ? prop.nonEmptyCount || cells
-        : cells;
+    $('splitBatchView').classList.add('hidden');
+    $('splitSingleView').classList.remove('hidden');
 
-    $('txtSplitTitle').textContent =
-      totalInQueue > 1 ? `${L.splitTitle} (${queuePos}/${totalInQueue})` : L.splitTitle;
+    const { analysis, rows, cols, marginPct, useAutoCuts, sourceKind } = active;
+    const prop = getAutoProposal(analysis);
+    const estCount = estimateItemTiles(active);
+
+    $('txtSplitTitle').textContent = mode === 'batch_tweak' ? active.filename : L.splitTitle;
 
     const pill = $('splitDetectPill');
     if (analysis?.detected) {
@@ -200,8 +404,13 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     $('chkSplitDeleteOrig').checked = Boolean(active.deleteOriginal);
 
     $('splitHint').textContent = analysis?.detected ? L.splitHintAuto : L.splitHintManual;
-    $('btnSplitKeep').textContent = sourceKind === 'upload' ? L.btnSplitKeepOriginal : L.btnSplitCancel;
-    $('btnSplitConfirm').textContent = busy ? L.splitRunning : L.btnSplitConfirm(estCount);
+    if (mode === 'batch_tweak') {
+      $('btnSplitKeep').textContent = L.splitBatchBackToList;
+      $('btnSplitConfirm').textContent = L.splitBatchSaveAndBack;
+    } else {
+      $('btnSplitKeep').textContent = sourceKind === 'upload' ? L.btnSplitKeepOriginal : L.btnSplitCancel;
+      $('btnSplitConfirm').textContent = busy ? L.splitRunning : L.btnSplitConfirm(estCount);
+    }
 
     for (const ctrl of $('splitDrawer').querySelectorAll('button, input')) {
       ctrl.disabled = busy;
@@ -210,18 +419,17 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     renderPreviewOverlay();
   }
 
-  function showNextInQueue({ preserveToast = false } = {}) {
-    if (queue.length === 0) {
-      active = null;
-      busy = false;
-      setDrawerOpen('splitDrawer', false);
-      return;
-    }
-    const next = queue.shift();
-    active = next;
+  function renderModal() {
+    if (mode === 'batch') renderBatchView();
+    else if (mode === 'single' || mode === 'batch_tweak') renderSingleView();
+  }
+
+  function showSingleItem(item, targetMode = 'single', { preserveToast = false } = {}) {
+    active = item;
+    mode = targetMode;
     const img = $('splitPreviewImg');
-    img.src = next.previewDataUrl;
-    $('splitStageInner').style.aspectRatio = `${next.width} / ${next.height}`;
+    img.src = item.previewDataUrl;
+    $('splitStageInner').style.aspectRatio = `${item.width} / ${item.height}`;
     if (!preserveToast) $('toast')?.classList.add('hidden');
     setDrawerOpen('splitDrawer', true);
     renderModal();
@@ -230,54 +438,70 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     }
   }
 
-  function openSheetItem({ sourceKind, id = '', file = null, filename = 'sheet', previewDataUrl, analysis, totalInQueue = 1, queuePos = 1 }) {
+  function enterBatchTweak(idx) {
+    const orig = batchItems[idx];
+    if (!orig) return;
+    tweakIndex = idx;
+    // Clone editable fields so "Back to List" discards uncommitted edits cleanly
+    const draft = { ...orig };
+    showSingleItem(draft, 'batch_tweak', { preserveToast: true });
+  }
+
+  function openSheetItem({ sourceKind, id = '', file = null, filename = 'sheet', previewDataUrl, analysis }) {
     if (!analysis || !analysis.canSplit || !analysis.width || !analysis.height) {
       showToast(t().toastSplitUnsupported, 3000);
       return false;
     }
-    const prop = getAutoProposal(analysis);
-    const item = {
-      sourceKind, // 'upload' | 'existing' | 'manual_file'
-      id,
-      file,
-      filename,
-      previewDataUrl,
-      analysis,
-      width: analysis.width,
-      height: analysis.height,
-      rows: prop ? prop.rows : 2,
-      cols: prop ? prop.cols : 2,
-      marginPct: 0,
-      useAutoCuts: Boolean(prop),
-      trimMargins: true,
-      skipEmpty: true,
-      deleteOriginal: sourceKind === 'existing',
-      totalInQueue,
-      queuePos,
-    };
-    if (active) {
-      queue.push(item);
-    } else {
-      queue.unshift(item);
-      showNextInQueue();
-    }
+    batchItems = [];
+    tweakIndex = -1;
+    const item = buildItem({ sourceKind, id, file, filename, previewDataUrl, analysis, tier: 'high' });
+    showSingleItem(item, 'single');
     return true;
   }
 
+  /**
+   * Unified entry for dropped/uploaded candidates:
+   * - Single high-confidence sheet -> opens full visual preview directly (1 click to split).
+   * - Multiple candidates OR any uncertain collage/comic -> opens ONE unified grouped checklist modal
+   *   (high-confidence pre-checked to split, uncertain unchecked to keep original — NEVER one-by-one popups!).
+   */
   function openUploadQueue(items) {
     if (!Array.isArray(items) || items.length === 0) return;
-    const total = items.length;
-    items.forEach((it, idx) => {
-      openSheetItem({
-        sourceKind: 'upload',
-        file: it.file,
-        filename: it.file.name,
-        previewDataUrl: it.dataUrl,
-        analysis: it.analysis,
-        totalInQueue: total,
-        queuePos: idx + 1,
-      });
-    });
+    const built = items
+      .filter((it) => it?.analysis?.canSplit && it.analysis.width && it.analysis.height)
+      .map((it) =>
+        buildItem({
+          sourceKind: 'upload',
+          file: it.file,
+          filename: it.file?.name || 'sheet',
+          previewDataUrl: it.dataUrl,
+          analysis: it.analysis,
+          tier: it.tier || (it.analysis.detected ? 'high' : 'uncertain'),
+        }),
+      );
+    if (built.length === 0) return;
+
+    // If batch modal is already open, merge new items into the same checklist instead of interrupting
+    if (mode === 'batch' && batchItems.length > 0) {
+      batchItems.push(...built);
+      renderModal();
+      return;
+    }
+
+    if (built.length === 1 && built[0].tier === 'high') {
+      batchItems = [];
+      tweakIndex = -1;
+      showSingleItem(built[0], 'single');
+      return;
+    }
+
+    active = null;
+    tweakIndex = -1;
+    batchItems = built;
+    mode = 'batch';
+    $('toast')?.classList.add('hidden');
+    setDrawerOpen('splitDrawer', true);
+    renderModal();
   }
 
   async function openForExistingSticker(id) {
@@ -330,14 +554,115 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     }
   }
 
+  function closeAll() {
+    if (busy) return;
+    mode = 'closed';
+    active = null;
+    batchItems = [];
+    tweakIndex = -1;
+    busyText = '';
+    setDrawerOpen('splitDrawer', false);
+  }
+
+  async function runBatchExecution(forceKeepAll = false) {
+    if (busy || batchItems.length === 0) return;
+    const L = t();
+    const toSplit = forceKeepAll ? [] : batchItems.filter((it) => it.selected);
+    const toKeep = forceKeepAll ? [...batchItems] : batchItems.filter((it) => !it.selected);
+    const totalJobs = toSplit.length + (toKeep.length > 0 ? Math.ceil(toKeep.length / 8) : 0);
+    let doneJobs = 0;
+
+    busy = true;
+    busyText = L.splitBatchRunning(0, Math.max(1, totalJobs));
+    renderModal();
+
+    let splitAdded = 0;
+    let origAdded = 0;
+    let totalDup = 0;
+    const errs = [];
+
+    try {
+      for (const it of toSplit) {
+        doneJobs++;
+        busyText = L.splitBatchRunning(doneJobs, Math.max(1, totalJobs));
+        renderModal();
+        try {
+          const cuts = computeItemCuts(it);
+          const sc = await callTool('ui_split_sheet', {
+            rows: it.rows,
+            cols: it.cols,
+            marginPct: it.marginPct,
+            trimMargins: it.trimMargins,
+            skipEmpty: it.skipEmpty,
+            colCuts: cuts.colCuts,
+            rowCuts: cuts.rowCuts,
+            data: it.previewDataUrl,
+            filename: it.filename,
+          });
+          splitAdded += sc?.added || 0;
+          totalDup += sc?.duplicates || 0;
+        } catch (err) {
+          errs.push(`${it.filename}: ${err?.message || String(err)}`);
+        }
+      }
+
+      for (let i = 0; i < toKeep.length; i += 8) {
+        doneJobs++;
+        busyText = L.splitBatchRunning(doneJobs, Math.max(1, totalJobs));
+        renderModal();
+        const slice = toKeep.slice(i, i + 8);
+        try {
+          const sc = await callTool('ui_upload_files', {
+            files: slice.map((it) => ({ filename: it.filename, data: it.previewDataUrl })),
+          });
+          origAdded += sc?.added || 0;
+          totalDup += sc?.duplicates || 0;
+        } catch (err) {
+          errs.push(err?.message || String(err));
+        }
+      }
+
+      await refreshLibrary();
+      busy = false;
+      busyText = '';
+      closeAll();
+      if (errs.length > 0 && splitAdded === 0 && origAdded === 0) {
+        showToast(L.toastSplitFail(errs[0]), 4200);
+      } else {
+        showToast(L.toastSplitBatchDone(splitAdded, origAdded, totalDup), 4800);
+      }
+    } catch (err) {
+      busy = false;
+      busyText = '';
+      renderModal();
+      showToast(L.toastSplitFail(err?.message || String(err)), 3800);
+    }
+  }
+
   async function handleConfirmSplit() {
-    if (!active || busy) return;
+    if (busy) return;
+    if (mode === 'batch') {
+      await runBatchExecution(false);
+      return;
+    }
+    if (mode === 'batch_tweak') {
+      if (active && tweakIndex >= 0 && batchItems[tweakIndex]) {
+        batchItems[tweakIndex] = { ...active, selected: true };
+      }
+      active = null;
+      tweakIndex = -1;
+      mode = 'batch';
+      renderModal();
+      return;
+    }
+    if (!active) return;
+
     busy = true;
     renderModal();
     const L = t();
     try {
       // Always pass the exact previewed `colCuts / rowCuts` so confirmed cuts are 100% WYSIWYG!
-      const cuts = currentCuts();
+      const cuts = computeItemCuts(active);
       const payload = {
         rows: active.rows,
         cols: active.cols,
@@ -353,9 +678,9 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       const sc = await callTool('ui_split_sheet', payload);
       if (sc?.deletedOriginal && active.id) state.mediaCache.delete(active.id);
       await refreshLibrary();
-      showToast(L.toastSplitDone(sc?.added || 0, sc?.duplicates || 0, sc?.skippedEmpty || 0), 4600);
       busy = false;
-      showNextInQueue({ preserveToast: true });
+      closeAll();
+      showToast(L.toastSplitDone(sc?.added || 0, sc?.duplicates || 0, sc?.skippedEmpty || 0), 4600);
     } catch (err) {
       busy = false;
       renderModal();
@@ -364,7 +689,19 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
   }
 
   async function handleKeepOrCancel() {
-    if (!active || busy) return;
+    if (busy) return;
+    if (mode === 'batch') {
+      await runBatchExecution(true);
+      return;
+    }
+    if (mode === 'batch_tweak') {
+      active = null;
+      tweakIndex = -1;
+      mode = 'batch';
+      renderModal();
+      return;
+    }
+    if (!active) return;
     const cur = active;
     if (cur.sourceKind === 'upload' && cur.file && typeof uploadSingleOriginal === 'function') {
       busy = true;
@@ -375,28 +712,43 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         busy = false;
       }
     }
-    showNextInQueue();
-  }
-
-  function closeAll() {
-    if (busy) return;
-    queue.length = 0;
-    active = null;
-    setDrawerOpen('splitDrawer', false);
+    closeAll();
   }
 
   function handleDismissCurrent() {
-    if (!active || busy) return;
-    if (active.sourceKind === 'upload') {
-      showToast(t().btnSplitCancel, 1800);
+    if (busy) return;
+    if (mode === 'batch_tweak') {
+      active = null;
+      tweakIndex = -1;
+      mode = 'batch';
+      renderModal();
+      return;
     }
-    showNextInQueue({ preserveToast: active.sourceKind === 'upload' });
+    const hadUpload = mode === 'batch' || active?.sourceKind === 'upload';
+    closeAll();
+    if (hadUpload) showToast(t().btnSplitCancel, 1800);
   }
 
   function bindSplitEvents() {
     $('btnSplitClose').onclick = $('splitDrawerBackdrop').onclick = handleDismissCurrent;
     $('btnSplitKeep').onclick = handleKeepOrCancel;
     $('btnSplitConfirm').onclick = handleConfirmSplit;
+
+    $('btnSplitBatchHigh').onclick = () => {
+      if (busy || mode !== 'batch') return;
+      for (const it of batchItems) it.selected = it.tier === 'high';
+      renderModal();
+    };
+    $('btnSplitBatchAll').onclick = () => {
+      if (busy || mode !== 'batch') return;
+      for (const it of batchItems) it.selected = true;
+      renderModal();
+    };
+    $('btnSplitBatchNone').onclick = () => {
+      if (busy || mode !== 'batch') return;
+      for (const it of batchItems) it.selected = false;
+      renderModal();
+    };
 
     $('btnSplitPresetAuto').onclick = () => {
       const prop = getAutoProposal(active?.analysis);
