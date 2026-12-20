@@ -564,4 +564,7 @@ test('Built dist/studio.html bundles Split Sheet batch checklist, preview modal,
   assert.match(html, /id="btnMenuSplitSheet"/);
   assert.match(html, /ui_analyze_sheet/);
   assert.match(html, /ui_split_sheet/);
+  assert.match(html, /id="ctxCard"/);
+  assert.doesNotMatch(html, /id="clickModeGroup"/);
+  assert.doesNotMatch(html, /id="btnSelectMode"/);
 });

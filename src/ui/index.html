@@ -51,9 +51,6 @@
         <button id="btnPackMenu" class="icon-pill" title="Packs">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
         </button>
-        <button id="btnSelectMode" class="icon-pill" title="Bulk manage">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="6" height="6" rx="1.5"/><path d="m4.7 8 1.1 1.1 2-2.2"/><path d="M13 8h8"/><rect x="3" y="14" width="6" height="6" rx="1.5"/><path d="M13 17h8"/></svg>
-        </button>
         <button id="btnAddFiles" class="btn btn-primary" title="Import">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           <span id="txtBtnImport">Import</span>
@@ -164,11 +161,6 @@
         <svg class="search-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input id="searchInput" class="search-input" type="search" />
       </div>
-      <div id="clickModeGroup" class="segmented">
-        <button data-mode="attach" class="seg-btn active">Attach</button>
-        <button data-mode="send" class="seg-btn">Send</button>
-        <button data-mode="copy" class="seg-btn">Copy</button>
-      </div>
     </section>
 
     <nav class="filters">
@@ -189,7 +181,7 @@
       </div>
       <div class="bulk-right">
         <button id="btnBulkDelete" class="btn btn-danger" type="button"></button>
-        <button id="btnBulkClearAll" class="btn btn-danger" type="button"></button>
+        <button id="btnBulkClearAll" class="btn btn-danger hidden" type="button"></button>
         <button id="btnBulkDone" class="btn btn-soft" type="button"></button>
       </div>
     </section>
@@ -483,6 +475,7 @@
       </div>
     </div>
 
+    <div id="ctxCard" class="ctx-card hidden" role="dialog" aria-hidden="true"></div>
     <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
     <div id="toast" class="toast hidden"></div>
 

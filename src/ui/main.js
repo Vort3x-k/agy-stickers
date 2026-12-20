@@ -41,6 +41,7 @@ const mediaLoader = createMediaLoader(callTool);
 function closeMenus() {
   $('themePopover').classList.add('hidden');
   $('packPopover').classList.add('hidden');
+  closeContextCard();
 }
 
 let refreshInFlight = false;
@@ -83,9 +84,6 @@ async function refreshLibrary({ silent = false } = {}) {
     if (sc.byokEnv) state.byokEnv = { ...state.byokEnv, ...sc.byokEnv };
     if (sc.prefs) {
       state.prefs = { ...state.prefs, ...sc.prefs };
-      if (!state.canUpdateContext && state.prefs.clickMode === 'attach') {
-        state.prefs.clickMode = state.canMessage ? 'send' : 'copy';
-      }
       applyPrefsToDom();
     }
     if (state.tab === 'pending' && !(state.stats.pendingTag > 0)) state.tab = 'all';
@@ -167,8 +165,12 @@ function applyStaticLocaleText() {
   for (const b of $('densityPicker').querySelectorAll('.menu-opt')) b.textContent = L.densities[b.dataset.density] || b.dataset.density;
   for (const b of $('cooldownLevelPicker').querySelectorAll('.menu-opt')) b.textContent = L.cooldownLevels[b.dataset.cooldown] || b.dataset.cooldown;
   for (const b of $('aiPolicyGroup').querySelectorAll('.policy-btn')) b.textContent = L.aiPolicies[b.dataset.policy] || b.dataset.policy;
-  for (const b of $('clickModeGroup').querySelectorAll('.seg-btn')) b.textContent = L.clickModes[b.dataset.mode] || b.dataset.mode;
   if (splitModal.isOpen()) splitModal.renderModal();
+  if (state.ctxStickerId) {
+    const curCtx = state.stickers.find((x) => x.id === state.ctxStickerId);
+    if (curCtx) renderContextCardContent(curCtx);
+    else closeContextCard();
+  }
 
   syncTagModeUi();
   $('btnApiRun').textContent = state.apiRunning
@@ -188,7 +190,6 @@ function applyPrefsToDom() {
     ['surfacePicker', 'surface', state.prefs.surface],
     ['densityPicker', 'density', state.prefs.density],
     ['cooldownLevelPicker', 'cooldown', state.prefs.aiCooldownLevel || 'balanced'],
-    ['clickModeGroup', 'mode', state.prefs.clickMode],
   ]) {
     for (const b of $(groupId).querySelectorAll('button')) b.classList.toggle('active', b.dataset[attr] === val);
   }
@@ -250,15 +251,38 @@ function renderPinnedShelf() {
   const shelf = $('pinnedShelf');
   const strip = $('pinnedStrip');
   const pinned = state.stickers.filter((s) => s.pinned);
-  if (state.selectMode || pinned.length === 0 || state.tab === 'pinned' || state.query.trim()) return void shelf.classList.add('hidden');
+  if (pinned.length === 0 || state.tab === 'pinned' || state.query.trim()) return void shelf.classList.add('hidden');
   shelf.classList.remove('hidden');
   strip.innerHTML = '';
   const L = t();
   for (const s of pinned.slice(0, 14)) {
     const img = el('img', { alt: s.name, dataset: { id: s.id } });
-    strip.appendChild(
-      el('button', { className: 'pin-mini', title: L.pinMiniTip(s.token), onclick: (e) => onStickerClick(s, e) }, img, el('span', { textContent: s.name })),
+    const isSel = state.selectedIds.has(s.id);
+    const btn = el(
+      'button',
+      {
+        className: `pin-mini${isSel ? ' is-selected' : ''}`,
+        title: L.pinMiniTip(s.token),
+        onclick: (e) => {
+          const gridIdx = state.renderedItems.findIndex((x) => x.id === s.id);
+          toggleCardSelection(s, gridIdx, e);
+        },
+        ondblclick: (e) => {
+          e.stopPropagation();
+          closeContextCard();
+          state.manualQueueMode = false;
+          openDrawer(s.id);
+        },
+        oncontextmenu: (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openContextCard(s, e.clientX, e.clientY);
+        },
+      },
+      img,
+      el('span', { textContent: s.name }),
     );
+    strip.appendChild(btn);
     mediaLoader.enqueueMedia(s.id, img);
   }
 }
@@ -288,12 +312,12 @@ function armBulkConfirm(kind) {
 
 function renderBulkBar(visibleItems = state.renderedItems) {
   const bar = $('bulkBar');
-  $('btnSelectMode').classList.toggle('active', state.selectMode);
-  if (!state.selectMode || state.stickers.length === 0) return void bar.classList.add('hidden');
+  const selCount = state.selectedIds.size;
+  const shouldShow = (selCount > 0 || state.clearAllPrompt) && state.stickers.length > 0;
+  if (!shouldShow) return void bar.classList.add('hidden');
 
   const L = t();
   const visibleIds = visibleItems.map((s) => s.id);
-  const selCount = state.selectedIds.size;
   const allVisible = visibleIds.length > 0 && visibleIds.every((id) => state.selectedIds.has(id));
 
   $('bulkCount').textContent = L.bulkSelected(selCount, visibleIds.length);
@@ -302,12 +326,14 @@ function renderBulkBar(visibleItems = state.renderedItems) {
 
   const delBtn = $('btnBulkDelete');
   const armDel = state.bulkConfirm === 'selected' && selCount > 0;
+  delBtn.classList.toggle('hidden', selCount === 0 && state.clearAllPrompt);
   delBtn.disabled = selCount === 0;
   delBtn.classList.toggle('armed', armDel);
   delBtn.textContent = armDel ? L.btnBulkDeleteConfirm(selCount) : L.btnBulkDelete(selCount);
 
   const clrBtn = $('btnBulkClearAll');
   const armClr = state.bulkConfirm === 'clear';
+  clrBtn.classList.toggle('hidden', !state.clearAllPrompt);
   clrBtn.disabled = state.stickers.length === 0;
   clrBtn.classList.toggle('armed', armClr);
   clrBtn.textContent = armClr ? L.btnBulkClearAllConfirm(state.stickers.length) : L.btnBulkClearAll;
@@ -318,11 +344,11 @@ function renderBulkBar(visibleItems = state.renderedItems) {
 
 function syncSelectionDom(visibleItems = state.renderedItems) {
   const grid = $('grid');
-  grid.classList.toggle('select-mode', state.selectMode);
+  grid.classList.toggle('has-selection', state.selectedIds.size > 0);
   for (const card of grid.children) {
     const id = card.dataset?.id;
     if (!id) continue;
-    const isSelected = state.selectMode && state.selectedIds.has(id);
+    const isSelected = state.selectedIds.has(id);
     if (card.classList.contains('is-selected') !== isSelected) {
       card.classList.toggle('is-selected', isSelected);
       const chk = card.querySelector('.card-check');
@@ -333,21 +359,270 @@ function syncSelectionDom(visibleItems = state.renderedItems) {
   renderBulkBar(visibleItems);
 }
 
-function exitSelectMode({ syncDom = true } = {}) {
-  state.selectMode = false;
+function toggleCardSelection(s, idx, e) {
+  if (state.ctxStickerId) {
+    closeContextCard();
+    return;
+  }
+  clearBulkConfirm();
+  state.clearAllPrompt = false;
+  if (e?.shiftKey && state.lastSelectedId && idx >= 0) {
+    const a = state.renderedItems.findIndex((x) => x.id === state.lastSelectedId);
+    if (a >= 0) {
+      const add = !state.selectedIds.has(s.id);
+      for (let k = Math.min(a, idx); k <= Math.max(a, idx); k++) {
+        if (add) state.selectedIds.add(state.renderedItems[k].id);
+        else state.selectedIds.delete(state.renderedItems[k].id);
+      }
+    } else if (state.selectedIds.has(s.id)) {
+      state.selectedIds.delete(s.id);
+    } else {
+      state.selectedIds.add(s.id);
+    }
+  } else if (state.selectedIds.has(s.id)) {
+    state.selectedIds.delete(s.id);
+  } else {
+    state.selectedIds.add(s.id);
+  }
+  state.lastSelectedId = s.id;
+  syncSelectionDom();
+}
+
+function clearSelection({ syncDom = true } = {}) {
+  state.clearAllPrompt = false;
   state.selectedIds.clear();
   state.lastSelectedId = null;
   clearBulkConfirm();
-  $('btnSelectMode').classList.remove('active');
   $('bulkBar').classList.add('hidden');
   if (syncDom) syncSelectionDom();
+}
+
+function syncCtxHighlight() {
+  const grid = $('grid');
+  if (!grid) return;
+  for (const card of grid.children) {
+    card.classList.toggle('is-ctx-open', Boolean(state.ctxStickerId && card.dataset?.id === state.ctxStickerId));
+  }
+}
+
+function closeContextCard() {
+  const pop = $('ctxCard');
+  if (pop) {
+    pop.classList.add('hidden');
+    pop.setAttribute('aria-hidden', 'true');
+  }
+  state.ctxStickerId = null;
+  state.ctxDeleteArmed = false;
+  syncCtxHighlight();
+}
+
+function renderContextCardContent(s) {
+  const pop = $('ctxCard');
+  if (!pop || !s) return;
+  const L = t();
+  pop.innerHTML = '';
+
+  const thumbImg = el('img', { alt: s.name });
+  if (state.mediaCache.has(s.id)) thumbImg.src = state.mediaCache.get(s.id);
+  else mediaLoader.enqueueMedia(s.id, thumbImg);
+
+  const head = el(
+    'div',
+    { className: 'ctx-head' },
+    el('div', { className: 'ctx-thumb' }, thumbImg),
+    el(
+      'div',
+      { className: 'ctx-title-col' },
+      el('div', { className: 'ctx-name-row' }, el('span', { className: 'ctx-name', textContent: s.name })),
+      el('div', { className: 'ctx-token', textContent: s.token }),
+    ),
+    el('button', {
+      className: 'ctx-close',
+      type: 'button',
+      textContent: '×',
+      onclick: (e) => {
+        e.stopPropagation();
+        closeContextCard();
+      },
+    }),
+  );
+
+  const catColor = own(MOOD_COLORS, s.category) || '#64748b';
+  const catPill = el('span', { className: 'ctx-pill cat', textContent: catDisplayName(s.category || '日常反应') });
+  catPill.style.background = catColor;
+
+  const statusText = s.pendingTag ? L.statusPending : s.annotated ? L.statusAnnotated : L.statusAuto;
+  const statusCls = s.pendingTag ? 'ctx-pill warn' : s.annotated ? 'ctx-pill ok' : 'ctx-pill';
+  const fmtText = `${(s.ext || 'png').toUpperCase()}${s.animated ? ` · ${L.metaGif}` : ''}${s.width ? ` · ${s.width}×${s.height}` : ''}`;
+  const policyKey = s.aiPolicy || 'normal';
+  const policyCls =
+    policyKey === 'boost' ? 'ctx-pill policy-boost' : policyKey === 'manual_only' ? 'ctx-pill policy-manual' : 'ctx-pill';
+  const policyLabel = `${L.ctxAiLabel}: ${L.aiPolicies[policyKey] || policyKey}`;
+
+  const badges = el(
+    'div',
+    { className: 'ctx-badges' },
+    catPill,
+    el('span', { className: statusCls, textContent: statusText }),
+    el('span', { className: 'ctx-pill', textContent: fmtText }),
+    el('span', { className: policyCls, textContent: policyLabel }),
+  );
+  if (s.cooldown && (s.cooldown.cooling || s.cooldown.muted)) {
+    badges.appendChild(
+      el('span', {
+        className: 'ctx-pill warn',
+        textContent: s.cooldown.muted ? L.cooldownMuted.replace(/\s*·\s*$/, '') : L.cooldownCooling.replace(/\s*·\s*$/, ''),
+      }),
+    );
+  }
+
+  const kws = String(s.keywords || '').trim().split(/\s+/).filter(Boolean);
+  const kwWrap = el('div', { className: 'ctx-kw-list' });
+  if (kws.length > 0) {
+    for (const w of kws) kwWrap.appendChild(el('span', { className: 'ctx-kw-chip', textContent: w }));
+  } else {
+    kwWrap.appendChild(el('span', { className: 'ctx-kw-empty', textContent: L.ctxKwEmpty }));
+  }
+  const kwSec = el('div', { className: 'ctx-sec' }, el('div', { className: 'ctx-sec-lbl', textContent: L.ctxKwLabel }), kwWrap);
+
+  const loreText = String(s.lore || '').trim();
+  const loreSec = loreText
+    ? el(
+        'div',
+        { className: 'ctx-sec' },
+        el('div', { className: 'ctx-sec-lbl', textContent: L.ctxLoreLabel }),
+        el('div', { className: 'ctx-lore-box', textContent: loreText }),
+      )
+    : null;
+
+  const actions = el('div', { className: 'ctx-actions' });
+  actions.appendChild(
+    el('button', {
+      className: 'ctx-act-btn primary',
+      type: 'button',
+      textContent: `✎ ${L.ctxBtnEdit}`,
+      onclick: () => {
+        closeContextCard();
+        state.manualQueueMode = false;
+        openDrawer(s.id);
+      },
+    }),
+  );
+  actions.appendChild(
+    el('button', {
+      className: 'ctx-act-btn',
+      type: 'button',
+      textContent: L.ctxBtnCopy,
+      onclick: async () => {
+        await copyTextFallback(s.token);
+        closeContextCard();
+        showToast(L.toastCopied(s.token));
+      },
+    }),
+  );
+  if (state.canMessage) {
+    actions.appendChild(
+      el('button', {
+        className: 'ctx-act-btn',
+        type: 'button',
+        textContent: L.ctxBtnSend,
+        onclick: async () => {
+          closeContextCard();
+          try {
+            const res = await app.sendMessage({ role: 'user', content: [{ type: 'text', text: s.token }] });
+            if (!res?.isError) return void showToast(L.toastSent(s.token));
+          } catch {}
+          await copyTextFallback(s.token);
+          showToast(L.toastCopied(s.token));
+        },
+      }),
+    );
+  }
+  actions.appendChild(
+    el('button', {
+      className: 'ctx-act-btn',
+      type: 'button',
+      textContent: `${s.pinned ? '★' : '☆'} ${L.ctxBtnPin(s.pinned)}`,
+      onclick: async () => {
+        await togglePinSticker(s.id);
+        const latest = state.stickers.find((x) => x.id === s.id);
+        if (latest && state.ctxStickerId === s.id) renderContextCardContent(latest);
+      },
+    }),
+  );
+  if (!s.animated && s.ext !== 'webp') {
+    actions.appendChild(
+      el('button', {
+        className: 'ctx-act-btn',
+        type: 'button',
+        textContent: `✂ ${L.ctxBtnSplit}`,
+        onclick: () => {
+          closeContextCard();
+          splitModal.openForExistingSticker(s.id);
+        },
+      }),
+    );
+  }
+  const delBtn = el('button', {
+    className: `ctx-act-btn danger${state.ctxDeleteArmed ? ' armed' : ''}`,
+    type: 'button',
+    textContent: state.ctxDeleteArmed ? L.ctxBtnDeleteConfirm : L.ctxBtnDelete,
+    onclick: async () => {
+      if (!state.ctxDeleteArmed) {
+        state.ctxDeleteArmed = true;
+        delBtn.classList.add('armed');
+        delBtn.textContent = L.ctxBtnDeleteConfirm;
+        return;
+      }
+      try {
+        await callTool('ui_delete', { id: s.id });
+        state.mediaCache.delete(s.id);
+        state.selectedIds.delete(s.id);
+        closeContextCard();
+        await refreshLibrary();
+        showToast(L.toastDeleted);
+      } catch (err) {
+        showToast(L.toastDeleteFail(err.message), 3000);
+      }
+    },
+  });
+  actions.appendChild(delBtn);
+
+  pop.append(head, badges, kwSec, ...(loreSec ? [loreSec] : []), actions);
+}
+
+function openContextCard(s, clientX, clientY) {
+  const latest = state.stickers.find((x) => x.id === s.id) || s;
+  $('themePopover').classList.add('hidden');
+  $('packPopover').classList.add('hidden');
+  state.ctxStickerId = latest.id;
+  state.ctxDeleteArmed = false;
+
+  const pop = $('ctxCard');
+  renderContextCardContent(latest);
+  pop.style.left = '8px';
+  pop.style.top = '8px';
+  pop.classList.remove('hidden');
+  pop.setAttribute('aria-hidden', 'false');
+
+  const w = pop.offsetWidth || 318;
+  const h = pop.offsetHeight || 280;
+  const pad = 8;
+  const maxX = Math.max(pad, window.innerWidth - w - pad);
+  const maxY = Math.max(pad, window.innerHeight - h - pad);
+  const x = Math.min(Math.max(pad, (clientX || 0) + 6), maxX);
+  const y = Math.min(Math.max(pad, (clientY || 0) + 6), maxY);
+  pop.style.left = `${Math.round(x)}px`;
+  pop.style.top = `${Math.round(y)}px`;
+  syncCtxHighlight();
 }
 
 function renderAll() {
   mediaLoader.clearPending();
   const validIds = new Set(state.stickers.map((s) => s.id));
   for (const id of Array.from(state.selectedIds)) if (!validIds.has(id)) state.selectedIds.delete(id);
-  if (state.stickers.length === 0 && state.selectMode) exitSelectMode({ syncDom: false });
+  if (state.stickers.length === 0 && (state.selectedIds.size > 0 || state.clearAllPrompt)) clearSelection({ syncDom: false });
+  if (state.ctxStickerId && !validIds.has(state.ctxStickerId)) closeContextCard();
 
   const L = t();
   const st = state.stats;
@@ -410,7 +685,7 @@ function renderAll() {
   state.renderedItems = items;
   renderBulkBar(items);
   const grid = $('grid');
-  grid.classList.toggle('select-mode', state.selectMode);
+  grid.classList.toggle('has-selection', state.selectedIds.size > 0);
 
   if (state.stickers.length === 0) {
     $('emptyState').classList.remove('hidden');
@@ -429,7 +704,8 @@ function renderAll() {
 
   const frag = document.createDocumentFragment();
   items.forEach((s, idx) => {
-    const isSelected = state.selectMode && state.selectedIds.has(s.id);
+    const isSelected = state.selectedIds.has(s.id);
+    const isCtxOpen = state.ctxStickerId === s.id;
     const img = el('img', { alt: s.name, dataset: { id: s.id } });
     const chk = el('span', { className: 'card-check', innerHTML: isSelected ? SVG_CHECK : '' });
     const pinBtn = el('button', {
@@ -447,6 +723,7 @@ function renderAll() {
       innerHTML: SVG_PEN,
       onclick: (e) => {
         e.stopPropagation();
+        closeContextCard();
         state.manualQueueMode = false;
         openDrawer(s.id);
       },
@@ -455,50 +732,32 @@ function renderAll() {
     const card = el(
       'div',
       {
-        className: `card${s.pinned ? ' is-pinned' : ''}${isSelected ? ' is-selected' : ''}`,
+        className: `card${s.pinned ? ' is-pinned' : ''}${isSelected ? ' is-selected' : ''}${isCtxOpen ? ' is-ctx-open' : ''}`,
         dataset: { id: s.id },
-        title: `${s.token}\n${s.keywords || L.cardPendingTip}${s.lore ? `\n${s.lore}` : ''}`,
+        title: `${s.name} · ${L.cardHoverHint}`,
       },
       chk,
-      s.animated ? el('span', { className: 'badge-gif', textContent: 'GIF' }) : null,
       s.pendingTag
         ? el('span', { className: 'badge-dot pending', title: L.cardPendingTip })
         : s.annotated
           ? el('span', { className: 'badge-dot annotated', title: L.cardAnnotatedTip })
           : null,
-      el('div', { className: 'card-thumb' }, img),
+      el('div', { className: 'card-thumb' }, img, s.animated ? el('span', { className: 'badge-gif', textContent: 'GIF' }) : null),
       el('div', { className: 'card-name', textContent: s.name }),
       el('div', { className: 'card-tools' }, pinBtn, editBtn),
     );
     card.style.setProperty('--tilt', `${idx % 2 === 0 ? -1.1 : 1.1}deg`);
-    card.onclick = (e) => {
-      if (state.selectMode) {
-        clearBulkConfirm();
-        if (e.shiftKey && state.lastSelectedId) {
-          const a = state.renderedItems.findIndex((x) => x.id === state.lastSelectedId);
-          if (a >= 0) {
-            const add = !state.selectedIds.has(s.id);
-            for (let k = Math.min(a, idx); k <= Math.max(a, idx); k++) {
-              if (add) state.selectedIds.add(state.renderedItems[k].id);
-              else state.selectedIds.delete(state.renderedItems[k].id);
-            }
-          } else if (state.selectedIds.has(s.id)) {
-            state.selectedIds.delete(s.id);
-          } else {
-            state.selectedIds.add(s.id);
-          }
-        } else if (state.selectedIds.has(s.id)) {
-          state.selectedIds.delete(s.id);
-        } else {
-          state.selectedIds.add(s.id);
-        }
-        state.lastSelectedId = s.id;
-        syncSelectionDom();
-        return;
-      }
-      card.classList.add('stamped');
-      setTimeout(() => card.classList.remove('stamped'), 140);
-      onStickerClick(s, e);
+    card.onclick = (e) => toggleCardSelection(s, idx, e);
+    card.ondblclick = (e) => {
+      e.stopPropagation();
+      closeContextCard();
+      state.manualQueueMode = false;
+      openDrawer(s.id);
+    };
+    card.oncontextmenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openContextCard(s, e.clientX, e.clientY);
     };
     frag.appendChild(card);
     if (state.mediaCache.has(s.id)) img.src = state.mediaCache.get(s.id);
@@ -526,45 +785,10 @@ async function sendOrCopyPrompt(prompt, { onSent, onCopied }) {
   onCopied();
 }
 
-async function onStickerClick(s, evt) {
-  if (evt && typeof evt.clientX === 'number' && evt.clientX > 0) spawnConfetti(evt.clientX, evt.clientY);
-  const L = t();
-  const mode = state.prefs.clickMode;
-
-  if (mode === 'send' && state.canMessage) {
-    try {
-      const res = await app.sendMessage({ role: 'user', content: [{ type: 'text', text: s.token }] });
-      if (!res?.isError) return void showToast(L.toastSent(s.token));
-    } catch {}
-  }
-
-  if (mode === 'attach' && state.canUpdateContext) {
-    try {
-      const catLabel = catDisplayName(s.category);
-      await app.updateModelContext({
-        content: [
-          {
-            type: 'text',
-            text:
-              activeLang() === 'zh'
-                ? `用户附带了个人表情 ${s.token}（分类：${catLabel}；含义：${s.keywords || s.name}）`
-                : `User attached personal sticker ${s.token} (category: ${catLabel}; meaning: ${s.keywords || s.name})`,
-            _meta: { 'com.google.antigravity/ui': { label: s.name } },
-          },
-        ],
-      });
-      await copyTextFallback(s.token);
-      return void showToast(L.toastAttached(s.name));
-    } catch {}
-  }
-
-  await copyTextFallback(s.token);
-  showToast(L.toastCopied(s.token));
-}
-
 function rollRandomSticker() {
   const pool = state.renderedItems;
   if (pool.length === 0) return void showToast(t().toastNoRandom);
+  closeContextCard();
   const cards = Array.from($('grid').querySelectorAll('.card'));
   let step = 0;
   const totalSteps = Math.min(7, pool.length + 2);
@@ -578,9 +802,14 @@ function rollRandomSticker() {
       lastCard = card;
     }
     if (++step < totalSteps) return void setTimeout(tick, 65 + step * 18);
+    card?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     const rect = card?.getBoundingClientRect();
-    if (rect) spawnConfetti(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    onStickerClick(pick);
+    if (rect) {
+      spawnConfetti(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      openContextCard(pick, rect.left + rect.width / 2, rect.bottom);
+    } else {
+      openContextCard(pick, 24, 90);
+    }
     setTimeout(() => card?.classList.remove('dice-hit'), 900);
   };
   tick();
@@ -723,13 +952,13 @@ async function runBulkDelete(clearAll) {
     const sc = await callTool('ui_delete_batch', clearAll ? { clearAll: true } : { ids });
     if (clearAll) {
       state.mediaCache.clear();
-      exitSelectMode({ syncDom: false });
+      clearSelection({ syncDom: false });
     } else {
       for (const id of sc?.deletedIds || ids) {
         state.mediaCache.delete(id);
         state.selectedIds.delete(id);
       }
-      if (state.selectedIds.size === 0) exitSelectMode({ syncDom: false });
+      if (state.selectedIds.size === 0) clearSelection({ syncDom: false });
     }
     const count = sc?.deletedCount ?? (clearAll ? state.stickers.length : ids.length);
     await refreshLibrary();
@@ -752,7 +981,6 @@ function bindEvents() {
     };
   }
   for (const [groupId, prefKey, attr] of [
-    ['clickModeGroup', 'clickMode', 'mode'],
     ['surfacePicker', 'surface', 'surface'],
     ['densityPicker', 'density', 'density'],
     ['cooldownLevelPicker', 'aiCooldownLevel', 'cooldown'],
@@ -805,7 +1033,17 @@ function bindEvents() {
     };
   }
   document.addEventListener('click', (e) => {
-    if (!e.target.closest?.('.menu-popover, #btnThemeMenu, #btnPackMenu')) closeMenus();
+    if (!e.target.closest?.('.menu-popover, #btnThemeMenu, #btnPackMenu')) {
+      $('themePopover').classList.add('hidden');
+      $('packPopover').classList.add('hidden');
+    }
+    if (state.ctxStickerId && !e.target.closest?.('#ctxCard')) closeContextCard();
+  });
+  $('gridWrap').addEventListener('scroll', () => {
+    if (state.ctxStickerId) closeContextCard();
+  });
+  window.addEventListener('resize', () => {
+    if (state.ctxStickerId) closeContextCard();
   });
 
   $('btnAddFiles').onclick = $('btnEmptyAdd').onclick = () => $('fileInput').click();
@@ -885,18 +1123,10 @@ function bindEvents() {
   $('btnLoadDemo').onclick = loadDemoPack;
   $('btnMenuDemo').onclick = () => { closeMenus(); loadDemoPack(); };
 
-  $('btnSelectMode').onclick = () => {
-    closeMenus();
-    if (state.selectMode) return exitSelectMode();
-    if (state.stickers.length === 0) return void showToast(t().toastEmptyAlready, 2200);
-    state.selectMode = true;
-    clearBulkConfirm();
-    syncSelectionDom();
-  };
   $('btnClearAllMenu').onclick = () => {
     closeMenus();
     if (state.stickers.length === 0) return void showToast(t().toastEmptyAlready, 2200);
-    state.selectMode = true;
+    state.clearAllPrompt = true;
     armBulkConfirm('clear');
     syncSelectionDom();
   };
@@ -912,7 +1142,7 @@ function bindEvents() {
   };
   $('btnBulkDelete').onclick = () => runBulkDelete(false);
   $('btnBulkClearAll').onclick = () => runBulkDelete(true);
-  $('btnBulkDone').onclick = () => exitSelectMode();
+  $('btnBulkDone').onclick = () => clearSelection();
 
   for (const b of $('tagModeGroup').querySelectorAll('.tag-mode-btn')) {
     b.onclick = () => {
@@ -1015,6 +1245,7 @@ function bindEvents() {
   };
 
   window.addEventListener('keydown', (e) => {
+    if (state.ctxStickerId && e.key === 'Escape') return closeContextCard();
     if (splitModal.isOpen()) return void (e.key === 'Escape' && $('btnSplitClose').click());
     if (!$('apiDrawer').classList.contains('hidden')) return void (e.key === 'Escape' && byokDrawer.closeApiDrawer());
     if (!$('drawer').classList.contains('hidden')) {
@@ -1025,7 +1256,7 @@ function bindEvents() {
       }
       return;
     }
-    if (state.selectMode && e.key === 'Escape') exitSelectMode();
+    if ((state.selectedIds.size > 0 || state.clearAllPrompt) && e.key === 'Escape') clearSelection();
   });
 
   let dragDepth = 0;
@@ -1082,15 +1313,6 @@ applyThemeFromContext(app.getHostContext());
 const caps = app.getHostCapabilities() || {};
 state.canMessage = Boolean(caps.message);
 state.canUpdateContext = Boolean(caps.updateModelContext);
-if (!state.canUpdateContext && !state.canMessage) {
-  state.prefs.clickMode = 'copy';
-  $('clickModeGroup').classList.add('hidden');
-} else if (!state.canUpdateContext) {
-  state.prefs.clickMode = 'send';
-  for (const b of $('clickModeGroup').querySelectorAll('.seg-btn')) {
-    if (b.dataset.mode === 'attach') b.classList.add('hidden');
-  }
-}
 applyPrefsToDom();
 
 await refreshLibrary();
