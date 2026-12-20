@@ -342,14 +342,14 @@ test('Gate 3: ephemeral context_hint & Anti-Anchoring Rule never persist to libr
     const prepFast = invokeTool('prepare_tag_batch', { lang: 'zh', context_hint: hintStr }).structuredContent;
     assert.equal(prepFast.mode, 'fast');
     assert.equal(prepFast.context_hint, hintStr);
-    assert.match(prepFast.next_step, /反锚点红线/);
+    assert.match(prepFast.next_step, /明显无关或仅外观略似/);
     assert.match(prepFast.next_step, /某游戏主播/);
     assert.match(prepFast.next_step, /严格 0 放图、0 search_web/);
     assert.match(prepFast.next_step, /≤18字/);
 
     const prepPrec = invokeTool('prepare_tag_batch', { lang: 'zh', mode: 'precision', context_hint: hintStr }).structuredContent;
     assert.equal(prepPrec.mode, 'precision');
-    assert.match(prepPrec.next_step, /最多允许 2 轮并行核验/);
+    assert.match(prepPrec.next_step, /受控两轮核验/);
     assert.match(prepPrec.next_step, /严禁第 3 轮/);
 
     // Verify ZERO persistence of context_hint in library.json
@@ -770,33 +770,42 @@ test('Gate 6: Fast vs Precision dual-mode prepare_tag_batch, HD GIF Hero PNG zoo
     ]);
     const [sGif, sStatic] = added.added;
 
-    // 1. Fast mode (default): zero Hero PNGs exported, no zoom_path field, strictly 0 zooms / 0 searches
-    const prepFast = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'en' }).structuredContent;
+    // 1. Fast mode (default): zero Hero PNGs exported, no zoom_path/media_path bloat, compact JSON, strictly 0 zooms / 0 searches
+    const prepFastRes = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'en' });
+    const prepFast = prepFastRes.structuredContent;
+    assert.equal(prepFastRes.text.includes('\n'), false, 'prepare_tag_batch text payload must stay compact single-line JSON');
     assert.equal(prepFast.mode, 'fast');
     assert.equal('hero_zoom_count' in prepFast, false);
-    assert.equal(prepFast.sheet_items.every((it) => !('zoom_path' in it)), true);
+    assert.equal(prepFast.sheet_items.every((it) => !('zoom_path' in it) && !('media_path' in it)), true);
+    const fastStatic = prepFast.sheet_items.find((it) => it.id === sStatic.id);
+    assert.equal('animated' in fastStatic, false, 'static items should omit default animated=false fields');
     assert.match(prepFast.next_step, /0 single-cell zooms and 0 search_web calls/);
     const heroFilesAfterFast = fs.readdirSync(store.batchesDir).filter((f) => f.startsWith('tag_hero_'));
     assert.equal(heroFilesAfterFast.length, 0);
 
-    // 2. Precision mode: exports crisp non-black HD Hero PNG for GIF, keeps media_path for static PNG
-    const prepPrec = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'en', mode: 'precision' }).structuredContent;
+    // 2. Precision mode: exports crisp non-black HD Hero PNG for GIF, hides redundant media_path to prevent raw .gif reads
+    const prepPrecRes = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'en', mode: 'precision' });
+    const prepPrec = prepPrecRes.structuredContent;
+    assert.equal(prepPrecRes.text.includes('\n'), false, 'precision prepare_tag_batch must stay compact single-line JSON');
     assert.equal(prepPrec.mode, 'precision');
     assert.equal(prepPrec.hero_zoom_count, 1);
-    assert.match(prepPrec.next_step, /AT MOST 2 parallel verification rounds/);
+    assert.match(prepPrec.next_step, /AT MOST Round 2/);
     assert.match(prepPrec.next_step, /NEVER Round 3/);
-    assert.match(prepPrec.next_step, /ALWAYS read zoom_path instead of raw \.gif/);
+    assert.match(prepPrec.next_step, /ALWAYS read zoom_path, NEVER raw \.gif/);
     assert.match(prepPrec.next_step, /<=5 search_web/);
     assert.match(prepPrec.next_step, /<=2 search_web/);
     assert.match(prepPrec.next_step, /NEVER fire redundant search_web/);
     assert.match(prepPrec.next_step, /max 1 search per cell/);
-    assert.match(prepPrec.next_step, /NEVER put hard quotes/);
+    assert.match(prepPrec.next_step, /NEVER hard-quote/);
+    assert.match(prepPrec.next_step, /NEVER guess a teammate name from the roster/);
     assert.match(prepPrec.next_step, /multiple recognizable people appear together/);
 
     const gifItem = prepPrec.sheet_items.find((it) => it.id === sGif.id);
     const staticItem = prepPrec.sheet_items.find((it) => it.id === sStatic.id);
     assert.ok(gifItem && staticItem);
-    assert.notEqual(gifItem.zoom_path, gifItem.media_path);
+    assert.equal('media_path' in gifItem, false);
+    assert.equal('media_path' in staticItem, false);
+    assert.notEqual(gifItem.zoom_path, store.mediaPathFor(sGif));
     assert.match(path.basename(gifItem.zoom_path), /^tag_hero_[a-z0-9_]+_c\d+\.png$/i);
     assert.equal(fs.existsSync(gifItem.zoom_path), true);
     assert.ok(gifItem.hero_frame_index > 0, `Expected non-black Hero frame > 0, got ${gifItem.hero_frame_index}`);
@@ -804,7 +813,8 @@ test('Gate 6: Fast vs Precision dual-mode prepare_tag_batch, HD GIF Hero PNG zoo
     assert.equal(parsedHero.width, 32);
     assert.equal(parsedHero.height, 24);
     assert.ok(parsedHero.data[0] + parsedHero.data[1] + parsedHero.data[2] > 100, 'Exported Hero PNG must not be the black frame 0');
-    assert.equal(staticItem.zoom_path, staticItem.media_path);
+    assert.equal(staticItem.zoom_path, store.mediaPathFor(sStatic));
+    assert.equal('hero_frame_index' in staticItem, false, 'static items should omit default hero_frame_index=0');
 
     // 3. Restart-safe cleanup: a FRESH MCP handler instance (empty in-memory map) calling apply_tag_batch
     //    with cleanup_sheet_path still removes BOTH the contact sheet AND its linked tag_hero_*.png even while 1 sticker remains pending!
@@ -835,12 +845,13 @@ test('Gate 6: Fast vs Precision dual-mode prepare_tag_batch, HD GIF Hero PNG zoo
     const prepBatchA = invokeTool('prepare_tag_batch', { batch_size: 2, lang: 'zh', mode: 'precision', context_hint: '战队甲 战队乙' }).structuredContent;
     assert.match(prepBatchA.next_step, /≤5 条 search_web/);
     assert.match(prepBatchA.next_step, /≤2 条 search_web/);
-    assert.match(prepBatchA.next_step, /高置信认出/);
-    assert.match(prepBatchA.next_step, /只看出外貌而叫不出人名\/梗名/);
-    assert.match(prepBatchA.next_step, /无字卡通\/3D 梗图优先用中文/);
-    assert.match(prepBatchA.next_step, /同一格第 1 轮最多 1 搜/);
-    assert.match(prepBatchA.next_step, /外貌\/生僻线索禁套死引号/);
-    assert.match(prepBatchA.next_step, /画面多位可辨识人物同框/);
+    assert.match(prepBatchA.next_step, /高置信已叫出具体人名/);
+    assert.match(prepBatchA.next_step, /严禁对已叫出名字的格再发 search_web 冗余验证/);
+    assert.match(prepBatchA.next_step, /无字卡通\/3D 梗图优先中文查/);
+    assert.match(prepBatchA.next_step, /单格最多 1 搜/);
+    assert.match(prepBatchA.next_step, /外貌\/生僻词禁加引号/);
+    assert.match(prepBatchA.next_step, /严禁从名单挑名盲猜/);
+    assert.match(prepBatchA.next_step, /多位人物同框/);
     assert.match(prepBatchA.next_step, /若提示列有多个团\/队\/作品/);
     assert.match(UI_STRINGS.en.autoTagPrompt(10, '', 'precision'), /<=5 searches, max 1 search per cell/);
     assert.match(UI_STRINGS.en.autoTagPrompt(10, '', 'precision'), /<=2 searches ONLY for new zoom clues/);

@@ -619,21 +619,21 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
         const hintNoteZh = contextHint
           ? isPrecision
-            ? `【一次性细分圈子参考】${contextHint}。请积极在该细分范围内辨认特征吻合的人物、角色与圈内梗并写入准确名字；对疑似属该圈但拼图仍拿不准的图，优先并行读取 zoom_path 放大并配合 search_web 核清；同时严守反锚点红线：仅对明显无关或仅外观略似的混入图/路人保持客观描述并留空 lore，绝不硬套错认；若提示列有多个团/队/作品，特征不完全吻合者严禁硬套列表内近似成员。`
-            : `【一次性圈子参考】${contextHint}。请积极在该圈子范围内辨认特征吻合的人物、角色与圈内梗并写入准确名字；同时守住反锚点红线：仅对明显无关或仅外观略似的混入图/路人保持客观描述并留空 lore，绝不硬套错认；若提示列有多个团/队/作品，特征不完全吻合者严禁硬套列表内近似成员（快速模式下仍保持 0 放图、0 搜网）。`
+            ? `【圈子参考】${contextHint}。积极在圈内认准人物/角色/梗，但对小脸、模糊或易撞脸格仍须先放大 zoom_path 核实，绝不凭小格草率定名；明显无关或仅外观略似者保持客观并留空 lore，若提示列有多个团/队/作品严禁硬套近似成员。`
+            : `【圈子参考】${contextHint}。积极在圈内认准人物/角色/梗；明显无关或仅外观略似者保持客观并留空 lore，若提示列有多个团/队/作品严禁硬套近似成员（快速模式仍锁 0 放图 0 搜网）。`
           : '';
         const hintNoteEn = contextHint
           ? isPrecision
-            ? `[One-time circle hint] ${contextHint}. Actively identify matching figures, characters, and subculture memes within this circle and put accurate names in name/keywords; for uncertain in-circle cells, zoom via zoom_path and cross-check via search_web within the 2-round cap; uphold ANTI-ANCHORING RULE strictly for clearly unrelated or merely lookalike cells (tag objectively and omit lore—NEVER force-fit lookalikes; if the hint lists multiple groups/teams/titles, NEVER force-fit a partially similar member from that list).`
-            : `[One-time circle hint] ${contextHint}. Actively identify matching figures, characters, and subculture memes within this circle and put accurate names in name/keywords; uphold ANTI-ANCHORING RULE strictly for clearly unrelated or merely lookalike cells (tag objectively and omit lore—NEVER force-fit lookalikes; if the hint lists multiple groups/teams/titles, NEVER force-fit a partially similar member from that list—stay 0 zooms, 0 searches in fast mode).`
+            ? `[Circle hint] ${contextHint}. Actively identify matching in-circle figures/characters/memes, yet still zoom small/blurry/lookalike faces via zoom_path instead of rushing a 1-shot guess; keep clearly unrelated or merely lookalike cells objective with no lore, and if multiple groups/teams/titles are listed NEVER force-fit a partially similar member.`
+            : `[Circle hint] ${contextHint}. Actively identify matching in-circle figures/characters/memes; keep clearly unrelated or merely lookalike cells objective with no lore, and if multiple groups/teams/titles are listed NEVER force-fit a partially similar member (stay 0 zooms, 0 searches in fast mode).`
           : '';
 
         const modeRuleZh = isPrecision
-          ? '【精准模式·受控两轮核验】已为本批动图预先导出原分辨率高清 Hero 关键帧 PNG（即每项的 zoom_path，静图 zoom_path 为原图）——放大单格务必读 zoom_path，切勿裸读 .gif（裸读仅见第 0 帧）。仅对已明确叫出具体姓名/角色/梗名者免搜（高置信认出具体名字后严禁再发 search_web 冗余验证）；若整批均已明确认出可直接 1 轮直出。否则对只看出外貌而叫不出人名/梗名的难图最多允许 2 轮并行核验：第 1 轮（广度优先）合并发起 ≤6 张 read_file(zoom_path) 与/或 ≤5 条 search_web，且同一格第 1 轮最多 1 搜；第 2 轮（定向补刀）最多 ≤3 张 zoom_path 与/或 ≤2 条 search_web，严禁将第 1 轮搜空的纯外貌词换序或加引号复读，仅放大后新看清文字/水印/队标或需中英文换轨时才允许对该格补第 2 搜（单格累计最多 2 搜），严禁第 3 轮！写词纪律：仅画面完整原字台词可加双引号 ""，外貌/生僻线索禁套死引号；按图面文化/文字语境选中文或英文搜词（无字卡通/3D 梗图优先用中文加“表情包 梗”查，或英文搜空后第 2 轮换中文补查）；已辨认的队标/厂牌/作品线索必一并写入查询。仍拿不准时保持客观描述并留空 lore。'
-          : '【快速模式·1 轮直出】严格 0 放图、0 search_web，仅读取 contact_sheet_path（与必要 direct_items）一轮纯视觉直接完成全部打标，耗时最稳、最省 Pro 额度；拿不准的人物/梗保持客观描述并留空 lore。';
+          ? '【精准模式·受控两轮核验】动图已预导出高清主帧 PNG 至 sheet_items[].zoom_path（静图指向原图）——放大务必读 zoom_path，严禁裸读 .gif。纯宠物/黄豆/纯字及高置信已叫出具体人名/角色/梗名者免放图免搜（严禁对已叫出名字的格再发 search_web 冗余验证；整批均确信可 1 轮直出）。凡出现真人、动漫/二游/虚拟主播或影视/赛事截帧却脸小、模糊、易撞脸或仅看出外貌/队名而叫不出具体名字者，第 1 轮须并行合并发起 ≤6 张 read_file(zoom_path) 与 ≤5 条 search_web（单格最多 1 搜，切勿无故多拆轮次）。仅放大看清新字/水印/队徽/赞助商或需中英换轨时允许第 2 轮补刀（≤3 张 zoom_path 与/或 ≤2 条 search_web，禁复读第 1 轮失败外貌词，单格累计最多 2 搜），严禁第 3 轮！写词纪律：仅完整原字台词加 ""，外貌/生僻词禁加引号；按语境选中文或英文（无字卡通/3D 梗图优先中文查或第 2 轮换中文）；可借队徽/胸口肩部赞助商文字/台词/标志性动作搜清具体名场面人物（搜出特定名场面对应的唯一人物可直接定名），但仅凭普通赛场/定妆照搜出战队/团体多人名单（无配图）且视觉仍未认出脸时，严禁从名单挑名盲猜，诚实标「战队/作品+人物描述」。'
+          : '【快速模式·1 轮直出】严格 0 放图、0 search_web，仅读 contact_sheet_path 一轮纯视觉直出，拿不准的人物/梗保持客观描述并留空 lore。';
         const modeRuleEn = isPrecision
-          ? '[Precision Mode · Controlled 2-Round Verify] Animated GIFs already have full-res HD Hero keyframe PNGs exported at sheet_items[].zoom_path (static images use their original path)—ALWAYS read zoom_path instead of raw .gif (raw .gif only shows frame 0). Skip search_web ONLY once you already know the exact person/character/meme name (NEVER fire redundant search_web checks for already-named high-confidence cells); finish in 1 shot if the whole batch is already named. Otherwise, for recognizable people, characters, or cartoon memes that you can only describe by appearance so far, allow AT MOST 2 parallel verification rounds: Round 1 (breadth-first) up to <=6 read_file(zoom_path) calls and/or <=5 search_web queries, strictly max 1 search per cell in Round 1; Round 2 (targeted follow-up) up to <=3 zoom_path reads and/or <=2 search_web queries—NEVER repeat, reorder, or quote failed Round 1 appearance-only queries, and ONLY run a 2nd search on a cell when zoom reveals new text/watermark/team-logo clues or when switching between EN/ZH language tracks (max 2 searches per cell total), NEVER Round 3! Query discipline: only wrap exact verbatim on-screen dialogue in "", NEVER put hard quotes around appearance or obscure clues; pick ZH or EN query terms matching the image culture/caption context (for textless 3D/cartoon memes in Chinese libraries, search in Chinese or switch EN->ZH in Round 2); always include recognized team logos, labels, or title clues in the query. Stay objective and omit lore if still uncertain.'
-          : '[Fast Mode · 1-Shot Pure Vision] Strictly 0 single-cell zooms and 0 search_web calls—inspect contact_sheet_path (and any direct_items) once and finish the entire batch in one shot for lowest latency and quota; stay objective and omit lore when uncertain.';
+          ? '[Precision Mode · Controlled 2-Round Verify] Animated/single-frame GIFs already have HD Hero keyframe PNGs at sheet_items[].zoom_path (static images point to their original file)—ALWAYS read zoom_path, NEVER raw .gif. Plain pets/emojis/text-only memes or cells whose exact person/character/meme name you already know with high confidence need 0 zooms and 0 searches (NEVER fire redundant search_web checks for already-named cells; finish in 1 shot if the whole batch is named). For real faces, anime/VTuber characters, or film/esports frames that are small, blurry, lookalike-prone, or only recognized by appearance/team so far, merge Round 1 in parallel: <=6 read_file(zoom_path) + <=5 search_web (max 1 search per cell; avoid splitting turns unnecessarily). Allow AT MOST Round 2 targeted follow-up (<=3 zoom_path and/or <=2 search_web ONLY for new zoom text/logo/sponsor clues or EN<->ZH switch; NEVER repeat failed Round 1 appearance queries; max 2 searches per cell total), NEVER Round 3! Query discipline: wrap only verbatim on-screen dialogue in "", NEVER hard-quote appearance/obscure clues; match ZH/EN to image context (for textless 3D/cartoon memes in Chinese libraries, prefer Chinese or switch EN->ZH in Round 2); use team logos, chest/shoulder sponsor text, captions, or iconic meme actions to identify exact scenes/people, yet for generic match/portrait photos where text-only search only returns a multi-member roster (no photos) and you cannot visually recognize the face, NEVER guess a teammate name from the roster—output "<team/show> + objective appearance".'
+          : '[Fast Mode · 1-Shot Pure Vision] Strictly 0 single-cell zooms and 0 search_web calls—inspect contact_sheet_path (and any direct_items) once and finish in one shot; stay objective and omit lore when uncertain.';
 
         return jsonRes(
           {
@@ -645,31 +645,38 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
             batch_count: batch.length,
             remaining_after_batch: Math.max(0, pending.length - batch.length),
             contact_sheet_path: sheetPath,
-            ...(isPrecision ? { hero_zoom_count: heroPaths.length } : {}),
-            sheet_items: sheetItems.map((it) => ({
-              cell: it.cellNumber,
-              id: it.id,
-              current_name: it.name,
-              animated: Boolean(it.decoded?.animated),
-              has_motion: Boolean(it.hasMotion),
-              frame_count: it.decoded?.frameCount || 1,
-              shown_frames: it.displayFrames?.length || 1,
-              media_path: it.mediaPath,
-              ...(isPrecision
-                ? {
-                    zoom_path: it.zoomPath || it.mediaPath,
-                    hero_frame_index: Number(it.heroFrame?.frameIdx ?? 0),
-                  }
-                : {}),
-            })),
-            direct_items: directItems.map((it) => ({ id: it.id, current_name: it.name, path: it.mediaPath })),
+            ...(isPrecision && heroPaths.length > 0 ? { hero_zoom_count: heroPaths.length } : {}),
+            sheet_items: sheetItems.map((it) => {
+              const isAnim = Boolean(it.decoded?.animated);
+              const frameCount = it.decoded?.frameCount || 1;
+              const shownFrames = it.displayFrames?.length || 1;
+              const heroIdx = Number(it.heroFrame?.frameIdx ?? 0);
+              const item = {
+                cell: it.cellNumber,
+                id: it.id,
+                current_name: it.name,
+              };
+              if (isAnim) {
+                item.animated = true;
+                if (frameCount > 1) item.frame_count = frameCount;
+                if (shownFrames > 1) item.shown_frames = shownFrames;
+              }
+              if (isPrecision) {
+                item.zoom_path = it.zoomPath || it.mediaPath;
+                if (isAnim || heroIdx > 0) item.hero_frame_index = heroIdx;
+              }
+              return item;
+            }),
+            ...(directItems.length > 0
+              ? { direct_items: directItems.map((it) => ({ id: it.id, current_name: it.name, path: it.mediaPath })) }
+              : {}),
             allowed_categories: allowedCategoriesForPrompt(targetLang),
             next_step:
               targetLang === 'zh'
-                ? `请先用 read_file 查看 contact_sheet_path（推荐轻量视觉档位，兼顾准度与配额）。粉色「GIF 1>2>3」/「GIF 1>2」格内金色边框大图（上方或左侧）是相邻 F1>F2>F3 连帧的高清主帧放大，整格同属 1 张动图禁数成多物体，兼读大主帧五官细节与连帧动作/字幕演变。认人/认角色优先：画面出现可辨识的真实人物（明星/歌手/爱豆/主播/选手）、动漫或游戏角色、虚拟主播、影视剧名场面或热梗原型时，务必识别并将准确姓名/角色名/作品名写入 name 或 keywords（即使画面已有台词字幕或已认出剧名，也绝不只抄字，必补具体人物/角色名与出处）；真人选手/爱豆/影视配角撞脸时，若无法同时确认脸部特征与队服/剧集/台词证据，宁可只写战队或作品名+外貌动作，严禁把同队或撞脸人物张冠李戴硬写成另一人，也绝不把虚拟主播误认成其他动漫角色；画面多位可辨识人物同框时，name 聚焦核心动作/台词主角或组合，keywords 兼顾同框关键人物与组合/作品名。${modeRuleZh} keywords 对知名热梗务必补入 2~4 个聊天常用接梗台词/触发词。双边界 lore 与安全阀：仅高置信知名梗填选填 lore（≤18字且禁忌前置，普通图必留空）；仇恨极端/种族歧视/地域黑/恶性人身攻击标 risk="high"（自动 manual_only），粉黑反讽/强阴阳或已高度解构的体育恶搞梗标 risk="edgy"（自动 dampen 且 lore 以“禁主动仅接梗；”开头，用户主动抛梗时可接招）。${hintNoteZh}最后调用 apply_tag_batch（传入 cleanup_sheet_path）一次性保存并清理临时拼图${isPrecision ? '与全部临时高清关键帧' : ''}。`
-                : `Inspect contact_sheet_path with read_file (prefer a lightweight vision tier to balance accuracy and quota). Pink "GIF 1>2>3" / "GIF 1>2" cells show a gold-bordered enlarged Hero keyframe (top or left) beside the chronological F1>F2>F3 strip—all ONE animated sticker (never count multiples); use the Hero frame for crisp faces/text and the strip for motion/caption changes. Identity-first: whenever a cell depicts a recognizable real person (celebrity/idol/streamer/athlete/pro), anime/game character, VTuber, film/TV scene, or known meme, put their accurate name/character/source in name or keywords (do NOT merely copy on-screen captions or stop at only the show name—include the specific character/actor/figure too); when live-action players/idols/actors look similar without matching face + jersey/show/quote proof, prefer team/show + objective appearance rather than misattributing a teammate or lookalike, and NEVER misidentify a VTuber as another anime character; when multiple recognizable people appear together, focus name on the lead subject of the action/caption or the group, and cover key co-stars plus group/title in keywords. ${modeRuleEn} For known memes, include 2-4 real chat catchphrases/trigger words in keywords. Dual-boundary lore & safety valve: optional lore <=35 chars with boundary FIRST (omit for ordinary memes); mark hate speech/racism/extremist/regional-hate/personal-attack risk="high" (auto manual_only) and fandom irony or widely deconstructed dark/sports parody memes risk="edgy" (auto dampen, start lore with "mirror-only;"). ${hintNoteEn} Save via apply_tag_batch with cleanup_sheet_path${isPrecision ? ' to clean up the sheet and all temporary HD Hero PNGs' : ''}.`,
+                ? `先用 read_file 查看 contact_sheet_path（推荐轻量 Low 视觉档）。粉色 GIF 格内金框大主帧与相邻 F1>F2>F3 连帧同属 1 张动图禁数成多物体。认人优先：可辨识真人/动漫/游戏/虚拟主播/影视名场面或热梗务必写入准确人名/角色名/出处（绝不只抄台词或只写剧名）；多位人物同框时 name 聚焦核心主角或组合，keywords 覆盖关键同框人物与作品/组合名；撞脸无确凿证据宁可标战队/作品+外貌，绝不张冠李戴或把虚拟主播认成其他动漫角色。${modeRuleZh} 知名热梗 keywords 补 2~4 个聊天触发词；高置信知名梗选填 lore（≤18字且禁忌前置，普通图留空）；仇恨/种族/地域黑/恶性人身攻击标 risk="high"（自动 manual_only），粉黑反讽/强阴阳/已解构恶搞梗标 risk="edgy"（自动 dampen 且 lore 以“禁主动仅接梗；”开头）。${hintNoteZh}最后调 apply_tag_batch（传 cleanup_sheet_path）保存并清理临时图${isPrecision ? '与高清关键帧' : ''}。`
+                : `Inspect contact_sheet_path via read_file (prefer a lightweight Low vision tier). Pink GIF cells pair a gold-bordered enlarged Hero keyframe with a chronological F1>F2>F3 strip—all ONE sticker (never count multiples). Identity-first: put accurate person/character/source names in name or keywords for recognizable real people, anime/game characters, VTubers, film/TV scenes, or known memes (never stop at only captions or show names); when multiple recognizable people appear together, focus name on the lead subject or group and cover key co-stars plus group/title in keywords; never misattribute lookalikes or misidentify a VTuber as another anime character. ${modeRuleEn} Include 2-4 chat catchphrases in keywords for famous memes. Dual-boundary lore & safety valve: optional lore <=35 chars with boundary FIRST (omit for ordinary memes); mark hate/racism/extremist/regional-hate/personal-attack risk="high" (auto manual_only) and fandom irony or widely deconstructed dark/sports parody risk="edgy" (auto dampen, start lore with "mirror-only;"). ${hintNoteEn} Save via apply_tag_batch with cleanup_sheet_path${isPrecision ? ' to clean up the sheet and HD Hero PNGs' : ''}.`,
           },
-          true,
+          false,
         );
       }
 
