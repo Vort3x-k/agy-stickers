@@ -260,15 +260,28 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
   }
 
   async function uploadZipFile(file) {
-    if (!file) return;
+    if (!file) return null;
     const L = t();
     showToast(L.toastImportZip(file.name), 5000);
     try {
       const sc = await callTool('ui_import_zip', { data: await fileToBase64(file) });
       await refreshLibrary();
-      showToast(L.toastImportZipOk(sc?.added || 0));
+      const added = sc?.added || 0;
+      const dup = sc?.skippedDuplicate || 0;
+      const errs = Array.isArray(sc?.errors) ? sc.errors.filter(Boolean) : [];
+      if (errs.length > 0 && added === 0 && dup === 0) {
+        showToast(L.toastImportFail(errs[0]), 4200);
+      } else if (errs.length > 0) {
+        showToast(L.toastImportedPartial(added, dup, errs.length, errs[0]), 4500);
+      } else if (added === 0 && dup > 0) {
+        showToast(L.toastImported(added, dup), 3600);
+      } else {
+        showToast(L.toastImportZipOk(added));
+      }
+      return sc;
     } catch (err) {
       showToast(L.toastImportFail(err.message), 3500);
+      return null;
     }
   }
 

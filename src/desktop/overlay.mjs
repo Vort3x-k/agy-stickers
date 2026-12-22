@@ -393,15 +393,17 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           transport.prefs().catch(() => null),
         ]);
         if (!isAlive()) return false;
-        if (prefs && typeof prefs.lang === 'string') {
-          prefLang = prefs.lang === 'zh' || prefs.lang === 'en' ? prefs.lang : 'auto';
-        }
-        customAliases =
-          prefs && prefs.customAliases && typeof prefs.customAliases === 'object' && !Array.isArray(prefs.customAliases)
-            ? prefs.customAliases
-            : {};
-        syncOverlayLocale();
         if (!Array.isArray(list)) return false;
+        if (prefs && typeof prefs === 'object') {
+          if (typeof prefs.lang === 'string') {
+            prefLang = prefs.lang === 'zh' || prefs.lang === 'en' ? prefs.lang : 'auto';
+          }
+          customAliases =
+            prefs.customAliases && typeof prefs.customAliases === 'object' && !Array.isArray(prefs.customAliases)
+              ? prefs.customAliases
+              : {};
+        }
+        syncOverlayLocale();
         for (const s of list) {
           const enCat = (CAT_EN[s.category] || '').toLowerCase();
           s._nameL = (s.name || '').toLowerCase();
@@ -964,7 +966,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     }
 
     // ── Non-destructive Shadow DOM manual-slot User Bubble Projection (zero React DOM mutation) ──
-    const TOKEN_RE = /:([^:\\r\\n]{1,32}):/g;
+    const TOKEN_RE = /:([^:\\r\\n]{1,64}):/g;
     const BUBBLE_SEL = HOST_SELECTORS.userBubble;
     const processedBubbles = new WeakMap();
     const dirtyBubbles = new WeakSet();
@@ -996,7 +998,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       const n = text.length;
       let i = 0;
       while (i < n) {
-        // CommonMark fenced code block at line start (0-3 leading spaces + >=3 backticks; closes on line with >= ticks)
+        // CommonMark fenced code block at line start (0-3 leading spaces + >=3 backticks; info string may not contain backticks; unclosed consumes to end)
         const atLineStart = i === 0 || text.charCodeAt(i - 1) === 10;
         if (atLineStart) {
           let sp = i;
@@ -1006,26 +1008,39 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
             while (sp + fTicks < n && text.charCodeAt(sp + fTicks) === 96) fTicks++;
             if (fTicks >= 3) {
               const firstNl = text.indexOf('\\n', sp + fTicks);
-              let pos = firstNl === -1 ? n : firstNl + 1;
-              let closed = -1;
-              while (pos < n) {
-                const nextNl = text.indexOf('\\n', pos);
-                const endLine = nextNl === -1 ? n : nextNl;
-                let cs = pos;
-                while (cs < endLine && cs - pos < 3 && text.charCodeAt(cs) === 32) cs++;
-                let ct = 0;
-                while (cs + ct < endLine && text.charCodeAt(cs + ct) === 96) ct++;
-                let tail = cs + ct;
-                while (tail < endLine && (text.charCodeAt(tail) === 32 || text.charCodeAt(tail) === 9 || text.charCodeAt(tail) === 13)) tail++;
-                if (ct >= fTicks && tail === endLine) {
-                  closed = endLine;
+              const infoEnd = firstNl === -1 ? n : firstNl;
+              let validFenceOpen = true;
+              for (let k = sp + fTicks; k < infoEnd; k++) {
+                if (text.charCodeAt(k) === 96) {
+                  validFenceOpen = false;
                   break;
                 }
-                pos = nextNl === -1 ? n : nextNl + 1;
               }
-              if (closed !== -1) {
-                ranges.push([sp, closed]);
-                i = closed;
+              if (validFenceOpen) {
+                let pos = firstNl === -1 ? n : firstNl + 1;
+                let closed = -1;
+                while (pos < n) {
+                  const nextNl = text.indexOf('\\n', pos);
+                  const endLine = nextNl === -1 ? n : nextNl;
+                  let cs = pos;
+                  while (cs < endLine && cs - pos < 3 && text.charCodeAt(cs) === 32) cs++;
+                  let ct = 0;
+                  while (cs + ct < endLine && text.charCodeAt(cs + ct) === 96) ct++;
+                  let tail = cs + ct;
+                  while (tail < endLine && (text.charCodeAt(tail) === 32 || text.charCodeAt(tail) === 9 || text.charCodeAt(tail) === 13)) tail++;
+                  if (ct >= fTicks && tail === endLine) {
+                    closed = endLine;
+                    break;
+                  }
+                  pos = nextNl === -1 ? n : nextNl + 1;
+                }
+                if (closed !== -1) {
+                  ranges.push([sp, closed]);
+                  i = closed;
+                  continue;
+                }
+                ranges.push([sp, n]);
+                i = n;
                 continue;
               }
             }
@@ -1035,13 +1050,17 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           i++;
           continue;
         }
-        // Inline code span: exact matching backtick count, never crossing blank lines
+        // Inline code span: exact matching backtick count, never crossing blank lines (including CRLF / whitespace-only lines)
         let ticks = 0;
         while (i + ticks < n && text.charCodeAt(i + ticks) === 96) ticks++;
         let j = i + ticks;
         let found = -1;
         while (j < n) {
-          if (text.charCodeAt(j) === 10 && j + 1 < n && text.charCodeAt(j + 1) === 10) break;
+          if (text.charCodeAt(j) === 10) {
+            let k = j + 1;
+            while (k < n && (text.charCodeAt(k) === 32 || text.charCodeAt(k) === 9 || text.charCodeAt(k) === 13)) k++;
+            if (k < n && text.charCodeAt(k) === 10) break;
+          }
           if (text.charCodeAt(j) === 96) {
             let closeTicks = 0;
             while (j + closeTicks < n && text.charCodeAt(j + closeTicks) === 96) closeTicks++;
@@ -1137,6 +1156,10 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
             TOKEN_RE.lastIndex = Math.max(match.index + 1, blockedEnd);
             continue;
           }
+        }
+        if (Array.from(match[1]).length > 32) {
+          TOKEN_RE.lastIndex = match.index + 1;
+          continue;
         }
         const stk = byName.get(match[1]);
         if (!stk) {

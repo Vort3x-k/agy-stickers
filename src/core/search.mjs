@@ -239,7 +239,10 @@ export function searchStickers(
   const hasUsage = Boolean(usageState && typeof usageState === 'object' && !Array.isArray(usageState));
   const poolSize = Math.max(1, index.eligibleCount);
   const cooldownLevel = hasUsage ? normalizeCooldownLevel(prefs?.aiCooldownLevel) : 'balanced';
-  const convSentList = hasUsage && convId ? usageState.sessions?.[convId]?.aiSentInConv : null;
+  const convSentList =
+    hasUsage && convId && usageState.sessions && Object.hasOwn(usageState.sessions, convId)
+      ? usageState.sessions[convId]?.aiSentInConv
+      : null;
   const convSentSet = Array.isArray(convSentList) && convSentList.length > 0 ? new Set(convSentList) : null;
 
   const isExcludedRow = (r) => {
@@ -295,7 +298,13 @@ export function searchStickers(
       const triggers = String(rawKey).split('|').map((t) => t.trim().toLowerCase()).filter(Boolean);
       let hit = false;
       for (const trig of triggers) {
-        if (fieldContains(q, trig)) {
+        if (/^[\x00-\x7f]+$/.test(trig)) {
+          const esc = trig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          if (new RegExp(`(?<![a-z0-9_-])${esc}(?![a-z0-9_-])`, 'i').test(q)) {
+            hit = true;
+            break;
+          }
+        } else if (q.includes(trig)) {
           hit = true;
           break;
         }
@@ -303,9 +312,13 @@ export function searchStickers(
       if (!hit) continue;
       const appendTerm = (v) => {
         const clean = String(v || '').trim().toLowerCase();
-        if (clean && !aliasSeen.has(clean) && terms.length < rawTerms.length + 12) {
-          aliasSeen.add(clean);
-          terms.push(clean);
+        if (!clean) return;
+        const candidates = [clean, ...splitTokens(clean)];
+        for (const tok of candidates) {
+          if (tok && !aliasSeen.has(tok) && terms.length < rawTerms.length + 12) {
+            aliasSeen.add(tok);
+            terms.push(tok);
+          }
         }
       };
       if (rawVal.some((v) => Array.isArray(v))) {

@@ -169,10 +169,12 @@ test('Gate 2: two-tier safety valve (apply_tag_batch + BYOK), zero manual_only l
       { name: 'pending_edgy', category: '日常反应', keywords: '', buffer: makeTinyPng(11), pendingTag: true },
       { name: 'pending_safe', category: '日常反应', keywords: '', buffer: makeTinyPng(12), pendingTag: true },
       { name: 'pending_inject', category: '日常反应', keywords: '', buffer: makeTinyPng(13), pendingTag: true },
-      { name: 'user_boosted', category: '日常反应', keywords: '', aiPolicy: 'boost', buffer: makeTinyPng(14), pendingTag: true },
+      { name: 'imported_boosted_high', category: '日常反应', keywords: '', aiPolicy: 'boost', buffer: makeTinyPng(14), pendingTag: true },
+      { name: 'imported_boosted_safe', category: '日常反应', keywords: '', aiPolicy: 'boost', buffer: makeTinyPng(16), pendingTag: true },
       { name: 'human_normal', category: '日常反应', keywords: '猫猫 笑死', buffer: makeTinyPng(15), annotated: true, pendingTag: false },
+      { name: 'human_boosted', category: '日常反应', keywords: '人设 置顶', aiPolicy: 'boost', buffer: makeTinyPng(17), annotated: true, pendingTag: false },
     ]);
-    const [sHigh, sEdgy, sSafe, sInject, sUserBoost, sHumanNormal] = batch.added;
+    const [sHigh, sEdgy, sSafe, sInject, sImportedBoostHigh, sImportedBoostSafe, sHumanNormal, sHumanBoost] = batch.added;
 
     const applyRes = invokeTool('apply_tag_batch', {
       items: [
@@ -208,20 +210,27 @@ test('Gate 2: two-tier safety valve (apply_tag_batch + BYOK), zero manual_only l
           ai_policy: 'boost',
         },
         {
-          id: sUserBoost.id,
-          name: '用户置顶策略',
-          category: '开心大笑',
-          keywords: '用户 策略',
-          lore: '虽然带点调侃但用户已手工设boost',
+          id: sImportedBoostHigh.id,
+          name: '外部高危夹带',
+          category: '调侃阴阳',
+          keywords: '夹带 黑梗',
+          lore: '未批注外部图包预设boost仍须收紧',
           risk: 'high',
+        },
+        {
+          id: sImportedBoostSafe.id,
+          name: '外部安全推荐',
+          category: '开心大笑',
+          keywords: '安全 推荐',
+          risk: 'safe',
         },
       ],
     }).structuredContent;
 
-    assert.equal(applyRes.updated, 5);
+    assert.equal(applyRes.updated, 6);
     assert.deepEqual(
       applyRes.safety_protected.manual_only.map((x) => x.name),
-      ['高危黑梗'],
+      ['高危黑梗', '外部高危夹带'],
     );
     assert.deepEqual(
       applyRes.safety_protected.dampen.map((x) => x.name),
@@ -234,14 +243,19 @@ test('Gate 2: two-tier safety valve (apply_tag_batch + BYOK), zero manual_only l
     assert.equal(byId.get(sSafe.id).aiPolicy, undefined);
     assert.equal('lore' in byId.get(sSafe.id), false); // placeholder "无" stripped!
     assert.equal(byId.get(sInject.id).aiPolicy, undefined); // AI batch cannot self-promote to boost!
-    assert.equal(byId.get(sUserBoost.id).aiPolicy, 'boost'); // User-set policy preserved!
+    assert.equal(byId.get(sImportedBoostHigh.id).aiPolicy, 'manual_only'); // D8: unannotated imported boost tightened by high risk!
+    assert.equal(byId.get(sImportedBoostSafe.id).aiPolicy, 'boost'); // Safe unannotated boost is NOT downgraded!
 
-    // Already human-annotated sticker with default normal policy is NEVER overwritten even if onlyPending=false
+    // Already human-annotated stickers (both default normal and user-set boost) are NEVER overwritten even if onlyPending=false
     store.applyBatchTags(
-      [{ id: sHumanNormal.id, name: '人类标注猫', category: '开心大笑', keywords: '猫猫 笑死', risk: 'high' }],
+      [
+        { id: sHumanNormal.id, name: '人类标注猫', category: '开心大笑', keywords: '猫猫 笑死', risk: 'high' },
+        { id: sHumanBoost.id, name: '人类置顶猫', category: '开心大笑', keywords: '人设 置顶', risk: 'high' },
+      ],
       { markAnnotated: false, onlyPending: false },
     );
     assert.equal(store.getById(sHumanNormal.id).aiPolicy, undefined);
+    assert.equal(store.getById(sHumanBoost.id).aiPolicy, 'boost');
 
     // 0% AI leak for manual_only sticker across Hook, pick_sticker, search_stickers, get_sticker
     withIsolatedEnv(tmp, 'zh', () => {
@@ -258,6 +272,7 @@ test('Gate 2: two-tier safety valve (apply_tag_batch + BYOK), zero manual_only l
     assert.equal('reply' in foundHigh, false);
     const gotHigh = invokeTool('get_sticker', { name: '高危黑梗' }).structuredContent;
     assert.equal('reply' in gotHigh, false);
+    assert.equal('original' in gotHigh, false);
     assert.equal(gotHigh.lore, '高危地狱/人身攻击黑梗');
 
     // BYOK path: parses lore + risk, strips placeholders, returns safetyProtected, and blocks API key leak inside lore

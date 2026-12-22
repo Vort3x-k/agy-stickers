@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_VERSION } from '../core/version.mjs';
+import { atomicWriteFileSync } from '../core/fs-lock.mjs';
 import { isMainEntry } from '../core/runtime.mjs';
 import { StickerStore, resolveDataDir } from '../core/store.mjs';
 import { buildCdpOverlayScript } from '../desktop/overlay.mjs';
@@ -23,6 +24,26 @@ function isPidAlive(pid) {
     return true;
   } catch (err) {
     return err?.code === 'EPERM';
+  }
+}
+
+function sleepSync(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {}
+}
+
+function writeAllSync(fd, str) {
+  const buf = Buffer.from(str, 'utf8');
+  let offset = 0;
+  while (offset < buf.length) {
+    const n = fs.writeSync(fd, buf, offset, buf.length - offset);
+    if (!n || n <= 0) {
+      const err = new Error('Short write on lock file');
+      err.code = 'ESHORTWRITE';
+      throw err;
+    }
+    offset += n;
   }
 }
 
@@ -115,7 +136,7 @@ export class SidecarController {
     this.baseUrl = '';
     this.pollTimer = null;
 
-    this._libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, sig: '0:0' };
+    this._libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, sig: '0:0', valid: false };
     this._mediaLru = new Map();
     this._mediaLruBytes = 0;
   }
@@ -123,9 +144,14 @@ export class SidecarController {
   _ensureLibraryCache() {
     try {
       const st = fs.statSync(this.indexPath);
-      if (this._libCache.mtimeMs === st.mtimeMs && this._libCache.size === st.size) return this._libCache;
+      if (this._libCache.valid && this._libCache.mtimeMs === st.mtimeMs && this._libCache.size === st.size) {
+        return this._libCache;
+      }
       const doc = JSON.parse(fs.readFileSync(this.indexPath, 'utf8'));
-      const list = (Array.isArray(doc.stickers) ? doc.stickers : []).map((s) => ({
+      if (!doc || typeof doc !== 'object' || !Array.isArray(doc.stickers)) {
+        return this._libCache.valid ? this._libCache : null;
+      }
+      const list = doc.stickers.map((s) => ({
         id: s.id,
         name: s.name,
         category: s.category || '日常反应',
@@ -146,10 +172,14 @@ export class SidecarController {
             ? rawPrefs.customAliases
             : {},
       };
-      this._libCache = { mtimeMs: st.mtimeMs, size: st.size, list, prefs, sig: `${st.mtimeMs}:${st.size}` };
+      this._libCache = { mtimeMs: st.mtimeMs, size: st.size, list, prefs, sig: `${st.mtimeMs}:${st.size}`, valid: true };
       return this._libCache;
-    } catch {
-      return { mtimeMs: -1, size: -1, list: [], prefs: {}, sig: '0:0' };
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        this._libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, sig: '0:0', valid: true };
+        return this._libCache;
+      }
+      return this._libCache.valid ? this._libCache : null;
     }
   }
 
@@ -210,13 +240,19 @@ export class SidecarController {
       return sendJson(res, 200, { ok: true, mode: 'sidecar', version: APP_VERSION, instanceId: this.instanceId }, verifiedOrigin);
     }
     if (req.method === 'GET' && pathname === '/api/version') {
-      return sendJson(res, 200, { sig: this._ensureLibraryCache().sig }, verifiedOrigin);
+      const cache = this._ensureLibraryCache();
+      if (!cache) return sendJson(res, 503, { error: 'Library temporarily unavailable' }, verifiedOrigin);
+      return sendJson(res, 200, { sig: cache.sig }, verifiedOrigin);
     }
     if (req.method === 'GET' && pathname === '/api/list') {
-      return sendJson(res, 200, this._ensureLibraryCache().list, verifiedOrigin);
+      const cache = this._ensureLibraryCache();
+      if (!cache) return sendJson(res, 503, { error: 'Library temporarily unavailable' }, verifiedOrigin);
+      return sendJson(res, 200, cache.list, verifiedOrigin);
     }
     if (req.method === 'GET' && pathname === '/api/prefs') {
-      return sendJson(res, 200, this._ensureLibraryCache().prefs, verifiedOrigin);
+      const cache = this._ensureLibraryCache();
+      if (!cache) return sendJson(res, 503, { error: 'Library temporarily unavailable' }, verifiedOrigin);
+      return sendJson(res, 200, cache.prefs, verifiedOrigin);
     }
     if (req.method === 'GET' && pathname === '/api/media') {
       const hash = String(url.searchParams.get('hash') || '');
@@ -275,86 +311,48 @@ export class SidecarController {
     });
   }
 
-  _claimOrRenewLease() {
-    const now = Date.now();
-    const payload = JSON.stringify({ instanceId: this.instanceId, pid: process.pid, ts: now });
-    try { fs.mkdirSync(this.dataDir, { recursive: true }); } catch { return false; }
+  _readLeaseStrict() {
+    let raw = '';
+    try {
+      raw = fs.readFileSync(this.leasePath, 'utf8');
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { status: 'missing' };
+      return { status: 'io_error', code: err?.code || 'EIO' };
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { status: 'corrupt' };
+      return { status: 'ok', lease: parsed };
+    } catch {
+      return { status: 'corrupt' };
+    }
+  }
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      let fd = null;
-      try {
-        fd = fs.openSync(this.leasePath, 'wx');
-        try {
-          fs.writeSync(fd, payload);
-        } catch (writeErr) {
-          try { fs.closeSync(fd); } catch {}
-          try { fs.unlinkSync(this.leasePath); } catch {}
-          throw writeErr;
-        }
-        try { fs.closeSync(fd); } catch {}
-        return true;
-      } catch (err) {
-        if (err?.code !== 'EEXIST') return false;
-      }
-
-      let cur = null;
-      try {
-        cur = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
-      } catch {
-        try {
-          const age = now - fs.statSync(this.leasePath).mtimeMs;
-          if (age > 3000 || age < -3000) {
-            fs.unlinkSync(this.leasePath);
-            continue;
-          }
-        } catch {}
-        return false;
-      }
-
-      if (cur && cur.instanceId === this.instanceId) {
-        const tmp = `${this.leasePath}.${process.pid}.${now}.${crypto.randomBytes(3).toString('hex')}.tmp`;
-        try {
-          fs.writeFileSync(tmp, payload);
-          fs.renameSync(tmp, this.leasePath);
-          return true;
-        } catch {
-          try { fs.unlinkSync(tmp); } catch {}
-          return false;
-        }
-      }
-
-      const activeOther =
-        cur &&
-        cur.instanceId &&
-        now - Number(cur.ts || 0) < SIDECAR_LEASE_TTL_MS &&
-        isPidAlive(Number(cur.pid));
-      if (activeOther) return false;
-
-      // Stale lease owned by a dead or expired instance: serialize takeover with a short token-checked .gc lock
-      const gcPath = `${this.leasePath}.gc`;
+  _withLeaseGcLock(fn, { maxRetries = 3, retryMs = 25 } = {}) {
+    const gcPath = `${this.leasePath}.gc`;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
       const gcToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
       let gcFd = null;
       try {
         gcFd = fs.openSync(gcPath, 'wx');
         try {
-          fs.writeSync(gcFd, `${gcToken}\n`);
+          writeAllSync(gcFd, `${gcToken}\n`);
         } catch {
           try { fs.closeSync(gcFd); } catch {}
+          gcFd = null;
           try { fs.unlinkSync(gcPath); } catch {}
-          return false;
+          return { acquired: false, value: undefined };
         }
         try {
-          const latest = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
-          const stillActive =
-            latest &&
-            latest.instanceId &&
-            latest.instanceId !== this.instanceId &&
-            Date.now() - Number(latest.ts || 0) < SIDECAR_LEASE_TTL_MS &&
-            isPidAlive(Number(latest.pid));
-          if (stillActive) return false;
-          fs.unlinkSync(this.leasePath);
-        } catch {
-          try { fs.unlinkSync(this.leasePath); } catch {}
+          return { acquired: true, value: fn() };
+        } finally {
+          if (gcFd !== null) {
+            try { fs.closeSync(gcFd); } catch {}
+            gcFd = null;
+            try {
+              if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
+            } catch {}
+          }
         }
       } catch (gcErr) {
         if (gcErr?.code === 'EEXIST') {
@@ -362,42 +360,87 @@ export class SidecarController {
             const gcAge = Date.now() - fs.statSync(gcPath).mtimeMs;
             if (gcAge > 5000 || gcAge < -5000) fs.unlinkSync(gcPath);
           } catch {}
+          if (attempt < maxRetries) {
+            sleepSync(retryMs);
+            continue;
+          }
+          return { acquired: false, value: undefined };
         }
-        return false;
-      } finally {
-        if (gcFd !== null) {
-          try { fs.closeSync(gcFd); } catch {}
-          try {
-            if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
-          } catch {}
-        }
+        return { acquired: false, value: undefined };
       }
     }
-    return false;
+    return { acquired: false, value: undefined };
+  }
+
+  _holdsLease() {
+    const cur = this._readLeaseStrict();
+    if (cur.status !== 'ok') return false;
+    return (
+      cur.lease.instanceId === this.instanceId &&
+      Date.now() - Number(cur.lease.ts || 0) < SIDECAR_LEASE_TTL_MS
+    );
+  }
+
+  _claimOrRenewLease() {
+    try { fs.mkdirSync(this.dataDir, { recursive: true }); } catch { return false; }
+    const res = this._withLeaseGcLock(() => {
+      const now = Date.now();
+      const payload = JSON.stringify({ instanceId: this.instanceId, pid: process.pid, ts: now });
+      const cur = this._readLeaseStrict();
+
+      if (cur.status === 'io_error') return false;
+
+      if (cur.status === 'corrupt') {
+        try {
+          const age = now - fs.statSync(this.leasePath).mtimeMs;
+          if (!(age > 3000 || age < -3000)) return false;
+        } catch {
+          return false;
+        }
+        try {
+          atomicWriteFileSync(this.leasePath, payload);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      if (cur.status === 'ok') {
+        if (cur.lease.instanceId === this.instanceId) {
+          try {
+            atomicWriteFileSync(this.leasePath, payload);
+            return true;
+          } catch {
+            return false;
+          }
+        }
+        const activeOther =
+          cur.lease.instanceId &&
+          now - Number(cur.lease.ts || 0) < SIDECAR_LEASE_TTL_MS &&
+          isPidAlive(Number(cur.lease.pid));
+        if (activeOther) return false;
+      }
+
+      try {
+        atomicWriteFileSync(this.leasePath, payload);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    return Boolean(res.acquired && res.value);
   }
 
   _releaseLease() {
-    const gcPath = `${this.leasePath}.gc`;
-    const gcToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-    let gcFd = null;
-    try {
-      gcFd = fs.openSync(gcPath, 'wx');
-      try { fs.writeSync(gcFd, `${gcToken}\n`); } catch {}
-    } catch (gcErr) {
-      if (gcErr?.code === 'EEXIST') return;
-    }
-    try {
-      if (!fs.existsSync(this.leasePath)) return;
-      const cur = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
-      if (cur && cur.instanceId === this.instanceId) fs.unlinkSync(this.leasePath);
-    } catch {} finally {
-      if (gcFd !== null) {
-        try { fs.closeSync(gcFd); } catch {}
-        try {
-          if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
-        } catch {}
-      }
-    }
+    this._withLeaseGcLock(
+      () => {
+        const cur = this._readLeaseStrict();
+        if (cur.status === 'ok' && cur.lease.instanceId === this.instanceId) {
+          try { fs.unlinkSync(this.leasePath); } catch {}
+        }
+      },
+      { maxRetries: 3, retryMs: 20 },
+    );
   }
 
   async syncOnce() {
@@ -415,6 +458,9 @@ export class SidecarController {
       targets = await this.listTargets(port);
     } catch {
       return { connected: false, port, source, totalPages: 0, mountedNow: 0, alreadyMounted: 0, skipped: 0 };
+    }
+    if (!this._holdsLease()) {
+      return { connected: true, port: null, source: 'lease_busy', totalPages: 0, mountedNow: 0, alreadyMounted: 0, skipped: 0 };
     }
 
     const pages = filterChatPages(targets);
@@ -489,6 +535,7 @@ export class SidecarController {
           const isoVerdict = needsMountState(isoProbe?.result?.value);
           if (isoVerdict !== 'mount') return isoVerdict;
 
+          if (!this._holdsLease()) return 'skipped';
           // Bind verified origin to CORS allowlist right before injecting overlay into isolated world
           this.allowedOrigins.add(expectedOrigin);
           const mountRes = await send('Runtime.evaluate', {

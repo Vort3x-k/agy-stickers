@@ -223,7 +223,7 @@ function allocateUniqueNameFromLookup(hasLower, baseName) {
   if (!hasLower(candidate.toLowerCase())) return candidate;
   for (let i = 2; i < 10000; i++) {
     const suffix = `_${i}`;
-    const trimmed = candidate.slice(0, Math.max(1, 32 - suffix.length)) + suffix;
+    const trimmed = sliceCodePoints(candidate, Math.max(1, 32 - suffix.length)).trim() + suffix;
     if (!hasLower(trimmed.toLowerCase())) return trimmed;
   }
   return `stk_${crypto.randomBytes(4).toString('hex')}`;
@@ -261,8 +261,8 @@ export class StickerStore {
     };
   }
 
-  getPrefs() {
-    const rawPrefs = this.readIndex().prefs || {};
+  getPrefs({ fresh = false } = {}) {
+    const rawPrefs = this.readIndex({ fresh }).prefs || {};
     return {
       ...DEFAULT_PREFS,
       ...rawPrefs,
@@ -302,7 +302,7 @@ export class StickerStore {
       categories[s.category] = (categories[s.category] || 0) + 1;
       if (s.animated) animated++;
       if (s.annotated) annotated++;
-      if (s.pendingTag) pendingTag++;
+      if (s.pendingTag && !s.annotated) pendingTag++;
       if (s.pinned) pinned++;
     }
 
@@ -418,8 +418,8 @@ export class StickerStore {
     return `![](${this.mediaUriFor(sticker)})`;
   }
 
-  listAll() {
-    return this._loadCache().doc.stickers;
+  listAll({ fresh = false } = {}) {
+    return this._loadCache(fresh).doc.stickers;
   }
 
   getById(id, { fresh = false } = {}) {
@@ -646,6 +646,7 @@ export class StickerStore {
       }
 
       const removedStarters = [];
+      const warnings = [];
       if (added.length > 0) {
         const addedIds = new Set(added.map((s) => s.id));
         const kept = [];
@@ -656,9 +657,18 @@ export class StickerStore {
         if (removedStarters.length > 0) doc.stickers = kept;
         this._writeIndex(doc);
         if (this._cleanupOrphanMedia(doc.stickers, removedStarters, fps)) fpsDirty = true;
+        if (removedStarters.length > 0) {
+          pruneUsageOrphans(this.dataDir, new Set(doc.stickers.map((s) => s.id)));
+        }
       }
-      if (fpsDirty) this.writeFingerprints(fps);
-      return { added, duplicates, errors, removedStarter: removedStarters.length };
+      if (fpsDirty) {
+        try {
+          this.writeFingerprints(fps);
+        } catch (err) {
+          warnings.push(`Failed to persist fingerprints cache: ${err?.message || err}`);
+        }
+      }
+      return { added, duplicates, errors, ...(warnings.length > 0 ? { warnings } : {}), removedStarter: removedStarters.length };
     });
   }
 
@@ -704,6 +714,16 @@ export class StickerStore {
       const hasAnyMetaArg = newName !== undefined || category !== undefined || keywords !== undefined || lore !== undefined;
       const hasMetaEdit = promoteAnnotatedOnMetaDiff ? hasAnyMetaArg && (metaDiff || !policyChanged) : hasAnyMetaArg;
 
+      const effectiveLore = lore !== undefined ? cleanLore : sanitizeLore(cur.lore || '');
+      const keepBlankPending =
+        Boolean(cur.pendingTag) &&
+        !cur.annotated &&
+        annotated === undefined &&
+        pendingTag === undefined &&
+        !targetKw &&
+        ((keywords === undefined && lore === undefined) ||
+          (!effectiveLore && nameChanged && !catChanged && !kwChanged && !loreChanged));
+
       cur.name = targetName;
       cur.category = targetCat;
       cur.keywords = targetKw;
@@ -716,10 +736,10 @@ export class StickerStore {
         if (normPolicy === 'normal') delete cur.aiPolicy;
         else cur.aiPolicy = normPolicy;
       }
-      const effectiveAnnotated = annotated !== undefined ? Boolean(annotated) : hasMetaEdit ? true : undefined;
+      const effectiveAnnotated = annotated !== undefined ? Boolean(annotated) : hasMetaEdit && !keepBlankPending ? true : undefined;
       if (effectiveAnnotated !== undefined) cur.annotated = effectiveAnnotated;
       if (pendingTag !== undefined) cur.pendingTag = Boolean(pendingTag);
-      else if (hasMetaEdit && (targetKw.length > 0 || effectiveAnnotated === true)) cur.pendingTag = false;
+      else if (!keepBlankPending && hasMetaEdit && (targetKw.length > 0 || effectiveAnnotated === true)) cur.pendingTag = false;
       cur.updatedAt = new Date().toISOString();
 
       this._writeIndex(doc);
@@ -766,29 +786,37 @@ export class StickerStore {
           if (item.lore !== undefined) {
             const cleanLore = sanitizeLore(item.lore, { stripPlaceholders: !markAnnotated });
             if (cleanLore) rec.lore = cleanLore;
-            else delete rec.lore;
+            else if (markAnnotated) delete rec.lore;
           }
 
-          // Two-tier safety valve: auto-protect risky/edgy memes without overriding user-set policies
-          // or human-annotated stickers; AI batches can only down-regulate (never self-promote to boost)
-          if (!rec.aiPolicy && (!rec.annotated || markAnnotated)) {
+          // Two-tier safety valve: auto-protect risky/edgy memes without overriding human-annotated stickers.
+          // For unannotated stickers (!rec.annotated), AI batches always compare strict rank
+          // (manual_only > dampen > normal > boost) and tighten whenever a stricter restriction applies,
+          // including overriding externally imported boost/dampen, while never self-promoting or loosening.
+          if (!rec.annotated || markAnnotated) {
             const rawExplicit = item.aiPolicy ?? item.ai_policy;
-            const restrictRank = (p) => (p === 'manual_only' ? 2 : p === 'dampen' ? 1 : 0);
+            const restrictRank = (p) => (p === 'manual_only' ? 3 : p === 'dampen' ? 2 : p === 'boost' ? 0 : 1);
             const hasExplicit = rawExplicit !== undefined && isValidAiPolicy(rawExplicit);
             const explicitPolicy = hasExplicit ? normalizeAiPolicy(rawExplicit) : 'normal';
             const riskPolicy = item.risk !== undefined ? aiPolicyFromRisk(item.risk) : 'normal';
-            let resolvedPolicy = 'normal';
-            if (markAnnotated && hasExplicit) {
-              resolvedPolicy = explicitPolicy;
+            const existingPolicy = normalizeAiPolicy(rec.aiPolicy);
+            if (markAnnotated) {
+              if (hasExplicit) {
+                if (explicitPolicy === 'normal') delete rec.aiPolicy;
+                else rec.aiPolicy = explicitPolicy;
+              } else if (!rec.aiPolicy && (riskPolicy === 'manual_only' || riskPolicy === 'dampen')) {
+                rec.aiPolicy = riskPolicy;
+                safetyProtected[riskPolicy].push({ id: rec.id, name: rec.name, lore: rec.lore || '' });
+              }
             } else {
-              // AI batch tagging always takes the stricter restriction when both risk and ai_policy are supplied
-              resolvedPolicy = restrictRank(riskPolicy) >= restrictRank(explicitPolicy) ? riskPolicy : explicitPolicy;
-            }
-            if (resolvedPolicy === 'manual_only' || resolvedPolicy === 'dampen') {
-              rec.aiPolicy = resolvedPolicy;
-              safetyProtected[resolvedPolicy].push({ id: rec.id, name: rec.name, lore: rec.lore || '' });
-            } else if (resolvedPolicy === 'boost' && markAnnotated) {
-              rec.aiPolicy = 'boost';
+              const aiCandidate = restrictRank(riskPolicy) >= restrictRank(explicitPolicy) ? riskPolicy : explicitPolicy;
+              if (
+                (aiCandidate === 'manual_only' || aiCandidate === 'dampen') &&
+                restrictRank(aiCandidate) > restrictRank(existingPolicy)
+              ) {
+                rec.aiPolicy = aiCandidate;
+                safetyProtected[aiCandidate].push({ id: rec.id, name: rec.name, lore: rec.lore || '' });
+              }
             }
           }
 
@@ -868,11 +896,13 @@ export class StickerStore {
     } catch {}
   }
 
-  deleteSticker(identifier) {
+  deleteSticker(identifier, { strictId = false } = {}) {
     return withFileLockSync(this.lockPath, () => {
       const doc = this.readIndex({ fresh: true });
-      const key = cleanKey(identifier);
-      const target = this._findByKey(doc.stickers, key);
+      const key = strictId ? String(identifier ?? '').trim() : cleanKey(identifier);
+      const target = strictId
+        ? doc.stickers.find((s) => s.id === key) || null
+        : this._findByKey(doc.stickers, key);
       const idx = target ? doc.stickers.indexOf(target) : -1;
       if (idx === -1) throw new Error(`Sticker not found: "${key}"`);
       const [removed] = doc.stickers.splice(idx, 1);
@@ -1116,10 +1146,10 @@ export class StickerStore {
         }
       }
 
-      const corruptedUsageState = hasUsage && usageInfo.corrupted;
+      const corruptedUsageState = hasUsage && usageInfo.corrupted && !usageInfo.ioError;
       const validUsageIds = new Set(keptStickers.map((s) => s.id));
       const staleUsageItems =
-        corruptedIndex || missingIndexWithMedia || !hasUsage || corruptedUsageState
+        corruptedIndex || missingIndexWithMedia || !hasUsage || corruptedUsageState || usageInfo.ioError
           ? []
           : Object.keys(usageInfo.state.items || {}).filter((id) => !validUsageIds.has(id));
 
@@ -1324,7 +1354,7 @@ export class StickerStore {
             corruptedIndex || missingIndexWithMedia
               ? null
               : new Set((doc ? doc.stickers : keptStickers).map((s) => s.id));
-          const usageFix = pruneUsageOrphans(this.dataDir, validIdsNow);
+          const usageFix = pruneUsageOrphans(this.dataDir, validIdsNow, { resetOnCorrupt: Boolean(issues.corruptedUsageState) });
           if (usageFix.resetCorrupted) {
             repairedCounts.resetCorruptedUsageState = 1;
             didRepair = true;

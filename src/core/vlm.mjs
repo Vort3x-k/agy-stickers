@@ -1,6 +1,7 @@
 import { allowedCategoriesForPrompt, detectSystemLang, findByokEnvEntry, isLoopbackHostname } from './i18n.mjs';
 import { buildContactSheet } from './media.mjs';
 import { mimeForExt, normalizeSafetyRisk, sanitizeLore } from './store.mjs';
+import { isValidAiPolicy, normalizeAiPolicy } from './usage.mjs';
 
 export const DEFAULT_GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1';
@@ -556,6 +557,9 @@ function validateModelTagItems(rawItems, allowedIds, apiKey) {
     }
     const lore = sanitizeLore(item.lore, { stripPlaceholders: true });
     const risk = normalizeSafetyRisk(item.risk);
+    const rawPolicy = item.aiPolicy ?? item.ai_policy;
+    const normPolicy = rawPolicy !== undefined && isValidAiPolicy(rawPolicy) ? normalizeAiPolicy(rawPolicy) : '';
+    const aiPolicy = normPolicy === 'manual_only' || normPolicy === 'dampen' ? normPolicy : '';
     seenIds.add(id);
     accepted.push({
       id,
@@ -564,6 +568,7 @@ function validateModelTagItems(rawItems, allowedIds, apiKey) {
       keywords,
       ...(lore ? { lore } : {}),
       ...(risk !== 'safe' ? { risk } : {}),
+      ...(aiPolicy ? { ai_policy: aiPolicy } : {}),
     });
   }
   return { accepted, rejectedErrors };
@@ -651,7 +656,7 @@ export async function runByokTagBatch(store, options = {}) {
   const contextHint = sanitizeContextHint(options.contextHint);
   const fetchImpl = options.fetchImpl || fetch;
   const signal = options.signal;
-  const pending = store.listAll().filter((s) => s.pendingTag);
+  const pending = store.listAll().filter((s) => s.pendingTag && !s.annotated);
   if (pending.length === 0) {
     return {
       done: true,
@@ -739,7 +744,7 @@ export async function runByokTagBatch(store, options = {}) {
 export async function runByokAutoTag(store, options = {}) {
   const cfg = resolveByokConfig(options);
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
-  const totalPending = store.listAll().filter((s) => s.pendingTag).length;
+  const totalPending = store.listAll().filter((s) => s.pendingTag && !s.annotated).length;
   if (totalPending === 0) {
     return { mode: cfg.tagMode, totalPending: 0, updated: 0, remainingPending: 0, errors: [], safetyProtected: { manual_only: [], dampen: [] }, usage: emptyUsage() };
   }
@@ -752,7 +757,7 @@ export async function runByokAutoTag(store, options = {}) {
   const usage = emptyUsage();
 
   for (let iter = 0; iter < totalBatches + 2; iter++) {
-    const remainingNow = store.listAll().filter((s) => s.pendingTag).length;
+    const remainingNow = store.listAll().filter((s) => s.pendingTag && !s.annotated).length;
     if (remainingNow === 0) break;
     batchNum++;
     const count = Math.min(cfg.batchSize, remainingNow);

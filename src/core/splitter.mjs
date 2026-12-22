@@ -1885,16 +1885,40 @@ function trimCellRect(frame, x0, x1, y0, y1, bg) {
         if (isFgPixel(data, (y * w + x) << 2, trimBg)) fgPx++;
       }
     }
+    const fgDensity = fgPx / Math.max(1, totalPx);
+    const estFgArea = fgW * fgH * fgDensity;
+    const minSide = Math.min(fgW, fgH);
+    const maxSide = Math.max(fgW, fgH);
+    const touchesStripEdge =
+      tx0 === stripX0 || tx1 === stripX1 - 1 || ty0 === stripY0 || ty1 === stripY1 - 1;
+    const isTinySpeck = minSide < 3 || (fgW < 12 && fgH < 12);
+    const isThinNoise =
+      (fgW < 12 || fgH < 12) &&
+      (maxSide < 24 || fgDensity < 0.25 || estFgArea < 120 || (minSide <= 3 && touchesStripEdge));
     const cellAreaRatio = (fgW * fgH) / Math.max(1, cw * ch);
-    if (fgW < 12 || fgH < 12 || (cellAreaRatio < 0.015 && fgPx / Math.max(1, totalPx) < 0.15)) {
+    if (isTinySpeck || isThinNoise || (cellAreaRatio < 0.015 && fgDensity < 0.15)) {
       return { empty: true, x0: stripX0, x1: stripX1, y0: stripY0, y1: stripY1 };
     }
 
-    const pad = Math.max(2, Math.round(Math.max(fgW, fgH) * 0.02));
+    const pad = Math.max(2, Math.round(maxSide * 0.02));
     rx0 = Math.max(stripX0, tx0 - pad);
     rx1 = Math.min(stripX1, tx1 + 1 + pad);
     ry0 = Math.max(stripY0, ty0 - pad);
     ry1 = Math.min(stripY1, ty1 + 1 + pad);
+    if (rx1 - rx0 < 8 && stripX1 - stripX0 >= 8) {
+      const needX = 8 - (rx1 - rx0);
+      const growLeft = Math.min(rx0 - stripX0, Math.ceil(needX / 2));
+      rx0 -= growLeft;
+      rx1 = Math.min(stripX1, rx0 + 8);
+      rx0 = Math.max(stripX0, rx1 - 8);
+    }
+    if (ry1 - ry0 < 8 && stripY1 - stripY0 >= 8) {
+      const needY = 8 - (ry1 - ry0);
+      const growTop = Math.min(ry0 - stripY0, Math.ceil(needY / 2));
+      ry0 -= growTop;
+      ry1 = Math.min(stripY1, ry0 + 8);
+      ry0 = Math.max(stripY0, ry1 - 8);
+    }
   }
 
   return { empty: false, x0: rx0, x1: rx1, y0: ry0, y1: ry1 };

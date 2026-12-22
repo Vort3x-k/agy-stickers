@@ -105,8 +105,9 @@ test('Desktop IPC bridge rejects remote origins, subframes, and missing senders 
     const toHost = (v) => JSON.parse(JSON.stringify(v));
 
     // Untrusted callers (including missing sender.mainFrame) must be blocked across all 5 channels
+    // agy-stickers:list returns null so untrusted/failed syncs never masquerade as a synced empty library (C9)
     for (const badEvt of [subframeEvt, missingMainFrameEvt, evilEvt, missingEvt]) {
-      assert.deepEqual(toHost(handlers.get('agy-stickers:list')(badEvt)), []);
+      assert.equal(handlers.get('agy-stickers:list')(badEvt), null);
       assert.deepEqual(toHost(handlers.get('agy-stickers:prefs')(badEvt)), {});
       assert.equal(handlers.get('agy-stickers:media')(badEvt, { hash: sticker.hash, ext: sticker.ext }), null);
       assert.deepEqual(

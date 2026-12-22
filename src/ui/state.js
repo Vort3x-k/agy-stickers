@@ -34,6 +34,7 @@ export const state = {
   query: '',
   editingId: null,
   editingPolicy: 'normal',
+  editingOrigPolicy: 'normal',
   mediaCache: new Map(),
   renderedItems: [],
   canMessage: false,
@@ -60,6 +61,9 @@ export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (k === 'dataset') Object.assign(node.dataset, v);
+    else if (v !== undefined && (k.startsWith('aria-') || k === 'role') && typeof node.setAttribute === 'function') {
+      node.setAttribute(k, String(v));
+    }
     else if (v !== undefined) node[k] = v;
   }
   for (const ch of children) if (ch != null) node.append(ch);

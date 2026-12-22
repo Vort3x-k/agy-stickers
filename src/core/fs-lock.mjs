@@ -53,13 +53,26 @@ function parseLockOwner(raw) {
   return { complete: hasValidPid && text.split('\n').length >= 3, ownerPid: hasValidPid ? ownerPid : 0 };
 }
 
+function writeAllSync(fd, str) {
+  const buf = Buffer.from(str, 'utf8');
+  const written = fs.writeSync(fd, buf, 0, buf.length);
+  if (written !== buf.length) {
+    const err = new Error(`Short lock write (${written}/${buf.length} bytes)`);
+    err.code = 'ESHORTWRITE';
+    throw err;
+  }
+}
+
 function isLockStale(lockPath) {
   const st = fs.statSync(lockPath);
   const ageMs = Date.now() - st.mtimeMs;
-  let parsed = { complete: false, ownerPid: 0 };
+  let raw;
   try {
-    parsed = parseLockOwner(fs.readFileSync(lockPath, 'utf8'));
-  } catch {}
+    raw = fs.readFileSync(lockPath, 'utf8');
+  } catch {
+    return false;
+  }
+  const parsed = parseLockOwner(raw);
   const hasValidPid = parsed.ownerPid > 0;
   const ownerAlive = hasValidPid && isPidAlive(parsed.ownerPid);
   // Treat negative ageMs < -1000 as clock rollback when PID is confirmed dead on a complete lock record
@@ -76,9 +89,10 @@ function tryCleanupStaleLock(lockPath) {
   try {
     gcFd = fs.openSync(gcPath, 'wx');
     try {
-      fs.writeSync(gcFd, `${gcToken}\n`);
+      writeAllSync(gcFd, `${gcToken}\n`);
     } catch {
       try { fs.closeSync(gcFd); } catch {}
+      gcFd = null;
       try { fs.unlinkSync(gcPath); } catch {}
       return false;
     }
@@ -100,6 +114,7 @@ function tryCleanupStaleLock(lockPath) {
   } finally {
     if (gcFd !== null) {
       try { fs.closeSync(gcFd); } catch {}
+      gcFd = null;
       try {
         if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
       } catch {}
@@ -112,13 +127,13 @@ export function withFileLockSync(lockPath, fn, { timeoutMs = 8000, retryMs = 25 
   const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   const sleepInterval = Math.max(5, Number(retryMs) || 25);
   let fd = null;
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   while (fd === null) {
     let openedFd = null;
     try {
       openedFd = fs.openSync(lockPath, 'wx');
       try {
-        fs.writeSync(openedFd, `${process.pid}\n${Date.now()}\n${token}\n`);
+        writeAllSync(openedFd, `${process.pid}\n${Date.now()}\n${token}\n`);
       } catch (writeErr) {
         try { fs.closeSync(openedFd); } catch {}
         try { fs.unlinkSync(lockPath); } catch {}
@@ -130,7 +145,7 @@ export function withFileLockSync(lockPath, fn, { timeoutMs = 8000, retryMs = 25 
       try {
         if (isLockStale(lockPath) && tryCleanupStaleLock(lockPath)) continue;
       } catch {}
-      if (Date.now() > deadline) {
+      if (performance.now() > deadline) {
         const errTimeout = new Error('Library lock timed out; please retry');
         errTimeout.code = 'ELOCKTIMEOUT';
         throw errTimeout;

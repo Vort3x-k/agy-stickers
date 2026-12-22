@@ -107,6 +107,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
   let busy = false;
   let busyText = '';
   let queuedUploads = [];
+  let analyzeSeq = 0;
 
   function isOpen() {
     return !$('splitDrawer').classList.contains('hidden');
@@ -131,7 +132,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       useAutoCuts: Boolean(prop),
       trimMargins: true,
       skipEmpty: true,
-      deleteOriginal: sourceKind === 'existing',
+      deleteOriginal: false,
     };
   }
 
@@ -455,6 +456,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       showToast(t().toastSplitUnsupported, 3000);
       return false;
     }
+    analyzeSeq++;
     batchItems = [];
     tweakIndex = -1;
     const item = buildItem({ sourceKind, id, file, filename, previewDataUrl, analysis, tier: 'high' });
@@ -470,6 +472,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
    */
   function openUploadQueue(items) {
     if (!Array.isArray(items) || items.length === 0) return;
+    analyzeSeq++;
     const built = items
       .filter((it) => it?.analysis?.canSplit && it.analysis.width && it.analysis.height)
       .map((it) =>
@@ -526,10 +529,12 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
   async function openForExistingSticker(id) {
     if (busy) return;
+    const seq = ++analyzeSeq;
     const L = t();
     try {
       showToast(L.toastSplitAnalyzing, 4000);
       const sc = await callTool('ui_analyze_sheet', { id });
+      if (seq !== analyzeSeq || busy || mode === 'batch' || mode === 'batch_tweak') return;
       if (!sc || !sc.canSplit) {
         return void showToast(sc?.isAnimated ? L.toastSplitNoGif : L.toastSplitUnsupported, 3200);
       }
@@ -544,12 +549,14 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         analysis: sc,
       });
     } catch (err) {
+      if (seq !== analyzeSeq) return;
       showToast(L.toastSplitFail(err.message), 3200);
     }
   }
 
   async function openForLocalFile(file) {
     if (busy || !file) return;
+    const seq = ++analyzeSeq;
     const L = t();
     try {
       const dataUrl = await new Promise((resolve, reject) => {
@@ -558,8 +565,10 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         reader.onerror = () => reject(new Error('Failed to read image'));
         reader.readAsDataURL(file);
       });
+      if (seq !== analyzeSeq || busy || mode === 'batch' || mode === 'batch_tweak') return;
       showToast(L.toastSplitAnalyzing, 4000);
       const sc = await callTool('ui_analyze_sheet', { data: dataUrl, filename: file.name });
+      if (seq !== analyzeSeq || busy || mode === 'batch' || mode === 'batch_tweak') return;
       if (!sc || !sc.canSplit) {
         return void showToast(sc?.isAnimated ? L.toastSplitNoGif : L.toastSplitUnsupported, 3200);
       }
@@ -571,12 +580,14 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         analysis: sc,
       });
     } catch (err) {
+      if (seq !== analyzeSeq) return;
       showToast(L.toastSplitFail(err.message), 3200);
     }
   }
 
   function closeAll() {
     if (busy) return;
+    analyzeSeq++;
     mode = 'closed';
     active = null;
     batchItems = [];

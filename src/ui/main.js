@@ -32,7 +32,8 @@ const app = new App({ name: 'AGY Stickers Studio', version: STUDIO_VERSION }, {}
 let diceSeq = 0;
 let diceTimer = null;
 let ctxDeleteTimer = null;
-let ctxDeleting = false;
+const deletingIds = new Set();
+let drawerBusy = false;
 let suppressCtxScrollCloseUntil = 0;
 let ctxAnchorCoords = { x: 8, y: 8 };
 
@@ -320,11 +321,34 @@ function armBulkConfirm(kind) {
   }, 5000);
 }
 
+function syncBulkBarPadding() {
+  const wrap = $('gridWrap');
+  const bar = $('bulkBar');
+  if (!wrap || !bar) return;
+  const visible = !bar.classList.contains('hidden');
+  wrap.classList.toggle('has-bulk-bar', visible);
+  if (!visible) {
+    wrap.style.paddingBottom = '';
+    return;
+  }
+  const applyHeight = () => {
+    if (bar.classList.contains('hidden')) return;
+    const h = bar.offsetHeight || bar.getBoundingClientRect?.().height || 0;
+    wrap.style.paddingBottom = `${Math.max(116, Math.ceil(h) + 32)}px`;
+  };
+  applyHeight();
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(applyHeight);
+}
+
 function renderBulkBar(visibleItems = state.renderedItems) {
   const bar = $('bulkBar');
   const selCount = state.selectedIds.size;
   const shouldShow = (selCount > 0 || state.clearAllPrompt) && state.stickers.length > 0;
-  if (!shouldShow) return void bar.classList.add('hidden');
+  if (!shouldShow) {
+    bar.classList.add('hidden');
+    syncBulkBarPadding();
+    return;
+  }
 
   const L = t();
   const visibleIds = visibleItems.map((s) => s.id);
@@ -350,6 +374,7 @@ function renderBulkBar(visibleItems = state.renderedItems) {
 
   $('btnBulkDone').textContent = L.btnBulkDone;
   bar.classList.remove('hidden');
+  syncBulkBarPadding();
 }
 
 function syncSelectionDom(visibleItems = state.renderedItems) {
@@ -408,6 +433,7 @@ function clearSelection({ syncDom = true } = {}) {
   state.lastSelectedId = null;
   clearBulkConfirm();
   $('bulkBar').classList.add('hidden');
+  syncBulkBarPadding();
   if (syncDom) syncSelectionDom();
 }
 
@@ -426,9 +452,7 @@ function closeContextCard() {
     pop.setAttribute('aria-hidden', 'true');
   }
   state.ctxStickerId = null;
-  state.ctxStickerId = null;
   state.ctxDeleteArmed = false;
-  ctxDeleting = false;
   clearTimeout(ctxDeleteTimer);
   ctxDeleteTimer = null;
   syncCtxHighlight();
@@ -495,7 +519,7 @@ function renderContextCardContent(s) {
     );
   }
 
-  const kws = String(s.keywords || '').trim().split(/\s+/).filter(Boolean);
+  const kws = String(s.keywords || '').trim().split(/[\s,，、/+|]+/).filter(Boolean);
   const kwWrap = el('div', { className: 'ctx-kw-list' });
   if (kws.length > 0) {
     for (const w of kws) kwWrap.appendChild(el('span', { className: 'ctx-kw-chip', textContent: w }));
@@ -585,26 +609,33 @@ function renderContextCardContent(s) {
       }),
     );
   }
+  const isDeletingThis = deletingIds.has(s.id);
   const delBtn = el('button', {
     className: `ctx-act-btn danger${state.ctxDeleteArmed ? ' armed' : ''}`,
     type: 'button',
+    dataset: { ctxAction: 'delete', stickerId: s.id },
+    disabled: isDeletingThis,
     textContent: state.ctxDeleteArmed ? L.ctxBtnDeleteConfirm : L.ctxBtnDelete,
     onclick: async () => {
-      if (ctxDeleting) return;
+      if (deletingIds.has(s.id)) return;
       if (!state.ctxDeleteArmed) {
+        const armedId = s.id;
         state.ctxDeleteArmed = true;
         delBtn.classList.add('armed');
         delBtn.textContent = L.ctxBtnDeleteConfirm;
         clearTimeout(ctxDeleteTimer);
         ctxDeleteTimer = setTimeout(() => {
-          if (!state.ctxStickerId || ctxDeleting) return;
+          if (state.ctxStickerId !== armedId || deletingIds.has(armedId)) return;
           state.ctxDeleteArmed = false;
-          delBtn.classList.remove('armed');
-          delBtn.textContent = t().ctxBtnDelete;
+          const liveBtn = $('ctxCard')?.querySelector('[data-ctx-action="delete"]');
+          if (liveBtn && liveBtn.dataset?.stickerId === armedId) {
+            liveBtn.classList.remove('armed');
+            liveBtn.textContent = t().ctxBtnDelete;
+          }
         }, 5000);
         return;
       }
-      ctxDeleting = true;
+      deletingIds.add(s.id);
       clearTimeout(ctxDeleteTimer);
       ctxDeleteTimer = null;
       delBtn.disabled = true;
@@ -612,13 +643,15 @@ function renderContextCardContent(s) {
         await callTool('ui_delete', { id: s.id });
         state.mediaCache.delete(s.id);
         state.selectedIds.delete(s.id);
-        closeContextCard();
+        if (state.ctxStickerId === s.id) closeContextCard();
         await refreshLibrary();
         showToast(L.toastDeleted);
       } catch (err) {
-        ctxDeleting = false;
-        delBtn.disabled = false;
+        const liveBtn = $('ctxCard')?.querySelector('[data-ctx-action="delete"]');
+        if (liveBtn && liveBtn.dataset?.stickerId === s.id) liveBtn.disabled = false;
         showToast(L.toastDeleteFail(err.message), 3000);
+      } finally {
+        deletingIds.delete(s.id);
       }
     },
   });
@@ -647,7 +680,6 @@ function openContextCard(s, clientX, clientY) {
   $('packPopover').classList.add('hidden');
   state.ctxStickerId = latest.id;
   state.ctxDeleteArmed = false;
-  ctxDeleting = false;
   clearTimeout(ctxDeleteTimer);
   ctxDeleteTimer = null;
   ctxAnchorCoords = { x: clientX || 0, y: clientY || 0 };
@@ -668,7 +700,15 @@ function renderAll() {
   const validIds = new Set(state.stickers.map((s) => s.id));
   for (const id of Array.from(state.selectedIds)) if (!validIds.has(id)) state.selectedIds.delete(id);
   if (state.stickers.length === 0 && (state.selectedIds.size > 0 || state.clearAllPrompt)) clearSelection({ syncDom: false });
-  if (state.ctxStickerId && !validIds.has(state.ctxStickerId)) closeContextCard();
+  if (state.ctxStickerId) {
+    const liveCtx = state.stickers.find((x) => x.id === state.ctxStickerId);
+    if (!liveCtx) {
+      closeContextCard();
+    } else {
+      renderContextCardContent(liveCtx);
+      clampContextCardPosition(ctxAnchorCoords.x, ctxAnchorCoords.y);
+    }
+  }
 
   const L = t();
   const st = state.stats;
@@ -914,11 +954,21 @@ function syncDrawerCooldownDom(s) {
   }
 }
 
+function setDrawerBusy(flag) {
+  drawerBusy = Boolean(flag);
+  for (const id of ['btnSave', 'btnSaveNext', 'btnDelete', 'btnDrawerPin', 'btnDrawerSplit']) {
+    const btn = $(id);
+    if (btn) btn.disabled = drawerBusy;
+  }
+}
+
 function openDrawer(id) {
   const s = state.stickers.find((item) => item.id === id);
   if (!s) return;
   const L = t();
   state.editingId = id;
+  state.editingOrigPolicy = s.aiPolicy || 'normal';
+  setDrawerBusy(false);
   syncCategorySelectOptions();
   const catVal = s.category || '日常反应';
   const catSel = $('editCat');
@@ -951,14 +1001,16 @@ function openDrawer(id) {
   setDrawerOpen('drawer', true);
 }
 
-function closeDrawer() {
+function closeDrawer({ force = false } = {}) {
+  if (drawerBusy && !force) return;
   state.editingId = null;
+  state.editingOrigPolicy = 'normal';
   state.manualQueueMode = false;
   setDrawerOpen('drawer', false);
 }
 
 async function saveDrawer(goNext = false) {
-  if (!state.editingId) return;
+  if (!state.editingId || drawerBusy) return;
   const L = t();
   const curId = state.editingId;
   const cur = state.stickers.find((s) => s.id === curId);
@@ -969,16 +1021,17 @@ async function saveDrawer(goNext = false) {
   const nextKw = $('editKeywords').value.trim();
   const nextLore = $('editLore').value.trim();
   const nextPolicy = state.editingPolicy || 'normal';
+  const origPolicy = state.editingOrigPolicy || 'normal';
   const metaChanged =
     !cur ||
     nextName !== cur.name ||
     nextCat !== (cur.category || '日常反应') ||
     nextKw !== (cur.keywords || '') ||
     nextLore !== (cur.lore || '');
-  const policyChanged = !cur || nextPolicy !== (cur.aiPolicy || 'normal');
+  const policyChanged = nextPolicy !== origPolicy;
+  setDrawerBusy(true);
   try {
-    await callTool(
-      'ui_update',
+    const payload =
       policyChanged && !metaChanged
         ? { id: curId, ai_policy: nextPolicy }
         : {
@@ -987,23 +1040,26 @@ async function saveDrawer(goNext = false) {
             category: nextCat,
             keywords: nextKw,
             lore: nextLore,
-            ai_policy: nextPolicy,
-          },
-    );
+            ...(policyChanged ? { ai_policy: nextPolicy } : {}),
+          };
+    await callTool('ui_update', payload);
     showToast(L.toastSaved);
     await refreshLibrary();
+    setDrawerBusy(false);
     if (goNext) {
       if (state.manualQueueMode) {
         const nextPending = state.stickers.find((s) => s.pendingTag && s.id !== curId);
         if (nextPending) return openDrawer(nextPending.id);
-        closeDrawer();
+        closeDrawer({ force: true });
         return void showToast(L.toastManualEmpty);
       }
       if (fallbackNext) return openDrawer(fallbackNext.id);
     }
-    closeDrawer();
+    closeDrawer({ force: true });
   } catch (err) {
     showToast(L.toastSaveFail(err.message), 3200);
+  } finally {
+    setDrawerBusy(false);
   }
 }
 
@@ -1126,6 +1182,7 @@ function bindEvents() {
   });
   window.addEventListener('resize', () => {
     if (state.ctxStickerId) closeContextCard();
+    syncBulkBarPadding();
   });
 
   $('btnAddFiles').onclick = $('btnEmptyAdd').onclick = () => $('fileInput').click();
@@ -1134,7 +1191,7 @@ function bindEvents() {
   $('btnImportZip').onclick = () => { closeMenus(); $('zipInput').click(); };
   $('btnMenuSplitSheet').onclick = () => { closeMenus(); $('splitInput').click(); };
   $('btnDrawerSplit').onclick = () => {
-    if (state.editingId) splitModal.openForExistingSticker(state.editingId);
+    if (state.editingId && !drawerBusy) splitModal.openForExistingSticker(state.editingId);
   };
   $('fileInput').onchange = $('folderInput').onchange = (e) => {
     dropUploader.uploadImageFiles(e.target.files);
@@ -1295,9 +1352,9 @@ function bindEvents() {
     persistPrefs({ autoTagGuided: true });
   };
 
-  $('btnDrawerClose').onclick = $('drawerBackdrop').onclick = closeDrawer;
+  $('btnDrawerClose').onclick = $('drawerBackdrop').onclick = () => closeDrawer();
   $('btnDrawerPin').onclick = async () => {
-    if (!state.editingId) return;
+    if (!state.editingId || drawerBusy) return;
     await togglePinSticker(state.editingId);
     const cur = state.stickers.find((x) => x.id === state.editingId);
     if (cur) {
@@ -1313,16 +1370,21 @@ function bindEvents() {
   $('btnSave').onclick = () => saveDrawer(false);
   $('btnSaveNext').onclick = () => saveDrawer(true);
   $('btnDelete').onclick = async () => {
-    if (!state.editingId) return;
+    if (!state.editingId || drawerBusy) return;
     const id = state.editingId;
+    setDrawerBusy(true);
     try {
       await callTool('ui_delete', { id });
       state.mediaCache.delete(id);
-      closeDrawer();
+      state.selectedIds.delete(id);
+      setDrawerBusy(false);
+      closeDrawer({ force: true });
       await refreshLibrary();
       showToast(t().toastDeleted);
     } catch (err) {
       showToast(t().toastDeleteFail(err.message), 3000);
+    } finally {
+      setDrawerBusy(false);
     }
   };
 

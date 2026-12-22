@@ -31,7 +31,7 @@ import {
   tailTranscript,
 } from './transcript.mjs';
 
-const TOKEN_RE = /:([^:\r\n]{1,32}):/g;
+const TOKEN_RE = /:([^:\r\n]{1,64}):/g;
 const MAX_PALETTE = 18;
 const MAX_TURN_EXTRAS = 3;
 const MAX_DECODED_CUES = 12;
@@ -127,9 +127,13 @@ function readLibraryFast(dataDir) {
 function safeInlineMeta(raw, maxLen = 80, maxBytes = Infinity) {
   const normalized = String(raw || '')
     .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
-    // Neutralize Markdown image/link openers, URL schemes, and structural parens/brackets from untrusted ZIP metadata
+    // Neutralize Markdown image/link openers, URL/data schemes, HTML tags, backticks, and structural parens/brackets from untrusted ZIP metadata
     .replace(/!\s*\[/g, '【')
-    .replace(/\b(?:https?|file|data):\/\//gi, '')
+    .replace(/\b(?:https?|ftps?|wss?|file):\/\//gi, '')
+    .replace(/\b(?:data|javascript):(?:\/\/)?/gi, '')
+    .replace(/</g, '＜')
+    .replace(/>/g, '＞')
+    .replace(/`/g, ' ')
     .replace(/\(/g, '（')
     .replace(/\)/g, '）')
     .replace(/\[/g, '【')
@@ -208,12 +212,12 @@ export function buildCorePalette(stickers, maxCount = MAX_PALETTE, options = {})
   return sampleCorePalette(stickers, maxCount, options);
 }
 
-const HOOK_ZH_NEG_RE = /(?:不怎么|不是|不要|不太|并非|绝不|并不|并未|还没|没太|不|没|别|勿|非)(?:觉得|算|够|是)?(?:太|很|真|算|挺|蛮|怎么|那么|这么|特别|多)?\s*$/;
-const HOOK_EN_NEG_RE = /\b(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint|hardly|barely)(?:\s+(?:really|very|so|too|that|even|at\s+all))?\s+$/i;
+const HOOK_ZH_NEG_RE = /(?:不怎么|不是|不要|不太|并非|绝不|并不|并未|还没|没有|没太|不|没|别|勿|非)(?:觉得|算|够|是)?(?:太|很|真|算|挺|蛮|怎么|那么|这么|特别|多)?\s*$/;
+const HOOK_EN_NEG_RE = /\b(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint|hardly|barely)(?:\s+(?:really|very|so|too|that|even|quite|at\s+all)){0,3}\s+$/i;
 
 function isHookMatchNegated(str, idx) {
   if (idx <= 0) return false;
-  const before = str.slice(Math.max(0, idx - 24), idx);
+  const before = str.slice(Math.max(0, idx - 36), idx);
   return Boolean(before && (HOOK_EN_NEG_RE.test(before) || HOOK_ZH_NEG_RE.test(before)));
 }
 
@@ -258,7 +262,7 @@ function extractIntentQuery(text, { allowShortFallback = true, customAliases = n
           let idx = -1;
           if (isAscii) {
             const esc = trig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const m = new RegExp(`(?<![a-z0-9_])${esc}(?![a-z0-9_])`, 'i').exec(low);
+            const m = new RegExp(`(?<![a-z0-9_-])${esc}(?![a-z0-9_-])`, 'i').exec(low);
             if (m) idx = m.index;
           } else {
             idx = low.indexOf(trig);
@@ -291,7 +295,7 @@ function extractIntentQuery(text, { allowShortFallback = true, customAliases = n
   // Do not fall back to raw negated evaluations in short text
   if (
     /^(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint)\s+/i.test(trimmed) ||
-    /^(?:不是|并非)?(?:不怎么|不要|不太|不|没|别|勿|非)(?:好笑|搞笑|开心|高兴|生气|啥意思|意思|好|错|稳|行)/.test(trimmed)
+    /^(?:不是|并非)?(?:不怎么|不要|不太|没有|不|没|别|勿|非)(?:好笑|搞笑|开心|高兴|生气|啥意思|意思|好|错|稳|行)/.test(trimmed)
   ) {
     return '';
   }
@@ -387,6 +391,9 @@ export function runHookPayload(payload, options = {}) {
   }
 
   if (eligible.length === 1 && eligible[0].isStarter) {
+    if (event === 'PreInvocation' && isCodingTurn(String(payload.lastUserInput || ''))) {
+      return {};
+    }
     let emitStarter = false;
     updateUsageState(dataDir, (st) => {
       const sess = ensureSessionState(st, convId, nowMs);
@@ -465,6 +472,10 @@ export function runHookPayload(payload, options = {}) {
     TOKEN_RE.lastIndex = 0;
     let m;
     while ((m = TOKEN_RE.exec(scannableUserText)) !== null) {
+      if (Array.from(m[1]).length > 32) {
+        TOKEN_RE.lastIndex = m.index + 1;
+        continue;
+      }
       const stk = byName.get(m[1]);
       if (!stk) {
         TOKEN_RE.lastIndex = m.index + 1;
@@ -556,8 +567,8 @@ export function runHookPayload(payload, options = {}) {
       sess.lastUserInputHash = inputHash;
     }
 
-    // Pure coding turn: 0 bytes injected; pendingRevoke stays queued for next casual turn
-    if (codingTurn && sess.bootstrapped && sess.statusTag === '') {
+    // Pure coding turn: 0 bytes injected (even on cold start before bootstrap); pendingRevoke stays queued for next casual turn
+    if (codingTurn) {
       return { lines: [] };
     }
 

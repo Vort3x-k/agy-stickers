@@ -448,12 +448,38 @@ function shouldTouchGlobalConfig(targetDir, configPath) {
   return Boolean(configPath) || isDefaultPluginDir(targetDir);
 }
 
+function isSameOrInsidePath(childPath, parentPath) {
+  const norm = (p) => {
+    const resolved = path.resolve(String(p || ''));
+    return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
+  };
+  const child = norm(childPath);
+  const parent = norm(parentPath);
+  if (child === parent) return true;
+  const sep = path.sep;
+  const prefix = parent.endsWith(sep) ? parent : parent + sep;
+  return child.startsWith(prefix);
+}
+
 function uninstallPlugin(targetDir, { silentDesktopHint = false, purgeData = false, dataDir, configPath, lang } = {}) {
   const T = CLI_TEXT[detectSystemLang(lang)];
   const dest = path.resolve(targetDir || defaultPluginInstallDir());
+  const resolvedData = resolveDataDir(dataDir);
   // Evaluate BEFORE removing dest so symlink/canonical casing checks still resolve properly
   const touchGlobal = shouldTouchGlobalConfig(dest, configPath);
   const destStat = lstatSafe(dest);
+  const dataStat = lstatSafe(resolvedData);
+  if (!purgeData && destStat && dataStat) {
+    const destReal = realpathSafe(dest);
+    const dataReal = realpathSafe(resolvedData);
+    const overlapsPhysical = !destStat.isSymbolicLink() && isSameOrInsidePath(dataReal, destReal);
+    const overlapsLogical = isSameOrInsidePath(resolvedData, dest);
+    if (overlapsPhysical || overlapsLogical) {
+      throw new Error(
+        `Refusing to remove plugin directory "${destReal}" while preserving overlapping data directory "${dataReal}". Move your data directory out first or pass --purge to delete both.`,
+      );
+    }
+  }
   if (!destStat) {
     console.log(T.notInstalled(dest));
   } else {
@@ -469,12 +495,11 @@ function uninstallPlugin(targetDir, { silentDesktopHint = false, purgeData = fal
     try { updateSidecarGlobalConfig(defaultGlobalConfigPath(configPath), false); } catch {}
   }
 
-  const resolvedData = resolveDataDir(dataDir);
-  const dataStat = lstatSafe(resolvedData);
+  const postDataStat = lstatSafe(resolvedData);
   if (purgeData) {
-    if (dataStat) {
+    if (postDataStat) {
       assertSafeRemoveDir(resolvedData, 'data');
-      if (dataStat.isSymbolicLink()) {
+      if (postDataStat.isSymbolicLink()) {
         unlinkSymlinkEntrySync(resolvedData);
       } else {
         fs.rmSync(resolvedData, { recursive: true, force: true });

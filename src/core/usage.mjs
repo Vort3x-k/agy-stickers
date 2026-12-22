@@ -199,6 +199,11 @@ function isSafeObjKey(key) {
   return typeof key === 'string' && key.length > 0 && !UNSAFE_OBJ_KEYS.has(key);
 }
 
+function ownRec(map, key) {
+  if (!map || typeof map !== 'object' || !isSafeObjKey(key)) return null;
+  return Object.hasOwn(map, key) ? map[key] || null : null;
+}
+
 function sanitizeUsageState(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return createEmptyUsageState();
   const globalTau = sanitizeFiniteNonNeg(raw.globalTau);
@@ -242,38 +247,50 @@ function sleepBriefSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-export function readUsageState(dataDir, { throwOnIoError = false } = {}) {
-  const fp = usageFilePath(dataDir);
+function readUsageRawWithRetry(fp) {
   for (let attempt = 0; attempt < 3; attempt++) {
-    let raw;
     try {
-      raw = fs.readFileSync(fp, 'utf8');
+      const raw = fs.readFileSync(fp, 'utf8');
+      return { exists: true, ioError: null, raw };
     } catch (err) {
-      if (err?.code === 'ENOENT') return createEmptyUsageState();
+      if (err?.code === 'ENOENT') return { exists: false, ioError: null, raw: null };
       if (err && (err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'EACCES') && attempt < 2) {
         sleepBriefSync(20 * (attempt + 1));
         continue;
       }
-      if (throwOnIoError) throw err;
-      return createEmptyUsageState();
-    }
-    try {
-      const parsed = JSON.parse(raw);
-      return sanitizeUsageState(parsed);
-    } catch {
-      return createEmptyUsageState();
+      return { exists: true, ioError: err, raw: null };
     }
   }
-  return createEmptyUsageState();
+  return { exists: true, ioError: new Error('Unable to read usage-state.json'), raw: null };
+}
+
+export function readUsageState(dataDir, { throwOnIoError = false } = {}) {
+  const fp = usageFilePath(dataDir);
+  const res = readUsageRawWithRetry(fp);
+  if (!res.exists) return createEmptyUsageState();
+  if (res.ioError) {
+    if (throwOnIoError) throw res.ioError;
+    return createEmptyUsageState();
+  }
+  try {
+    const parsed = JSON.parse(res.raw);
+    return sanitizeUsageState(parsed);
+  } catch {
+    return createEmptyUsageState();
+  }
 }
 
 export function inspectUsageStateFile(dataDir) {
   const fp = usageFilePath(dataDir);
-  if (!fs.existsSync(fp)) return { exists: false, corrupted: false, state: createEmptyUsageState() };
+  const res = readUsageRawWithRetry(fp);
+  if (!res.exists) return { exists: false, corrupted: false, ioError: false, state: createEmptyUsageState() };
+  if (res.ioError) {
+    return { exists: true, corrupted: false, ioError: true, error: res.ioError, state: createEmptyUsageState() };
+  }
   try {
-    const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    const parsed = JSON.parse(res.raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { exists: true, corrupted: true, state: createEmptyUsageState() };
+      return { exists: true, corrupted: true, ioError: false, state: createEmptyUsageState() };
     }
     if (
       (parsed.items !== undefined && (typeof parsed.items !== 'object' || parsed.items === null || Array.isArray(parsed.items))) ||
@@ -281,26 +298,26 @@ export function inspectUsageStateFile(dataDir) {
       !isValidFiniteNonNegField(parsed.globalTau) ||
       !isValidFiniteNonNegField(parsed.totalExp)
     ) {
-      return { exists: true, corrupted: true, state: createEmptyUsageState() };
+      return { exists: true, corrupted: true, ioError: false, state: createEmptyUsageState() };
     }
     if (parsed.items) {
       for (const rec of Object.values(parsed.items)) {
         if (!rec || typeof rec !== 'object' || Array.isArray(rec)) {
-          return { exists: true, corrupted: true, state: createEmptyUsageState() };
+          return { exists: true, corrupted: true, ioError: false, state: createEmptyUsageState() };
         }
         for (const field of ITEM_NON_NEG_FIELDS) {
           if (!isValidFiniteNonNegField(rec[field])) {
-            return { exists: true, corrupted: true, state: createEmptyUsageState() };
+            return { exists: true, corrupted: true, ioError: false, state: createEmptyUsageState() };
           }
         }
         if (!isValidLastSentTauField(rec.lastSentTau)) {
-          return { exists: true, corrupted: true, state: createEmptyUsageState() };
+          return { exists: true, corrupted: true, ioError: false, state: createEmptyUsageState() };
         }
       }
     }
-    return { exists: true, corrupted: false, state: sanitizeUsageState(parsed) };
+    return { exists: true, corrupted: false, ioError: false, state: sanitizeUsageState(parsed) };
   } catch {
-    return { exists: true, corrupted: true, state: createEmptyUsageState() };
+    return { exists: true, corrupted: true, ioError: false, state: createEmptyUsageState() };
   }
 }
 
@@ -568,7 +585,7 @@ export function computeStickerFatigue(
 ) {
   const prefScale = PREF_SCALE[normalizeCooldownLevel(cooldownLevel)] || 1.0;
   const globalTau = sanitizeFiniteNonNeg(usageState?.globalTau);
-  const item = usageState?.items?.[stickerId] || null;
+  const item = ownRec(usageState?.items, stickerId);
   const decayed = getDecayedItemFatigue(item, { globalTau, nowMs, poolSize });
   const inConvSent = convSentSet?.has(stickerId) ? 1 : 0;
   const muted = item && sanitizeFiniteNonNeg(item.muteUntilMs) > nowMs ? 1 : 0;
@@ -586,7 +603,7 @@ export function computeStickerFatigue(
 }
 
 export function summarizeStickerCooldown(stickerId, usageState, { poolSize = 60, cooldownLevel = 'balanced', nowMs = Date.now() } = {}) {
-  const item = usageState?.items?.[stickerId] || null;
+  const item = ownRec(usageState?.items, stickerId);
   if (!item) return { cooling: false, muted: false, muteUntilMs: 0, fatigue: 0 };
   const globalTau = sanitizeFiniteNonNeg(usageState?.globalTau);
   const muteUntilMs = sanitizeFiniteNonNeg(item.muteUntilMs);
@@ -622,7 +639,7 @@ export function computeStickerUtility(
   else if (sticker.pinned) bPolicy = 1.60;
   else if (policy === 'boost') bPolicy = 0.90;
 
-  const item = usageState?.items?.[sticker.id] || null;
+  const item = ownRec(usageState?.items, sticker.id);
   const uCount = Math.min(20, Math.max(0, Number(item?.userSent) || 0));
   const expTotal = Math.max(0, Number(item?.expTotal) || 0);
   const eAll = Math.max(0, Number(usageState?.totalExp) || 0);
@@ -705,7 +722,7 @@ export function sampleCorePalette(
   const m = Math.max(1, Math.min(flooredMax, n));
   const rand = typeof rng === 'function' ? rng : seed !== null && seed !== undefined ? createMulberry32(seed) : Math.random;
   const cooldownLevel = normalizeCooldownLevel(prefs?.aiCooldownLevel);
-  const sess = convId ? usageState?.sessions?.[convId] : null;
+  const sess = convId ? ownRec(usageState?.sessions, convId) : null;
   const convSentSet = sess?.aiSentInConv?.length ? new Set(sess.aiSentInConv) : null;
   const otherActiveSet = usageState ? buildOtherActivePaletteSet(usageState, convId, nowMs) : null;
   const recentSet =
@@ -728,7 +745,8 @@ export function sampleCorePalette(
       nowMs,
       recentSet,
     });
-    const item = usageState?.items?.[s.id] || null;
+    const item = ownRec(usageState?.items, s.id);
+    const isMuted = Boolean(item && sanitizeFiniteNonNeg(item.muteUntilMs) > nowMs);
     const justSent = isCoolingOrSentItem(item, s.id, { convSentSet, globalTau, nowMs, poolSize: n, maxCount: m });
     return {
       sticker: s,
@@ -737,10 +755,12 @@ export function sampleCorePalette(
       animated: Boolean(s.animated),
       utility,
       key: gumbelKey(utility, rand),
+      isMuted,
       justSent,
     };
   });
 
+  const nonMutedCount = scored.reduce((acc, e) => acc + (e.isMuted ? 0 : 1), 0);
   const picked = [];
   const pickedIds = new Set();
   const pinnedAnchorIds = new Set();
@@ -780,47 +800,70 @@ export function sampleCorePalette(
     catCursor.set(cat, 0);
   }
 
-  const nextUnpickedInCat = (cat) => {
+  const nextUnpickedInCat = (cat, { skipMuted = false } = {}) => {
     const arr = byCat.get(cat);
     if (!arr) return null;
+    if (skipMuted) {
+      for (let idx = catCursor.get(cat) || 0; idx < arr.length; idx++) {
+        if (!pickedIds.has(arr[idx].id) && !arr[idx].isMuted) return arr[idx];
+      }
+      return null;
+    }
     let idx = catCursor.get(cat) || 0;
     while (idx < arr.length && pickedIds.has(arr[idx].id)) idx++;
     catCursor.set(cat, idx);
     return idx < arr.length ? arr[idx] : null;
   };
 
-  // Phase 2: Category floor (1 slot per non-empty category not yet represented)
-  const missingCats = [];
+  // Phase 2: Category floor (prefer non-muted candidates; fall back to muted-only categories only when non-muted pool < m)
+  const missingNonMutedCats = [];
   for (const cat of byCat.keys()) {
     if ((catPickedCount.get(cat) || 0) === 0) {
-      const top = nextUnpickedInCat(cat);
-      if (top) missingCats.push({ cat, top });
+      const top = nextUnpickedInCat(cat, { skipMuted: true });
+      if (top) missingNonMutedCats.push({ cat, top });
     }
   }
-  missingCats.sort((a, b) => b.top.key - a.top.key);
-  for (const mc of missingCats) {
+  missingNonMutedCats.sort((a, b) => b.top.key - a.top.key);
+  for (const mc of missingNonMutedCats) {
     if (picked.length >= m) break;
     addEntry(mc.top);
   }
-
-  // Phase 3: Sqrt-damped quota allocation q_c = sqrt(n_c) / (1 + 1.2 * m_c)
-  while (picked.length < m) {
-    let bestCat = null;
-    let bestQ = -Infinity;
-    let bestCand = null;
-    for (const [cat, arr] of byCat) {
-      const cand = nextUnpickedInCat(cat);
-      if (!cand) continue;
-      const mc = catPickedCount.get(cat) || 0;
-      const q = Math.sqrt(arr.length) / (1 + 1.2 * mc);
-      if (q > bestQ + 1e-12 || (Math.abs(q - bestQ) <= 1e-12 && (!bestCand || cand.key > bestCand.key))) {
-        bestQ = q;
-        bestCat = cat;
-        bestCand = cand;
+  if (picked.length < m && nonMutedCount < m) {
+    const missingMutedCats = [];
+    for (const cat of byCat.keys()) {
+      if ((catPickedCount.get(cat) || 0) === 0) {
+        const top = nextUnpickedInCat(cat, { skipMuted: false });
+        if (top) missingMutedCats.push({ cat, top });
       }
     }
-    if (!bestCat || !bestCand) break;
-    addEntry(bestCand);
+    missingMutedCats.sort((a, b) => b.top.key - a.top.key);
+    for (const mc of missingMutedCats) {
+      if (picked.length >= m) break;
+      addEntry(mc.top);
+    }
+  }
+
+  // Phase 3: Sqrt-damped quota allocation q_c = sqrt(n_c) / (1 + 1.2 * m_c)
+  // Prefer non-muted entries while any unpicked non-muted candidates remain; softly fall back only if pool is exhausted
+  for (const skipMuted of [true, false]) {
+    while (picked.length < m) {
+      let bestCat = null;
+      let bestQ = -Infinity;
+      let bestCand = null;
+      for (const [cat, arr] of byCat) {
+        const cand = nextUnpickedInCat(cat, { skipMuted });
+        if (!cand) continue;
+        const mc = catPickedCount.get(cat) || 0;
+        const q = Math.sqrt(arr.length) / (1 + 1.2 * mc);
+        if (q > bestQ + 1e-12 || (Math.abs(q - bestQ) <= 1e-12 && (!bestCand || cand.key > bestCand.key))) {
+          bestQ = q;
+          bestCat = cat;
+          bestCand = cand;
+        }
+      }
+      if (!bestCat || !bestCand) break;
+      addEntry(bestCand);
+    }
   }
 
   // Phase 4: Static / animated balance guardrail when both pools have >= 4 stickers
@@ -920,7 +963,7 @@ export function selectDeltaReplacements(
   const n = eligible.length;
   const rand = typeof rng === 'function' ? rng : Math.random;
   const cooldownLevel = normalizeCooldownLevel(prefs?.aiCooldownLevel);
-  const sess = convId ? usageState?.sessions?.[convId] : null;
+  const sess = convId ? ownRec(usageState?.sessions, convId) : null;
   const convSentSet = sess?.aiSentInConv?.length ? new Set(sess.aiSentInConv) : null;
   const otherActiveSet = usageState ? buildOtherActivePaletteSet(usageState, convId, nowMs) : null;
   const globalTau = sanitizeFiniteNonNeg(usageState?.globalTau);
@@ -948,7 +991,7 @@ export function selectDeltaReplacements(
         const hashLow = String(s.hash || '').toLowerCase();
         if (hashLow && revokedHashSet.has(hashLow)) return false;
         if (!allowInActivePalette && activeSet.has(s.id)) return false;
-        const item = usageState?.items?.[s.id] || null;
+        const item = ownRec(usageState?.items, s.id);
         if (isCoolingOrSentItem(item, s.id, { convSentSet, globalTau, nowMs, poolSize: n, maxCount: DEFAULT_MAX_PALETTE })) {
           return false;
         }
@@ -1072,9 +1115,8 @@ export function updateUsageState(
   }
 }
 
-export function pruneUsageOrphans(dataDir, validIds, { timeoutMs = 400 } = {}) {
+export function pruneUsageOrphans(dataDir, validIds, { timeoutMs = 400, resetOnCorrupt = false } = {}) {
   const fp = usageFilePath(dataDir);
-  if (!fs.existsSync(fp)) return { pruned: 0, sessionPruned: 0, resetCorrupted: false };
   const skipOrphanPrune = validIds === null;
   const validSet = skipOrphanPrune ? null : validIds instanceof Set ? validIds : new Set(validIds || []);
   const lp = usageLockPath(dataDir);
@@ -1083,7 +1125,16 @@ export function pruneUsageOrphans(dataDir, validIds, { timeoutMs = 400 } = {}) {
       lp,
       () => {
         const info = inspectUsageStateFile(dataDir);
+        if (!info.exists) {
+          return { pruned: 0, sessionPruned: 0, resetCorrupted: false };
+        }
+        if (info.ioError) {
+          return { pruned: 0, sessionPruned: 0, resetCorrupted: false, skippedIoError: true };
+        }
         if (info.corrupted) {
+          if (!resetOnCorrupt) {
+            return { pruned: 0, sessionPruned: 0, resetCorrupted: false, skippedCorrupted: true };
+          }
           atomicWriteFileSync(fp, JSON.stringify(createEmptyUsageState()));
           return { pruned: 0, sessionPruned: 0, resetCorrupted: true };
         }

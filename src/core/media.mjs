@@ -1,3 +1,4 @@
+import zlib from 'node:zlib';
 import { PNG } from 'pngjs';
 import jpeg from 'jpeg-js';
 import { GifReader } from 'omggif';
@@ -33,22 +34,66 @@ const FONT_5X7 = {
 };
 
 function parseWebpHeader(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 20) {
+    throw new Error('Truncated WebP header');
+  }
+  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') {
+    throw new Error('Invalid WebP container signature');
+  }
+  const riffSize = buf.readUInt32LE(4);
+  if (riffSize < 13 || 8 + riffSize > buf.length) {
+    throw new Error('Truncated WebP RIFF payload');
+  }
+
+  const limit = 8 + riffSize;
+  let pos = 12;
   let width = 0;
   let height = 0;
   let animated = false;
-  if (buf.length < 30) return { width, height, animated };
-  const chunk = buf.toString('ascii', 12, 16);
-  if (chunk === 'VP8X' && buf.length >= 30) {
-    animated = Boolean(buf[20] & 0x02);
-    width = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
-    height = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
-  } else if (chunk === 'VP8 ' && buf.length >= 30) {
-    width = buf.readUInt16LE(26) & 0x3fff;
-    height = buf.readUInt16LE(28) & 0x3fff;
-  } else if (chunk === 'VP8L' && buf.length >= 25) {
-    const bits = buf.readUInt32LE(21);
-    width = (bits & 0x3fff) + 1;
-    height = ((bits >> 14) & 0x3fff) + 1;
+
+  while (pos + 8 <= limit) {
+    const fourCC = buf.toString('ascii', pos, pos + 4);
+    const chunkSize = buf.readUInt32LE(pos + 4);
+    if (pos + 8 + chunkSize > limit) {
+      throw new Error('Truncated WebP chunk');
+    }
+    if (fourCC === 'VP8X') {
+      if (chunkSize < 10) throw new Error('Invalid WebP VP8X chunk size');
+      animated = Boolean(buf[pos + 8] & 0x02);
+      width = 1 + (buf[pos + 12] | (buf[pos + 13] << 8) | (buf[pos + 14] << 16));
+      height = 1 + (buf[pos + 15] | (buf[pos + 16] << 8) | (buf[pos + 17] << 16));
+      break;
+    }
+    if (fourCC === 'VP8 ') {
+      if (chunkSize < 10) throw new Error('Invalid WebP VP8 chunk size');
+      const isKeyFrame = (buf[pos + 8] & 0x01) === 0;
+      if (!isKeyFrame || buf[pos + 11] !== 0x9d || buf[pos + 12] !== 0x01 || buf[pos + 13] !== 0x2a) {
+        throw new Error('Invalid WebP VP8 keyframe header');
+      }
+      width = buf.readUInt16LE(pos + 14) & 0x3fff;
+      height = buf.readUInt16LE(pos + 16) & 0x3fff;
+      break;
+    }
+    if (fourCC === 'VP8L') {
+      if (chunkSize < 5 || buf[pos + 8] !== 0x2f) {
+        throw new Error('Invalid WebP VP8L header');
+      }
+      const bits = buf.readUInt32LE(pos + 9);
+      width = (bits & 0x3fff) + 1;
+      height = ((bits >> 14) & 0x3fff) + 1;
+      break;
+    }
+    pos += 8 + chunkSize + (chunkSize & 1);
+  }
+
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    width > MAX_DECODE_SIDE ||
+    height > MAX_DECODE_SIDE ||
+    width * height > MAX_DECODE_PIXELS
+  ) {
+    throw new Error('Invalid or oversized WebP dimensions');
   }
   return { width, height, animated };
 }
@@ -74,8 +119,30 @@ function microMad64(a, b) {
   return sum / a.length;
 }
 
+function assertValidGifFrameRect(info, canvasWidth, canvasHeight, frameIndex = 0) {
+  if (!info || typeof info !== 'object') {
+    throw new Error(`Invalid GIF frame metadata at frame ${frameIndex}`);
+  }
+  const { x, y, width: fw, height: fh } = info;
+  if (
+    !Number.isInteger(x) ||
+    !Number.isInteger(y) ||
+    !Number.isInteger(fw) ||
+    !Number.isInteger(fh) ||
+    x < 0 ||
+    y < 0 ||
+    fw <= 0 ||
+    fh <= 0 ||
+    x + fw > canvasWidth ||
+    y + fh > canvasHeight
+  ) {
+    throw new Error(`GIF frame ${frameIndex} bounds exceed canvas dimensions (out of bounds)`);
+  }
+}
+
 function compositeGifFrame(reader, i, width, height, canvas, canvas32, prevCanvas, frameBuf, frame32, bgColor32, onFrame) {
   const info = reader.frameInfo(i);
+  assertValidGifFrameRect(info, width, height, i);
   if (info.disposal === 3) prevCanvas.set(canvas);
   const { x: x0, y: y0, width: fw, height: fh } = info;
   const xEnd = Math.min(width, x0 + fw);
@@ -119,10 +186,124 @@ const MAX_DECODE_PIXELS = 36_000_000;
 const MAX_GIF_FRAME_COUNT = 1_000;
 const MAX_GIF_DENSE_PIXEL_BUDGET = 160_000_000;
 
-function readPngIhdrDims(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 24) throw new Error('Truncated PNG header');
-  if (buf.toString('ascii', 12, 16) !== 'IHDR') throw new Error('Invalid PNG header (missing IHDR)');
-  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+function readPngIhdrInfo(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 29) throw new Error('Truncated PNG header');
+  const ihdrLen = buf.readUInt32BE(8);
+  if (ihdrLen !== 13 || buf.toString('ascii', 12, 16) !== 'IHDR') {
+    throw new Error('Invalid PNG header (missing IHDR)');
+  }
+  return {
+    width: buf.readUInt32BE(16),
+    height: buf.readUInt32BE(20),
+    bitDepth: buf[24],
+    colorType: buf[25],
+    compression: buf[26],
+    filter: buf[27],
+    interlace: buf[28],
+  };
+}
+
+const ADAM7_PASSES = [
+  [0, 8, 0, 8],
+  [4, 8, 0, 8],
+  [0, 4, 4, 8],
+  [2, 4, 0, 4],
+  [0, 2, 2, 4],
+  [1, 2, 0, 2],
+  [0, 1, 1, 2],
+];
+
+function computeAdam7ExpectedBytes(width, height, bitDepth, colorType) {
+  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : 1;
+  const bpp = bitDepth * channels;
+  let total = 0;
+  for (let p = 0; p < ADAM7_PASSES.length; p++) {
+    const [x0, dx, y0, dy] = ADAM7_PASSES[p];
+    const pw = width > x0 ? Math.ceil((width - x0) / dx) : 0;
+    const ph = height > y0 ? Math.ceil((height - y0) / dy) : 0;
+    if (pw > 0 && ph > 0) {
+      total += ph * (1 + Math.ceil((pw * bpp) / 8));
+    }
+  }
+  return total;
+}
+
+function validatePngChunksAndInterlace(buf, ihdr) {
+  const { width, height, bitDepth, colorType, compression, filter, interlace } = ihdr;
+  if (compression !== 0 || filter !== 0 || (interlace !== 0 && interlace !== 1)) {
+    throw new Error('Unsupported or invalid PNG IHDR parameters');
+  }
+  const validDepths =
+    colorType === 0
+      ? [1, 2, 4, 8, 16]
+      : colorType === 3
+        ? [1, 2, 4, 8]
+        : colorType === 2 || colorType === 4 || colorType === 6
+          ? [8, 16]
+          : null;
+  if (!validDepths || !validDepths.includes(bitDepth)) {
+    throw new Error('Invalid PNG bit depth or color type');
+  }
+
+  let offset = 8;
+  let ihdrCount = 0;
+  let idatCount = 0;
+  let sawIend = false;
+  const idatChunks = interlace === 1 ? [] : null;
+
+  while (offset < buf.length) {
+    if (offset + 8 > buf.length) throw new Error('Truncated PNG chunk header');
+    const len = buf.readUInt32BE(offset);
+    const type = buf.toString('ascii', offset + 4, offset + 8);
+    if (len > 0x7fffffff || offset + 12 + len > buf.length) {
+      throw new Error(`Truncated PNG ${type} chunk`);
+    }
+    if (type === 'IHDR') {
+      ihdrCount++;
+      if (ihdrCount > 1) throw new Error('Invalid PNG: duplicate IHDR chunk');
+      if (offset !== 8 || len !== 13) {
+        throw new Error('Invalid PNG: misplaced or malformed IHDR chunk');
+      }
+    } else if (type === 'IDAT') {
+      idatCount++;
+      if (idatChunks && len > 0) {
+        idatChunks.push(buf.subarray(offset + 8, offset + 8 + len));
+      }
+    } else if (type === 'IEND') {
+      if (len !== 0) throw new Error('Invalid PNG IEND chunk');
+      sawIend = true;
+      break;
+    }
+    offset += 12 + len;
+  }
+
+  if (ihdrCount !== 1 || idatCount === 0 || !sawIend) {
+    throw new Error('Corrupted PNG chunk structure');
+  }
+
+  if (interlace === 1) {
+    const expectedBytes = computeAdam7ExpectedBytes(width, height, bitDepth, colorType);
+    const maxOutputLength = Math.min(
+      MAX_DECODE_PIXELS * 8 + MAX_DECODE_SIDE * 8,
+      Math.max(64, expectedBytes + 64),
+    );
+    if (expectedBytes > maxOutputLength) {
+      throw new Error('Adam7 PNG uncompressed size exceeds safety limit');
+    }
+    const idatBuf = idatChunks.length === 1 ? idatChunks[0] : Buffer.concat(idatChunks);
+    let inflated;
+    try {
+      inflated = zlib.inflateSync(idatBuf, { maxOutputLength });
+    } catch (err) {
+      if (err?.code === 'ERR_BUFFER_TOO_LARGE') {
+        throw new Error('Adam7 PNG uncompressed payload exceeds safety limit');
+      }
+      throw err;
+    }
+    if (inflated.length < expectedBytes) {
+      throw new Error('Truncated Adam7 PNG image data');
+    }
+  }
 }
 
 function extractFirstGifFrameBuffer(buf) {
@@ -168,13 +349,13 @@ function extractFirstGifFrameBuffer(buf) {
   return null;
 }
 
-function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
+function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false, salvageFirstFrame = false } = {}) {
   let reader;
   try {
     reader = new GifReader(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
   } catch (err) {
-    // Only attempt single-frame salvage when callers ask for a fallback sample (maxSamples <= 1)
-    if (maxSamples <= 1) {
+    // Only attempt single-frame salvage when explicitly requested by contact-sheet fallback
+    if (salvageFirstFrame) {
       const firstOnly = extractFirstGifFrameBuffer(buf);
       if (firstOnly) {
         reader = new GifReader(new Uint8Array(firstOnly.buffer, firstOnly.byteOffset, firstOnly.byteLength));
@@ -194,32 +375,53 @@ function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
   const count = reader.numFrames();
   if (count <= 0) throw new Error('GIF contains no frames');
   if (count > MAX_GIF_FRAME_COUNT) throw new Error('GIF frame count exceeds safety limit');
-  const effectiveDense = Boolean(densePeaks && count > 1 && width * height * count <= MAX_GIF_DENSE_PIXEL_BUDGET);
+  const decodeCount = Math.max(
+    1,
+    Math.min(count, Math.floor(MAX_GIF_DENSE_PIXEL_BUDGET / Math.max(1, width * height))),
+  );
+  const effectiveDense = Boolean(densePeaks && decodeCount > 1 && width * height * count <= MAX_GIF_DENSE_PIXEL_BUDGET);
   let durationMs = 0;
   for (let i = 0; i < count; i++) {
-    const d = reader.frameInfo(i)?.delay || 0;
+    const info = reader.frameInfo(i);
+    if (!salvageFirstFrame) {
+      assertValidGifFrameRect(info, width, height, i);
+    }
+    const d = info?.delay || 0;
     durationMs += (d > 0 ? d : 6) * 10;
   }
 
   const maxDenseProbes = width * height > 500_000 ? 6 : 12;
   let sampleIndices;
-  if (maxSamples <= 1 || count <= 1) sampleIndices = [0];
-  else if (count <= (effectiveDense ? (width * height > 500_000 ? 6 : 16) : maxSamples)) {
-    sampleIndices = Array.from({ length: count }, (_, i) => i);
+  if (maxSamples <= 1 || decodeCount <= 1) sampleIndices = [0];
+  else if (decodeCount <= (effectiveDense ? (width * height > 500_000 ? 6 : 16) : maxSamples)) {
+    sampleIndices = Array.from({ length: decodeCount }, (_, i) => i);
   } else {
-    const probes = effectiveDense ? Math.min(count, maxDenseProbes) : Math.min(count, maxSamples >= 3 ? 6 : maxSamples);
+    const probes = effectiveDense
+      ? Math.min(decodeCount, maxDenseProbes)
+      : Math.min(decodeCount, maxSamples >= 3 ? 6 : maxSamples);
     const set = new Set([0]);
     for (let k = 1; k < probes; k++) {
       set.add(
         effectiveDense
-          ? Math.min(count - 1, Math.round((k * (count - 1)) / probes))
-          : Math.floor((k * count) / probes),
+          ? Math.min(decodeCount - 1, Math.round((k * (decodeCount - 1)) / probes))
+          : Math.min(decodeCount - 1, Math.floor((k * decodeCount) / probes)),
       );
     }
     sampleIndices = Array.from(set).sort((a, b) => a - b);
   }
 
-  const maxTarget = effectiveDense && count > 1 ? count - 1 : Math.max(...sampleIndices);
+  // When strictly validating (!salvageFirstFrame), decode up to the same bounded target even if maxSamples === 1
+  // so import_folder / import_pack / ui_upload_files / collect_sticker reject mid-stream corrupted GIFs identically.
+  const strictVerifyTarget =
+    !salvageFirstFrame && decodeCount > 1
+      ? decodeCount <= 3
+        ? decodeCount - 1
+        : Math.min(decodeCount - 1, Math.floor((5 * decodeCount) / 6))
+      : 0;
+  const maxTarget =
+    effectiveDense && decodeCount > 1
+      ? decodeCount - 1
+      : Math.min(decodeCount - 1, Math.max(strictVerifyTarget, ...sampleIndices));
   const canvas = new Uint8Array(width * height * 4);
   const canvas32 = new Uint32Array(canvas.buffer);
   const prevCanvas = new Uint8Array(width * height * 4);
@@ -228,10 +430,11 @@ function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
   const sampleSet = new Set(sampleIndices);
   const samples = [];
 
-  const collectAllSigs = effectiveDense && count > 1;
-  const sigs = collectAllSigs ? new Array(count) : null;
-  const delays = collectAllSigs ? new Float64Array(count) : null;
-  const stepMads = collectAllSigs ? new Float64Array(count) : null;
+  const collectAllSigs = effectiveDense && decodeCount > 1;
+  const sigCount = collectAllSigs ? decodeCount : 0;
+  const sigs = collectAllSigs ? new Array(sigCount) : null;
+  const delays = collectAllSigs ? new Float64Array(sigCount) : null;
+  const stepMads = collectAllSigs ? new Float64Array(sigCount) : null;
 
   let truncatedAtError = false;
   for (let i = 0; i <= maxTarget; i++) {
@@ -256,7 +459,7 @@ function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
         }
       });
     } catch (err) {
-      if (i > 0 && samples.length > 0) {
+      if (salvageFirstFrame && i > 0 && samples.length > 0) {
         truncatedAtError = true;
         break;
       }
@@ -266,14 +469,14 @@ function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
 
   // Visual dwell mass: held shocked poses & text punchlines beat fleeting blurry whip-pans
   if (collectAllSigs && !truncatedAtError && sigs.length > 1) {
-    const refStep = Math.max(1, Math.floor(count / 48));
+    const refStep = Math.max(1, Math.floor(sigCount / 48));
     const refIndices = [];
-    for (let j = 0; j < count; j += refStep) refIndices.push(j);
+    for (let j = 0; j < sigCount; j += refStep) refIndices.push(j);
     const avgDelay = durationMs / count || 60;
-    const dwellRatios = new Float64Array(count);
-    const frameScores = new Array(count);
+    const dwellRatios = new Float64Array(sigCount);
+    const frameScores = new Array(sigCount);
 
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < sigCount; i++) {
       let dwellMs = 0;
       const si = sigs[i];
       for (let r = 0; r < refIndices.length; r++) {
@@ -294,14 +497,14 @@ function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
     }
 
     for (const s of samples) {
-      if (typeof s.frameIdx === 'number' && s.frameIdx >= 0 && s.frameIdx < count) {
+      if (typeof s.frameIdx === 'number' && s.frameIdx >= 0 && s.frameIdx < sigCount) {
         s.dwellRatio = dwellRatios[s.frameIdx];
       }
     }
 
     // Second pass ONLY if top held climax spikes fell outside the 12 uniform probes
-    if (count > 16) {
-      const minGap = Math.max(2, Math.floor(count / 10));
+    if (sigCount > 16) {
+      const minGap = Math.max(2, Math.floor(sigCount / 10));
       const extras = [];
       const sorted = frameScores
         .slice(1)
@@ -314,7 +517,7 @@ function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
       }
       if (extras.length > 0) {
         const extraMeta = new Map(extras.map((e) => [e.idx, e]));
-        const extraMax = Math.max(...extraMeta.keys());
+        const extraMax = Math.min(decodeCount - 1, Math.max(...extraMeta.keys()));
         canvas32.fill(0);
         prevCanvas.fill(0);
         for (let i = 0; i <= extraMax; i++) {
@@ -340,14 +543,16 @@ function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
   return { width, height, animated: count > 1, frameCount: count, durationMs, samples };
 }
 
-export function decodeImageRGBA(buf, { maxGifSamples = 3, densePeaks = false } = {}) {
+export function decodeImageRGBA(buf, { maxGifSamples = 3, densePeaks = false, salvageFirstFrame = false } = {}) {
   const ext = detectImageFormat(buf);
   if (!ext) throw new Error('Unsupported image format');
   if (ext === 'png') {
-    const { width, height } = readPngIhdrDims(buf);
+    const ihdr = readPngIhdrInfo(buf);
+    const { width, height } = ihdr;
     if (width <= 0 || height <= 0 || width > MAX_DECODE_SIDE || height > MAX_DECODE_SIDE || width * height > MAX_DECODE_PIXELS) {
       throw new Error('PNG dimensions exceed safety limit');
     }
+    validatePngChunksAndInterlace(buf, ihdr);
     const parsed = PNG.sync.read(buf);
     return { ext, width: parsed.width, height: parsed.height, animated: false, samples: [{ width: parsed.width, height: parsed.height, data: parsed.data }] };
   }
@@ -358,7 +563,7 @@ export function decodeImageRGBA(buf, { maxGifSamples = 3, densePeaks = false } =
     }
     return { ext, width: parsed.width, height: parsed.height, animated: false, samples: [{ width: parsed.width, height: parsed.height, data: parsed.data }] };
   }
-  if (ext === 'gif') return { ext, ...decodeGifFrames(buf, maxGifSamples, { densePeaks }) };
+  if (ext === 'gif') return { ext, ...decodeGifFrames(buf, maxGifSamples, { densePeaks, salvageFirstFrame }) };
   if (ext === 'webp') return { ext, ...parseWebpHeader(buf), samples: [] };
   throw new Error(`Unknown image format: ${ext}`);
 }
@@ -853,7 +1058,7 @@ export function buildContactSheet(entries, { cellSize = 400, cols = 4, pad = 16 
       }
       if (fmt === 'gif') {
         try {
-          decoded = decodeImageRGBA(entry.buffer, { maxGifSamples: 1, densePeaks: false });
+          decoded = decodeImageRGBA(entry.buffer, { maxGifSamples: 1, densePeaks: false, salvageFirstFrame: true });
         } catch {}
       }
     }

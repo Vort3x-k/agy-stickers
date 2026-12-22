@@ -387,6 +387,15 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
     };
   }
 
+  function toLlmPublicDetail(rec) {
+    const detail = store.toPublicDetail(rec);
+    if (normalizeAiPolicy(rec?.aiPolicy) === 'manual_only') {
+      delete detail.reply;
+      delete detail.original;
+    }
+    return detail;
+  }
+
   function invokeTool(toolName, args = {}, options = {}) {
     switch (toolName) {
       case 'open_studio': {
@@ -399,14 +408,14 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
       case 'pick_sticker': {
         const usageState = readUsageState(store.dataDir);
-        const result = searchStickers(store.listAll(), {
+        const result = searchStickers(store.listAll({ fresh: true }), {
           query: args.query,
           category: args.category,
           limit: Math.max(1, Math.min(10, Number(args.limit) || 5)),
           includePending: false,
           formatReply: (s) => store.formatReply(s),
           usageState,
-          prefs: store.getPrefs(),
+          prefs: store.getPrefs({ fresh: true }),
           excludeManualOnly: true,
         });
         return jsonRes(result);
@@ -414,14 +423,14 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
       case 'search_stickers': {
         const usageState = readUsageState(store.dataDir);
-        const result = searchStickers(store.listAll(), {
+        const result = searchStickers(store.listAll({ fresh: true }), {
           query: args.query,
           category: args.category,
           limit: args.limit,
           includePending: Boolean(args.include_pending),
           formatReply: (s) => (normalizeAiPolicy(s.aiPolicy) === 'manual_only' ? undefined : store.formatReply(s)),
           usageState,
-          prefs: store.getPrefs(),
+          prefs: store.getPrefs({ fresh: true }),
         });
         for (const item of result.stickers) {
           if (item.reply === undefined) delete item.reply;
@@ -430,13 +439,10 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
       }
 
       case 'get_sticker': {
+        store.readIndex({ fresh: true });
         const rec = store.getById(args.name) || store.getByName(args.name);
         if (!rec) throw new Error(`Sticker not found in library: "${args.name}"`);
-        const detail = store.toPublicDetail(rec);
-        if (normalizeAiPolicy(rec.aiPolicy) === 'manual_only') {
-          delete detail.reply;
-        }
-        return jsonRes(detail);
+        return jsonRes(toLlmPublicDetail(rec));
       }
 
       case 'update_sticker': {
@@ -468,6 +474,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           throw new Error('Provide at least one field to update');
         }
 
+        store.readIndex({ fresh: true });
         const resolved = [];
         const seenIds = new Set();
         for (const key of rawTargets) {
@@ -483,12 +490,6 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           throw new Error('Cannot apply new_name to multiple stickers at once');
         }
 
-        const toLlmPublicDetail = (rec) => {
-          const detail = store.toPublicDetail(rec);
-          if (normalizeAiPolicy(rec.aiPolicy) === 'manual_only') delete detail.reply;
-          return detail;
-        };
-
         const updatedDetails = [];
         let firstOldName = resolved[0].name;
         if (hasLibraryEdit) {
@@ -499,7 +500,6 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
               keywords: args.keywords,
               lore: args.lore,
               aiPolicy: args.ai_policy,
-              annotated: hasMetaEdit ? true : undefined,
             });
             if (i === 0) firstOldName = oldName;
             updatedDetails.push(toLlmPublicDetail(sticker));
@@ -555,7 +555,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         const buf = fs.readFileSync(abs);
         const meta = inspectImage(buf);
         const fmt = meta?.ext || '';
-        if (!fmt || (fmt !== 'webp' && (!meta.width || !meta.height))) {
+        if (!fmt || !meta.width || !meta.height) {
           throw new Error('Corrupted or unreadable image file');
         }
         const kw = String(args.keywords || '').trim();
@@ -567,14 +567,12 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           lore,
           buffer: buf,
           meta,
-          annotated: kw.length > 0 || lore.length > 0,
+          annotated: kw.length > 0,
           pendingTag: kw.length === 0,
           dedupeByHash: true,
           autoRename: true,
         });
-        const detail = store.toPublicDetail(res.sticker);
-        if (normalizeAiPolicy(res.sticker?.aiPolicy) === 'manual_only') delete detail.reply;
-        return jsonRes({ added: res.added, duplicate: res.duplicate, ...detail }, true);
+        return jsonRes({ added: res.added, duplicate: res.duplicate, ...toLlmPublicDetail(res.sticker) }, true);
       }
 
       case 'delete_sticker': {
@@ -600,7 +598,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         const tagMode = normalizeTagMode(args.mode);
         const isPrecision = tagMode === 'precision';
         const contextHint = sanitizeContextHint(args.context_hint);
-        const pending = store.listAll().filter((s) => s.pendingTag);
+        const pending = store.listAll({ fresh: true }).filter((s) => s.pendingTag && !s.annotated);
         if (pending.length === 0) {
           return jsonRes({ done: true, mode: tagMode, pending_total: 0, message: 'All stickers are already tagged.' }, true);
         }
@@ -624,17 +622,23 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         const heroPaths = [];
         if (isPrecision) {
           for (const it of sheetItems) {
-            if ((it.decoded?.animated || it.decoded?.ext === 'gif') && it.heroFrame) {
-              try {
-                const heroPng = encodeFrameToPng(it.heroFrame, { maxEdge: 1024 });
-                if (heroPng) {
-                  const heroPath = path.join(store.batchesDir, `tag_hero_${batchStamp}_c${it.cellNumber}.png`);
-                  fs.writeFileSync(heroPath, heroPng);
-                  it.zoomPath = heroPath;
-                  heroPaths.push(heroPath);
-                  continue;
-                }
-              } catch {}
+            const isGifItem = Boolean(it.decoded?.animated || it.decoded?.ext === 'gif' || /\.gif$/i.test(String(it.mediaPath || '')));
+            if (isGifItem) {
+              if (it.heroFrame) {
+                try {
+                  const heroPng = encodeFrameToPng(it.heroFrame, { maxEdge: 1024 });
+                  if (heroPng) {
+                    const heroPath = path.join(store.batchesDir, `tag_hero_${batchStamp}_c${it.cellNumber}.png`);
+                    fs.writeFileSync(heroPath, heroPng);
+                    it.zoomPath = heroPath;
+                    heroPaths.push(heroPath);
+                    continue;
+                  }
+                } catch {}
+              }
+              it.zoomPath = '';
+              it.zoomError = 'HD Hero PNG export failed for this GIF; inspect contact_sheet_path instead of reading raw .gif.';
+              continue;
             }
             it.zoomPath = it.mediaPath;
           }
@@ -693,7 +697,9 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
                 if (shownFrames > 1) item.shown_frames = shownFrames;
               }
               if (isPrecision) {
-                item.zoom_path = it.zoomPath || it.mediaPath;
+                if (it.zoomPath) item.zoom_path = it.zoomPath;
+                else if (it.zoomError) item.zoom_error = it.zoomError;
+                else item.zoom_path = it.mediaPath;
                 if (isAnim || heroIdx > 0) item.hero_frame_index = heroIdx;
               }
               return item;
@@ -921,11 +927,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         let filename = String(args.filename || 'sheet').trim() || 'sheet';
         let stickerId = '';
         if (args.id) {
-          let rec = store.getById(args.id) || store.getByName(args.id);
-          if (!rec) {
-            store.readIndex({ fresh: true });
-            rec = store.getById(args.id) || store.getByName(args.id);
-          }
+          const rec = store.getById(args.id, { fresh: true });
           if (!rec) throw new Error('Sticker not found');
           buf = store.readMediaBytes(rec);
           previewDataUrl = store.readMediaDataUrl(rec);
@@ -950,11 +952,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         let origRec = null;
         let baseName = 'sticker';
         if (args.id) {
-          origRec = store.getById(args.id) || store.getByName(args.id);
-          if (!origRec) {
-            store.readIndex({ fresh: true });
-            origRec = store.getById(args.id) || store.getByName(args.id);
-          }
+          origRec = store.getById(args.id, { fresh: true });
           if (!origRec) throw new Error('Sticker not found');
           buf = store.readMediaBytes(origRec);
           baseName = String(origRec.name || 'sticker').slice(0, 18) || 'sticker';
@@ -977,7 +975,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
         const dedup = buildDedupIndexFromStore(store, { includePerceptual: true });
         const staged = [];
-        let duplicates = 0;
+        let exactDups = 0;
+        let perceptualDups = 0;
         const errors = [];
         for (const cell of sliced.cells) {
           try {
@@ -991,7 +990,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
               pendingTag: true,
             });
             if (res.status === 'ok') staged.push(res.entry);
-            else if (res.status === 'exact_dup' || res.status === 'perceptual_dup') duplicates++;
+            else if (res.status === 'exact_dup') exactDups++;
+            else if (res.status === 'perceptual_dup') perceptualDups++;
             else errors.push(`${name}: ${res.status}`);
           } catch (err) {
             errors.push(`${baseName}_${cell.row + 1}_${cell.col + 1}: ${err.message}`);
@@ -999,15 +999,26 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         }
         const batchRes = store.addStickersBatch(staged);
         let deletedOriginal = false;
-        if (args.deleteOriginal === true && origRec && batchRes.added.length > 0 && errors.length === 0 && batchRes.errors.length === 0) {
+        const canDeleteOriginal =
+          args.deleteOriginal === true &&
+          Boolean(origRec) &&
+          batchRes.added.length > 0 &&
+          errors.length === 0 &&
+          batchRes.errors.length === 0 &&
+          perceptualDups === 0 &&
+          batchRes.added.length + exactDups + batchRes.duplicates.length === sliced.cells.length &&
+          (sliced.skippedEmpty === 0 || args.skipEmpty !== false);
+        if (canDeleteOriginal) {
           try {
-            store.deleteSticker(origRec.id);
+            store.deleteSticker(origRec.id, { strictId: true });
             deletedOriginal = true;
           } catch {}
         }
         return jsonRes({
           added: batchRes.added.length,
-          duplicates: duplicates + batchRes.duplicates.length,
+          duplicates: exactDups + perceptualDups + batchRes.duplicates.length,
+          exactDuplicates: exactDups + batchRes.duplicates.length,
+          perceptualDuplicates: perceptualDups,
           skippedEmpty: sliced.skippedEmpty,
           totalSliced: sliced.cells.length,
           deletedOriginal,
@@ -1031,7 +1042,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
       }
 
       case 'ui_delete':
-        return okRes({ deleted: store.deleteSticker(args.id).id, stats: store.stats() });
+        return okRes({ deleted: store.deleteSticker(args.id, { strictId: true }).id, stats: store.stats() });
 
       case 'ui_delete_batch': {
         if (args.clearAll !== undefined && typeof args.clearAll !== 'boolean') {

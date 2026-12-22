@@ -21,6 +21,24 @@ export function buildMainBridgeSnippet({ dataDir }) {
     const MIME = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 
     const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {} };
+    let perfNow = () => Date.now();
+    try {
+      const perfHooks = require('node:perf_hooks');
+      if (typeof perfHooks?.performance?.now === 'function') perfNow = () => perfHooks.performance.now();
+    } catch {}
+    function writeAllSync(fd, str) {
+      const buf = Buffer.from(str, 'utf8');
+      let offset = 0;
+      while (offset < buf.length) {
+        const n = fs.writeSync(fd, buf, offset, buf.length - offset);
+        if (!n || n <= 0) {
+          const err = new Error('Short write on lock file');
+          err.code = 'ESHORTWRITE';
+          throw err;
+        }
+        offset += n;
+      }
+    }
     const isPidAlive = (pid) => {
       if (!Number.isInteger(pid) || pid <= 0) return false;
       try { process.kill(pid, 0); return true; } catch (err) { return err && err.code === 'EPERM'; }
@@ -30,7 +48,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
       const st = fs.statSync(lockPath);
       const ageMs = Date.now() - st.mtimeMs;
       let raw = '';
-      try { raw = fs.readFileSync(lockPath, 'utf8'); } catch {}
+      try { raw = fs.readFileSync(lockPath, 'utf8'); } catch { return false; }
       const nl = raw.indexOf('\\n');
       const firstLine = nl >= 0 ? raw.slice(0, nl).replace(/\\r$/, '') : '';
       const ownerPid = /^\\d+$/.test(firstLine) ? parseInt(firstLine, 10) : 0;
@@ -48,9 +66,10 @@ export function buildMainBridgeSnippet({ dataDir }) {
       try {
         gcFd = fs.openSync(gcPath, 'wx');
         try {
-          fs.writeFileSync(gcFd, gcToken + '\\n');
+          writeAllSync(gcFd, gcToken + '\\n');
         } catch {
           try { fs.closeSync(gcFd); } catch {}
+          gcFd = null;
           try { fs.unlinkSync(gcPath); } catch {}
           return false;
         }
@@ -72,6 +91,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
       } finally {
         if (gcFd !== null) {
           try { fs.closeSync(gcFd); } catch {}
+          gcFd = null;
           try {
             if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
           } catch {}
@@ -82,14 +102,14 @@ export function buildMainBridgeSnippet({ dataDir }) {
     function withLibraryLockSync(fn) {
       fs.mkdirSync(dataDir, { recursive: true });
       const token = process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 10);
-      const deadline = Date.now() + 4000;
+      const deadline = perfNow() + 4000;
       let fd = null;
       while (fd === null) {
         let openedFd = null;
         try {
           openedFd = fs.openSync(lockPath, 'wx');
           try {
-            fs.writeFileSync(openedFd, process.pid + '\\n' + Date.now() + '\\n' + token + '\\n');
+            writeAllSync(openedFd, process.pid + '\\n' + Date.now() + '\\n' + token + '\\n');
           } catch (writeErr) {
             try { fs.closeSync(openedFd); } catch {}
             try { fs.unlinkSync(lockPath); } catch {}
@@ -101,7 +121,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
             try {
               if (isLockStale() && tryCleanupStaleLock()) continue;
             } catch {}
-            if (Date.now() > deadline) throw new Error('Library lock timed out');
+            if (perfNow() > deadline) throw new Error('Library lock timed out');
             sleepSync(25);
             continue;
           }
@@ -118,7 +138,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
       }
     }
 
-    let libCache = { mtimeMs: -1, size: -1, list: [], prefs: {} };
+    let libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, valid: false };
     const mediaLru = new Map();
     let mediaLruBytes = 0;
     const MAX_LRU_BYTES = 48 * 1024 * 1024;
@@ -127,9 +147,12 @@ export function buildMainBridgeSnippet({ dataDir }) {
     function ensureLibraryCache() {
       try {
         const st = fs.statSync(indexPath);
-        if (libCache.mtimeMs === st.mtimeMs && libCache.size === st.size) return libCache;
+        if (libCache.valid && libCache.mtimeMs === st.mtimeMs && libCache.size === st.size) return libCache;
         const doc = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-        const list = (Array.isArray(doc.stickers) ? doc.stickers : []).map((s) => ({
+        if (!doc || typeof doc !== 'object' || !Array.isArray(doc.stickers)) {
+          return libCache.valid ? libCache : null;
+        }
+        const list = doc.stickers.map((s) => ({
           id: s.id,
           name: s.name,
           category: s.category || '日常反应',
@@ -150,10 +173,14 @@ export function buildMainBridgeSnippet({ dataDir }) {
               ? rawPrefs.customAliases
               : {},
         };
-        libCache = { mtimeMs: st.mtimeMs, size: st.size, list, prefs };
+        libCache = { mtimeMs: st.mtimeMs, size: st.size, list, prefs, valid: true };
         return libCache;
-      } catch {
-        return { mtimeMs: -1, size: -1, list: [], prefs: {} };
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, valid: true };
+          return libCache;
+        }
+        return libCache.valid ? libCache : null;
       }
     }
 
@@ -222,8 +249,16 @@ export function buildMainBridgeSnippet({ dataDir }) {
     if (electron.ipcMain && !global.__agyStickersBridgeReady) {
       global.__agyStickersBridgeReady = true;
 
-      electron.ipcMain.handle('agy-stickers:list', (e) => (isTrustedSender(e) ? ensureLibraryCache().list : []));
-      electron.ipcMain.handle('agy-stickers:prefs', (e) => (isTrustedSender(e) ? ensureLibraryCache().prefs : {}));
+      electron.ipcMain.handle('agy-stickers:list', (e) => {
+        if (!isTrustedSender(e)) return null;
+        const cache = ensureLibraryCache();
+        return cache ? cache.list : null;
+      });
+      electron.ipcMain.handle('agy-stickers:prefs', (e) => {
+        if (!isTrustedSender(e)) return {};
+        const cache = ensureLibraryCache();
+        return cache ? cache.prefs : {};
+      });
       electron.ipcMain.handle('agy-stickers:media', (e, req) =>
         isTrustedSender(e) ? readMediaUrl(String(req?.hash || ''), String(req?.ext || '')) : null,
       );

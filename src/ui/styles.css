@@ -498,6 +498,9 @@ body[data-surface="obsidian"] .btn-sparkle.is-precision {
   background-image: radial-gradient(var(--s-dot) 1.25px, transparent 1.25px);
   background-size: 16px 16px;
 }
+.grid-wrap.has-bulk-bar {
+  padding-bottom: 116px;
+}
 .pinned-shelf {
   margin-bottom: 12px;
   padding: 8px 10px;
