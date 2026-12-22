@@ -29,6 +29,12 @@ import { createSplitModal } from './split-modal.js';
 import { MEDIA_EXT_RE, createDropUploader, resolveDroppedFiles, snapshotDropSources } from './drop-upload.js';
 
 const app = new App({ name: 'AGY Stickers Studio', version: STUDIO_VERSION }, {});
+let diceSeq = 0;
+let diceTimer = null;
+let ctxDeleteTimer = null;
+let ctxDeleting = false;
+let suppressCtxScrollCloseUntil = 0;
+let ctxAnchorCoords = { x: 8, y: 8 };
 
 async function callTool(name, args = {}, opts) {
   const res = await app.callServerTool({ name, arguments: args }, opts);
@@ -160,6 +166,7 @@ function applyStaticLocaleText() {
   for (const [id, key] of LOCALE_TEXT) $(id).textContent = L[key];
   for (const [id, key] of LOCALE_TITLE) $(id).title = L[key];
   for (const [id, key] of LOCALE_PH) $(id).placeholder = L[key];
+  $('btnLangToggle').setAttribute('aria-label', L.langSwitchTitle);
 
   for (const b of $('surfacePicker').querySelectorAll('.menu-opt')) b.textContent = L.surfaces[b.dataset.surface] || b.dataset.surface;
   for (const b of $('densityPicker').querySelectorAll('.menu-opt')) b.textContent = L.densities[b.dataset.density] || b.dataset.density;
@@ -168,8 +175,10 @@ function applyStaticLocaleText() {
   if (splitModal.isOpen()) splitModal.renderModal();
   if (state.ctxStickerId) {
     const curCtx = state.stickers.find((x) => x.id === state.ctxStickerId);
-    if (curCtx) renderContextCardContent(curCtx);
-    else closeContextCard();
+    if (curCtx) {
+      renderContextCardContent(curCtx);
+      clampContextCardPosition(ctxAnchorCoords.x, ctxAnchorCoords.y);
+    } else closeContextCard();
   }
 
   syncTagModeUi();
@@ -262,6 +271,7 @@ function renderPinnedShelf() {
       'button',
       {
         className: `pin-mini${isSel ? ' is-selected' : ''}`,
+        dataset: { id: s.id },
         title: L.pinMiniTip(s.token),
         onclick: (e) => {
           const gridIdx = state.renderedItems.findIndex((x) => x.id === s.id);
@@ -351,11 +361,15 @@ function syncSelectionDom(visibleItems = state.renderedItems) {
     const isSelected = state.selectedIds.has(id);
     if (card.classList.contains('is-selected') !== isSelected) {
       card.classList.toggle('is-selected', isSelected);
+      card.setAttribute('aria-pressed', String(isSelected));
       const chk = card.querySelector('.card-check');
       if (chk) chk.innerHTML = isSelected ? SVG_CHECK : '';
     }
   }
-  renderPinnedShelf();
+  for (const pinBtn of $('pinnedStrip').children) {
+    const id = pinBtn.dataset?.id;
+    if (id) pinBtn.classList.toggle('is-selected', state.selectedIds.has(id));
+  }
   renderBulkBar(visibleItems);
 }
 
@@ -412,7 +426,11 @@ function closeContextCard() {
     pop.setAttribute('aria-hidden', 'true');
   }
   state.ctxStickerId = null;
+  state.ctxStickerId = null;
   state.ctxDeleteArmed = false;
+  ctxDeleting = false;
+  clearTimeout(ctxDeleteTimer);
+  ctxDeleteTimer = null;
   syncCtxHighlight();
 }
 
@@ -440,6 +458,7 @@ function renderContextCardContent(s) {
       className: 'ctx-close',
       type: 'button',
       textContent: '×',
+      'aria-label': L.ctxCloseAria,
       onclick: (e) => {
         e.stopPropagation();
         closeContextCard();
@@ -546,7 +565,10 @@ function renderContextCardContent(s) {
       onclick: async () => {
         await togglePinSticker(s.id);
         const latest = state.stickers.find((x) => x.id === s.id);
-        if (latest && state.ctxStickerId === s.id) renderContextCardContent(latest);
+        if (latest && state.ctxStickerId === s.id) {
+          renderContextCardContent(latest);
+          clampContextCardPosition(ctxAnchorCoords.x, ctxAnchorCoords.y);
+        }
       },
     }),
   );
@@ -568,12 +590,24 @@ function renderContextCardContent(s) {
     type: 'button',
     textContent: state.ctxDeleteArmed ? L.ctxBtnDeleteConfirm : L.ctxBtnDelete,
     onclick: async () => {
+      if (ctxDeleting) return;
       if (!state.ctxDeleteArmed) {
         state.ctxDeleteArmed = true;
         delBtn.classList.add('armed');
         delBtn.textContent = L.ctxBtnDeleteConfirm;
+        clearTimeout(ctxDeleteTimer);
+        ctxDeleteTimer = setTimeout(() => {
+          if (!state.ctxStickerId || ctxDeleting) return;
+          state.ctxDeleteArmed = false;
+          delBtn.classList.remove('armed');
+          delBtn.textContent = t().ctxBtnDelete;
+        }, 5000);
         return;
       }
+      ctxDeleting = true;
+      clearTimeout(ctxDeleteTimer);
+      ctxDeleteTimer = null;
+      delBtn.disabled = true;
       try {
         await callTool('ui_delete', { id: s.id });
         state.mediaCache.delete(s.id);
@@ -582,6 +616,8 @@ function renderContextCardContent(s) {
         await refreshLibrary();
         showToast(L.toastDeleted);
       } catch (err) {
+        ctxDeleting = false;
+        delBtn.disabled = false;
         showToast(L.toastDeleteFail(err.message), 3000);
       }
     },
@@ -591,20 +627,9 @@ function renderContextCardContent(s) {
   pop.append(head, badges, kwSec, ...(loreSec ? [loreSec] : []), actions);
 }
 
-function openContextCard(s, clientX, clientY) {
-  const latest = state.stickers.find((x) => x.id === s.id) || s;
-  $('themePopover').classList.add('hidden');
-  $('packPopover').classList.add('hidden');
-  state.ctxStickerId = latest.id;
-  state.ctxDeleteArmed = false;
-
+function clampContextCardPosition(clientX, clientY) {
   const pop = $('ctxCard');
-  renderContextCardContent(latest);
-  pop.style.left = '8px';
-  pop.style.top = '8px';
-  pop.classList.remove('hidden');
-  pop.setAttribute('aria-hidden', 'false');
-
+  if (!pop) return;
   const w = pop.offsetWidth || 318;
   const h = pop.offsetHeight || 280;
   const pad = 8;
@@ -614,6 +639,27 @@ function openContextCard(s, clientX, clientY) {
   const y = Math.min(Math.max(pad, (clientY || 0) + 6), maxY);
   pop.style.left = `${Math.round(x)}px`;
   pop.style.top = `${Math.round(y)}px`;
+}
+
+function openContextCard(s, clientX, clientY) {
+  const latest = state.stickers.find((x) => x.id === s.id) || s;
+  $('themePopover').classList.add('hidden');
+  $('packPopover').classList.add('hidden');
+  state.ctxStickerId = latest.id;
+  state.ctxDeleteArmed = false;
+  ctxDeleting = false;
+  clearTimeout(ctxDeleteTimer);
+  ctxDeleteTimer = null;
+  ctxAnchorCoords = { x: clientX || 0, y: clientY || 0 };
+
+  const pop = $('ctxCard');
+  renderContextCardContent(latest);
+  pop.style.left = '8px';
+  pop.style.top = '8px';
+  pop.classList.remove('hidden');
+  pop.setAttribute('aria-hidden', 'false');
+
+  clampContextCardPosition(ctxAnchorCoords.x, ctxAnchorCoords.y);
   syncCtxHighlight();
 }
 
@@ -659,6 +705,7 @@ function renderAll() {
       className: `chip${state.category === '' ? ' active' : ''}`,
       textContent: L.allTags,
       onclick: () => {
+        clearBulkConfirm();
         state.category = '';
         renderAll();
       },
@@ -672,6 +719,7 @@ function renderAll() {
         className: `chip${state.category === cat ? ' active' : ''}`,
         textContent: `${catDisplayName(cat)} · ${cnt}`,
         onclick: () => {
+          clearBulkConfirm();
           state.category = state.category === cat ? '' : cat;
           renderAll();
         },
@@ -734,6 +782,9 @@ function renderAll() {
       {
         className: `card${s.pinned ? ' is-pinned' : ''}${isSelected ? ' is-selected' : ''}${isCtxOpen ? ' is-ctx-open' : ''}`,
         dataset: { id: s.id },
+        tabIndex: 0,
+        role: 'button',
+        'aria-pressed': String(isSelected),
         title: `${s.name} · ${L.cardHoverHint}`,
       },
       chk,
@@ -758,6 +809,17 @@ function renderAll() {
       e.preventDefault();
       e.stopPropagation();
       openContextCard(s, e.clientX, e.clientY);
+    };
+    card.onkeydown = (e) => {
+      if (e.target !== card) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleCardSelection(s, idx, e);
+      } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+        e.preventDefault();
+        const r = card.getBoundingClientRect();
+        openContextCard(s, r.left + r.width / 2, r.top + r.height / 2);
+      }
     };
     frag.appendChild(card);
     if (state.mediaCache.has(s.id)) img.src = state.mediaCache.get(s.id);
@@ -788,29 +850,47 @@ async function sendOrCopyPrompt(prompt, { onSent, onCopied }) {
 function rollRandomSticker() {
   const pool = state.renderedItems;
   if (pool.length === 0) return void showToast(t().toastNoRandom);
+  const mySeq = ++diceSeq;
+  clearTimeout(diceTimer);
+  diceTimer = null;
+  for (const prevHit of $('grid').querySelectorAll('.card.dice-hit')) prevHit.classList.remove('dice-hit');
   closeContextCard();
   const cards = Array.from($('grid').querySelectorAll('.card'));
   let step = 0;
   const totalSteps = Math.min(7, pool.length + 2);
   let lastCard = null;
   const tick = () => {
+    if (mySeq !== diceSeq) return;
     lastCard?.classList.remove('dice-hit');
-    const pick = pool[Math.floor(Math.random() * pool.length)];
-    const card = cards.find((c) => c.dataset.id === pick.id);
+    const livePool = state.renderedItems;
+    if (livePool.length === 0) return;
+    const pick = livePool[Math.floor(Math.random() * livePool.length)];
+    const card = cards.find((c) => c.dataset.id === pick.id && c.isConnected);
     if (card) {
       card.classList.add('dice-hit');
       lastCard = card;
     }
-    if (++step < totalSteps) return void setTimeout(tick, 65 + step * 18);
-    card?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    const rect = card?.getBoundingClientRect();
-    if (rect) {
-      spawnConfetti(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      openContextCard(pick, rect.left + rect.width / 2, rect.bottom);
-    } else {
-      openContextCard(pick, 24, 90);
+    if (++step < totalSteps) {
+      diceTimer = setTimeout(tick, 65 + step * 18);
+      return;
     }
-    setTimeout(() => card?.classList.remove('dice-hit'), 900);
+    const confirmed = state.stickers.find((x) => x.id === pick.id);
+    if (!confirmed) return;
+    suppressCtxScrollCloseUntil = Date.now() + 350;
+    card?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    requestAnimationFrame(() => {
+      if (mySeq !== diceSeq) return;
+      const liveLatest = state.stickers.find((x) => x.id === confirmed.id);
+      if (!liveLatest) return;
+      const rect = card?.isConnected ? card.getBoundingClientRect() : null;
+      if (rect) {
+        spawnConfetti(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        openContextCard(liveLatest, rect.left + rect.width / 2, rect.bottom);
+      } else {
+        openContextCard(liveLatest, 24, 90);
+      }
+      setTimeout(() => card?.classList.remove('dice-hit'), 900);
+    });
   };
   tick();
 }
@@ -971,11 +1051,13 @@ async function runBulkDelete(clearAll) {
 function bindEvents() {
   $('btnLangToggle').onclick = () => persistPrefs({ lang: activeLang() === 'zh' ? 'en' : 'zh' });
   $('searchInput').addEventListener('input', (e) => {
+    clearBulkConfirm();
     state.query = e.target.value;
     renderAll();
   });
   for (const btn of $('tabRow').querySelectorAll('.chip')) {
     btn.onclick = () => {
+      clearBulkConfirm();
       state.tab = btn.dataset.tab;
       renderAll();
     };
@@ -1040,7 +1122,7 @@ function bindEvents() {
     if (state.ctxStickerId && !e.target.closest?.('#ctxCard')) closeContextCard();
   });
   $('gridWrap').addEventListener('scroll', () => {
-    if (state.ctxStickerId) closeContextCard();
+    if (state.ctxStickerId && Date.now() > suppressCtxScrollCloseUntil) closeContextCard();
   });
   window.addEventListener('resize', () => {
     if (state.ctxStickerId) closeContextCard();
@@ -1245,6 +1327,13 @@ function bindEvents() {
   };
 
   window.addEventListener('keydown', (e) => {
+    if (
+      e.key === 'Escape' &&
+      (!$('themePopover').classList.contains('hidden') || !$('packPopover').classList.contains('hidden'))
+    ) {
+      closeMenus();
+      return;
+    }
     if (state.ctxStickerId && e.key === 'Escape') return closeContextCard();
     if (splitModal.isOpen()) return void (e.key === 'Escape' && $('btnSplitClose').click());
     if (!$('apiDrawer').classList.contains('hidden')) return void (e.key === 'Escape' && byokDrawer.closeApiDrawer());

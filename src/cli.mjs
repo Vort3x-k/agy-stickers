@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { detectSystemLang } from './core/i18n.mjs';
 import { formatShellNodeCommand, realpathSafe, samePath } from './core/runtime.mjs';
 import { APP_VERSION } from './core/version.mjs';
-import { StickerStore, atomicWriteFileSync, resolveDataDir } from './core/store.mjs';
+import { MAX_PACK_BYTES, StickerStore, atomicWriteFileSync, resolveDataDir } from './core/store.mjs';
 import { exportStickerPack, importLocalFolder, importStickerPack } from './core/pack.mjs';
 import { runByokAutoTag } from './core/vlm.mjs';
 import { applyDesktopAction, hasMacAsarIntegrityFuse, statusDesktop, watchUntilUnlocked } from './desktop/manager.mjs';
@@ -54,7 +54,7 @@ const CLI_TEXT = {
     qUninstDesktop: 'Restore app.asar and remove Desktop UI enhancement? [Y/n]: ',
     desktopRestored: (t) => `[AGY Stickers] Desktop UI enhancement removed (app.asar restored): ${t}`,
     desktopAlreadyStock: (t) => `[AGY Stickers] Client app.asar is already stock: ${t}`,
-    qPurgeData: (d) => `\nAlso remove your local sticker library & index at ${d}? (Default: Y clean wipe; enter N to keep your memes) [Y/n]: `,
+    qPurgeData: (d) => `\nAlso remove your local sticker library & index at ${d}? (Default: N keep your memes; enter Y for a clean wipe) [y/N]: `,
     batchProgress: ({ batch, totalBatches, count }) => `[auto-tag] Tagging batch ${batch}/${totalBatches} (${count} sticker(s))...`,
     help: `AGY Stickers CLI v${APP_VERSION} (MIT License · by Vort3x)
 
@@ -110,7 +110,7 @@ Usage:
     qUninstDesktop: '是否一并按字节无损卸载桌面 UI 增强？[Y/n]: ',
     desktopRestored: (t) => `[AGY Stickers] 桌面 UI 增强已无损还原: ${t}`,
     desktopAlreadyStock: (t) => `[AGY Stickers] 客户端已是原版状态: ${t}`,
-    qPurgeData: (d) => `\n是否连同删除本地图库与索引目录 (${d})？(默认回车彻底清空不留垃圾；如需保留请输入 N) [Y/n]: `,
+    qPurgeData: (d) => `\n是否连同删除本地图库与索引目录 (${d})？(默认回车保留个人图库；如需彻底清空请输入 Y) [y/N]: `,
     batchProgress: ({ batch, totalBatches, count }) => `[auto-tag] 正在识别第 ${batch}/${totalBatches} 批（${count} 张）…`,
     help: `AGY Stickers CLI v${APP_VERSION} (MIT License · by Vort3x)
 
@@ -420,7 +420,7 @@ function assertSafeRemoveDir(dirPath, kind) {
     if (fs.existsSync(manifestPath)) {
       try { hasValidManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))?.name === 'agy-stickers'; } catch {}
     }
-    if (base !== 'agy-stickers' && !hasValidManifest) {
+    if (!hasValidManifest) {
       throw new Error(`Refusing to remove "${real}": not a recognized agy-stickers plugin directory`);
     }
     return;
@@ -434,7 +434,7 @@ function assertSafeRemoveDir(dirPath, kind) {
     }
     const osDefaultData = path.resolve(homeReal, '.gemini', 'antigravity', 'plugin_data', 'agy-stickers');
     const isDefaultPath = norm(real) === norm(osDefaultData);
-    if (base !== 'agy-stickers' && !hasKnownData && !isDefaultPath) {
+    if (!hasKnownData && !isDefaultPath) {
       throw new Error(`Refusing to purge "${real}": not a recognized agy-stickers data directory`);
     }
   }
@@ -507,7 +507,7 @@ async function runInteractiveUninstall({ targetDir, target, dataDir, configPath,
   let shouldPurge = false;
   if (purgeFlag) shouldPurge = true;
   else if (!keepDataFlag && fs.existsSync(resolvedData) && process.stdin.isTTY) {
-    shouldPurge = await promptYesNo(T.qPurgeData(resolvedData), true);
+    shouldPurge = await promptYesNo(T.qPurgeData(resolvedData), false);
   }
 
   uninstallPlugin(targetDir, { silentDesktopHint: desktopHandled, purgeData: shouldPurge, dataDir, configPath, lang });
@@ -739,7 +739,12 @@ async function main() {
   }
   if (cmd === 'import-pack') {
     if (!pos[1]) throw new Error('Please specify a ZIP pack path');
-    return printJson(importStickerPack(store, fs.readFileSync(path.resolve(pos[1]))));
+    const packAbs = path.resolve(pos[1]);
+    let st;
+    try { st = fs.statSync(packAbs); } catch { st = null; }
+    if (!st || !st.isFile()) throw new Error(`ZIP pack file not found: ${packAbs}`);
+    if (st.size > MAX_PACK_BYTES) throw new Error(`ZIP pack exceeds ${Math.round(MAX_PACK_BYTES / 1024 / 1024)} MiB limit`);
+    return printJson(importStickerPack(store, fs.readFileSync(packAbs)));
   }
   if (cmd === 'export-pack') return printJson(exportStickerPack(store, { outPath: flags.out }));
   if (cmd === 'auto-tag') {

@@ -280,15 +280,17 @@ export function createByokDrawer({ callTool, refreshLibrary, closeMenus }) {
     } catch {
       if (openSeq !== drawerOpenSeq) return;
     }
-    $('apiTagLang').value = activeLang();
-    $('apiKeyInput').value = '';
-    state.apiTagMode = state.tagMode === 'precision' ? 'precision' : 'fast';
-    const apiHintEl = $('apiContextHint');
-    if (apiHintEl) {
-      apiHintEl.value = state.tagMode === 'precision' ? cleanHintText($('tagContextHint')?.value || '') : '';
+    if (!state.apiRunning) {
+      $('apiTagLang').value = activeLang();
+      $('apiKeyInput').value = '';
+      state.apiTagMode = state.tagMode === 'precision' ? 'precision' : 'fast';
+      const apiHintEl = $('apiContextHint');
+      if (apiHintEl) {
+        apiHintEl.value = state.tagMode === 'precision' ? cleanHintText($('tagContextHint')?.value || '') : '';
+      }
+      rebuildApiKeySourceOptions();
+      if (!$('apiBaseUrl').value.trim()) $('apiBaseUrl').value = PROTOCOL_DEFAULTS[state.apiProtocol];
     }
-    rebuildApiKeySourceOptions();
-    if (!$('apiBaseUrl').value.trim()) $('apiBaseUrl').value = PROTOCOL_DEFAULTS[state.apiProtocol];
     updateApiDrawerUi();
     setDrawerOpen('apiDrawer', true);
   }

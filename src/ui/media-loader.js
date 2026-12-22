@@ -86,7 +86,13 @@ export function createMediaLoader(callTool) {
 
   return {
     enqueueMedia,
-    clearPending: () => pendingTargets.clear(),
+    clearPending: () => {
+      for (const [id, set] of pendingTargets) {
+        const keep = new Set([...set].filter((img) => img.isConnected && img.closest?.('#drawer, #ctxCard')));
+        if (keep.size > 0) pendingTargets.set(id, keep);
+        else pendingTargets.delete(id);
+      }
+    },
     observeImg: (img) => observer.observe(img),
   };
 }

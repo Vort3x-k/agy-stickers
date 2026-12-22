@@ -383,3 +383,14 @@ test('SidecarController fails closed (_claimOrRenewLease returns false) when lea
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('SidecarController _readMediaUrl guards MIME lookup via Object.hasOwn against prototype keys', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sidecar-mime-'));
+  try {
+    const ctrl = new SidecarController({ dataDir: tmpDir, env: {} });
+    assert.equal(ctrl._readMediaUrl('a'.repeat(64), 'toString'), null);
+    assert.equal(ctrl._readMediaUrl('a'.repeat(64), 'constructor'), null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

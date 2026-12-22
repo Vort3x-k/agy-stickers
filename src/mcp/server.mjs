@@ -241,7 +241,7 @@ export const TOOLS = [
             name: P_STR(),
             category: P_STR(),
             keywords: P_STR(),
-            lore: P_STR('Optional compact meme subtext (<=18 CJK / <=35 EN chars, safety boundary FIRST; omit for ordinary memes)'),
+            lore: P_STR('Optional compact meme subtext (<=18 CJK / <=35 EN chars, concise context cue; omit for ordinary memes)'),
             risk: { type: 'string', enum: ['safe', 'edgy', 'high'], description: 'Optional safety tier: high->manual_only, edgy->dampen, safe->normal' },
             ai_policy: { type: 'string', enum: ['normal', 'dampen', 'manual_only'], description: 'Optional safety override (AI batch tagging may only keep normal or restrict frequency)' },
           },
@@ -548,8 +548,16 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
       case 'collect_sticker': {
         const abs = path.resolve(String(args.path || ''));
-        if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`Local image file not found: ${abs}`);
+        let st;
+        try { st = fs.statSync(abs); } catch { st = null; }
+        if (!st || !st.isFile()) throw new Error(`Local image file not found: ${abs}`);
+        if (st.size > MAX_IMAGE_BYTES) throw new Error(`Image exceeds ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MiB limit`);
         const buf = fs.readFileSync(abs);
+        const meta = inspectImage(buf);
+        const fmt = meta?.ext || '';
+        if (!fmt || (fmt !== 'webp' && (!meta.width || !meta.height))) {
+          throw new Error('Corrupted or unreadable image file');
+        }
         const kw = String(args.keywords || '').trim();
         const lore = sanitizeLore(args.lore);
         const res = store.addSticker({
@@ -558,13 +566,15 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           keywords: kw,
           lore,
           buffer: buf,
-          meta: inspectImage(buf),
+          meta,
           annotated: kw.length > 0 || lore.length > 0,
           pendingTag: kw.length === 0,
           dedupeByHash: true,
           autoRename: true,
         });
-        return jsonRes({ added: res.added, duplicate: res.duplicate, ...store.toPublicDetail(res.sticker) }, true);
+        const detail = store.toPublicDetail(res.sticker);
+        if (normalizeAiPolicy(res.sticker?.aiPolicy) === 'manual_only') delete detail.reply;
+        return jsonRes({ added: res.added, duplicate: res.duplicate, ...detail }, true);
       }
 
       case 'delete_sticker': {
@@ -760,7 +770,10 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
       case 'import_pack': {
         const abs = path.resolve(String(args.path || ''));
-        if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`ZIP pack file not found: ${abs}`);
+        let st;
+        try { st = fs.statSync(abs); } catch { st = null; }
+        if (!st || !st.isFile()) throw new Error(`ZIP pack file not found: ${abs}`);
+        if (st.size > MAX_PACK_BYTES) throw new Error(`ZIP pack exceeds ${Math.round(MAX_PACK_BYTES / 1024 / 1024)} MiB limit`);
         return jsonRes(importStickerPack(store, fs.readFileSync(abs), { dedupePerceptual: Boolean(args.dedupe_perceptual) }), true);
       }
 
@@ -986,7 +999,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         }
         const batchRes = store.addStickersBatch(staged);
         let deletedOriginal = false;
-        if (args.deleteOriginal === true && origRec && batchRes.added.length > 0) {
+        if (args.deleteOriginal === true && origRec && batchRes.added.length > 0 && errors.length === 0 && batchRes.errors.length === 0) {
           try {
             store.deleteSticker(origRec.id);
             deletedOriginal = true;
@@ -1006,43 +1019,14 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
       case 'ui_update': {
         const cur = store.getById(args.id) || store.getByName(args.id);
         if (!cur) throw new Error(`Sticker not found: "${args.id}"`);
-        const nameChanged =
-          args.new_name !== undefined &&
-          (String(args.new_name).trim() ? sanitizeName(args.new_name) !== cur.name : false);
-        const catChanged =
-          args.category !== undefined &&
-          normalizeCategoryKey(args.category) !== normalizeCategoryKey(cur.category || '日常反应');
-        const kwChanged =
-          args.keywords !== undefined &&
-          sanitizeKeywords(args.keywords) !== sanitizeKeywords(cur.keywords || '');
-        const loreChanged =
-          args.lore !== undefined &&
-          sanitizeLore(args.lore) !== sanitizeLore(cur.lore || '');
-        const metaDiff = nameChanged || catChanged || kwChanged || loreChanged;
-        const hasAnyMetaArg =
-          args.new_name !== undefined ||
-          args.category !== undefined ||
-          args.keywords !== undefined ||
-          args.lore !== undefined;
-        const policyChanged =
-          args.ai_policy !== undefined &&
-          normalizeAiPolicy(args.ai_policy) !== normalizeAiPolicy(cur.aiPolicy);
-        const hasMetaEdit = hasAnyMetaArg && (metaDiff || !policyChanged);
-        const { sticker } = store.updateSticker(
-          cur.id,
-          hasMetaEdit
-            ? {
-                newName: args.new_name,
-                category: args.category,
-                keywords: args.keywords,
-                lore: args.lore,
-                aiPolicy: args.ai_policy,
-                annotated: true,
-              }
-            : {
-                aiPolicy: args.ai_policy,
-              },
-        );
+        const { sticker } = store.updateSticker(cur.id, {
+          newName: args.new_name,
+          category: args.category,
+          keywords: args.keywords,
+          lore: args.lore,
+          aiPolicy: args.ai_policy,
+          promoteAnnotatedOnMetaDiff: true,
+        });
         return okRes({ sticker: store.toPublicDetail(sticker), stats: store.stats() });
       }
 

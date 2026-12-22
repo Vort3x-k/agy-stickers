@@ -568,3 +568,53 @@ test('Built dist/studio.html bundles Split Sheet batch checklist, preview modal,
   assert.doesNotMatch(html, /id="clickModeGroup"/);
   assert.doesNotMatch(html, /id="btnSelectMode"/);
 });
+
+test('Manual cuts stay strictly clamped in-bounds, tiny height strips stay safe, and trim preserves thin ahoge tips on solid bg', () => {
+  // 1. 64x64 with 10x10 and 18% margin clamps cleanly and stays strictly ascending
+  const smallPng = makeCanvas(64, 64, [255, 255, 255, 255]);
+  const smallFrame = { width: 64, height: 64, data: smallPng.data };
+  const cuts = computeManualGridCuts(smallFrame, 10, 10, { marginPct: 18, snapToGutters: true });
+  assert.ok(cuts.colCuts[0] >= 0 && cuts.colCuts[cuts.colCuts.length - 1] <= 64);
+  assert.ok(cuts.rowCuts[0] >= 0 && cuts.rowCuts[cuts.rowCuts.length - 1] <= 64);
+  for (let i = 1; i < cuts.colCuts.length; i++) assert.ok(cuts.colCuts[i] > cuts.colCuts[i - 1]);
+  for (let i = 1; i < cuts.rowCuts.length; i++) assert.ok(cuts.rowCuts[i] > cuts.rowCuts[i - 1]);
+
+  // 2. Reject splitting 64x64 into 10x10 (< 8px per cell)
+  assert.throws(() => splitStickerSheetBuffer(PNG.sync.write(smallPng), { rows: 10, cols: 10 }), /too small/i);
+
+  // 3. 200x1 tiny strip does not crash analyzeBackground with negative indices
+  const strip = makeCanvas(200, 1, [255, 255, 255, 255]);
+  const stripRes = analyzeStickerSheetBuffer(PNG.sync.write(strip));
+  assert.equal(stripRes.detected, false);
+
+  // 4. Thin 6px dark ahoge hugging y=0..3 inside a 200px wide white-bg cell is NOT shaved off by uniform-line stripping
+  const sheet = makeCanvas(400, 200, [255, 255, 255, 255]);
+  // Left cell body (y=4..160) + thin ahoge tip (x=97..103, y=0..4, width 3% of cell)
+  for (let y = 0; y < 4; y++) {
+    for (let x = 97; x < 103; x++) {
+      const p = (y * 400 + x) << 2;
+      sheet.data[p] = 20; sheet.data[p + 1] = 20; sheet.data[p + 2] = 20; sheet.data[p + 3] = 255;
+    }
+  }
+  for (let y = 4; y < 160; y++) {
+    for (let x = 40; x < 160; x++) {
+      const p = (y * 400 + x) << 2;
+      sheet.data[p] = 240; sheet.data[p + 1] = 180; sheet.data[p + 2] = 120; sheet.data[p + 3] = 255;
+    }
+  }
+  for (let y = 20; y < 160; y++) {
+    for (let x = 240; x < 360; x++) {
+      const p = (y * 400 + x) << 2;
+      sheet.data[p] = 120; sheet.data[p + 1] = 180; sheet.data[p + 2] = 240; sheet.data[p + 3] = 255;
+    }
+  }
+  const sliced = splitStickerSheetBuffer(PNG.sync.write(sheet), { rows: 1, cols: 2, colCuts: [0, 200, 400], rowCuts: [0, 200], trimMargins: true, skipEmpty: true });
+  assert.equal(sliced.cells.length, 2);
+  const leftTile = PNG.sync.read(sliced.cells[0].buffer);
+  let darkTopCount = 0;
+  for (let x = 0; x < leftTile.width; x++) {
+    const p = x << 2;
+    if (leftTile.data[p] < 60 && leftTile.data[p + 1] < 60 && leftTile.data[p + 2] < 60) darkTopCount++;
+  }
+  assert.ok(darkTopCount >= 4, `Expected ahoge tip preserved on row 0, got ${darkTopCount} dark pixels`);
+});

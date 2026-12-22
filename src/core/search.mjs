@@ -284,7 +284,43 @@ export function searchStickers(
     };
   }
 
-  const terms = splitTokens(q);
+  const rawTerms = splitTokens(q);
+  const terms = [...rawTerms];
+  // Expand optional user-defined local prefs.customAliases so pick_sticker/search_stickers match inline suggest & Hook
+  const customAliases = prefs?.customAliases;
+  if (customAliases && typeof customAliases === 'object' && !Array.isArray(customAliases)) {
+    const aliasSeen = new Set(terms);
+    for (const [rawKey, rawVal] of Object.entries(customAliases).slice(0, 64)) {
+      if (!rawKey || !Array.isArray(rawVal) || rawVal.length === 0) continue;
+      const triggers = String(rawKey).split('|').map((t) => t.trim().toLowerCase()).filter(Boolean);
+      let hit = false;
+      for (const trig of triggers) {
+        if (fieldContains(q, trig)) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) continue;
+      const appendTerm = (v) => {
+        const clean = String(v || '').trim().toLowerCase();
+        if (clean && !aliasSeen.has(clean) && terms.length < rawTerms.length + 12) {
+          aliasSeen.add(clean);
+          terms.push(clean);
+        }
+      };
+      if (rawVal.some((v) => Array.isArray(v))) {
+        const branches = rawVal.filter((b) => Array.isArray(b) && b.length > 0).slice(0, 8);
+        const maxDepth = Math.max(0, ...branches.map((b) => b.length));
+        for (let d = 0; d < maxDepth; d++) {
+          for (const br of branches) {
+            if (d < br.length) appendTerm(br[d]);
+          }
+        }
+      } else {
+        for (const t of rawVal.slice(0, 12)) appendTerm(t);
+      }
+    }
+  }
   const normQ = terms.length === 1 ? terms[0] : q;
   const qIsPureAscii = PURE_ASCII_RE.test(normQ);
   const qRequireRight = qIsPureAscii && normQ.length <= 3;

@@ -71,8 +71,8 @@ function downsampleRGBA(frame, maxEdge = 512) {
  */
 function analyzeBackground(work) {
   const { width: w, height: h, data } = work;
-  const stripX = Math.max(2, Math.floor(w * 0.02));
-  const stripY = Math.max(2, Math.floor(h * 0.02));
+  const stripX = Math.min(w, Math.max(1, Math.floor(w * 0.02)));
+  const stripY = Math.min(h, Math.max(1, Math.floor(h * 0.02)));
   let total = 0;
   let transparent = 0;
   const buckets = new Map();
@@ -1526,14 +1526,16 @@ function detectByEdgeGradientGrid(frame, work, bg) {
  */
 export function computeManualGridCuts(frame, rows, cols, { marginPct = 0, snapToGutters = false } = {}) {
   const { width: w, height: h } = frame;
-  const r = clamp(Math.round(Number(rows) || 2), 1, MAX_MANUAL_GRID);
-  const c = clamp(Math.round(Number(cols) || 2), 1, MAX_MANUAL_GRID);
+  const maxC = Math.max(1, Math.min(MAX_MANUAL_GRID, Math.floor(w / 8) || 1));
+  const maxR = Math.max(1, Math.min(MAX_MANUAL_GRID, Math.floor(h / 8) || 1));
+  const r = clamp(Math.round(Number(rows) || 2), 1, maxR);
+  const c = clamp(Math.round(Number(cols) || 2), 1, maxC);
   const mPct = clamp(Number(marginPct) || 0, 0, 18) / 100;
 
-  let bx0 = Math.round(w * mPct);
-  let bx1 = Math.max(bx0 + c * 8, Math.round(w * (1 - mPct)));
-  let by0 = Math.round(h * mPct);
-  let by1 = Math.max(by0 + r * 8, Math.round(h * (1 - mPct)));
+  let bx0 = clamp(Math.round(w * mPct), 0, Math.max(0, w - c * 8));
+  let bx1 = clamp(Math.round(w * (1 - mPct)), Math.min(w, bx0 + c * 8), w);
+  let by0 = clamp(Math.round(h * mPct), 0, Math.max(0, h - r * 8));
+  let by1 = clamp(Math.round(h * (1 - mPct)), Math.min(h, by0 + r * 8), h);
 
   const colCuts = [bx0];
   for (let i = 1; i < c; i++) colCuts.push(Math.round(bx0 + ((bx1 - bx0) * i) / c));
@@ -1566,13 +1568,19 @@ export function computeManualGridCuts(frame, rows, cols, { marginPct = 0, snapTo
       const tolX = Math.max(2, stepW * 0.1);
       for (let i = 1; i < c; i++) {
         const v = findValleyCut(occX, i * stepW - tolX, i * stepW + tolX, i * stepW, 0.03);
-        if (v.occ <= 0.03) colCuts[i] = clamp(Math.round(v.pos * work.sx), 1, w - 1);
+        if (v.occ <= 0.03) {
+          const cand = clamp(Math.round(v.pos * work.sx), 1, Math.max(1, w - 1));
+          if (cand > colCuts[i - 1] && cand < colCuts[i + 1]) colCuts[i] = cand;
+        }
       }
       const stepH = work.height / r;
       const tolY = Math.max(2, stepH * 0.1);
       for (let i = 1; i < r; i++) {
         const v = findValleyCut(occY, i * stepH - tolY, i * stepH + tolY, i * stepH, 0.03);
-        if (v.occ <= 0.03) rowCuts[i] = clamp(Math.round(v.pos * work.sy), 1, h - 1);
+        if (v.occ <= 0.03) {
+          const cand = clamp(Math.round(v.pos * work.sy), 1, Math.max(1, h - 1));
+          if (cand > rowCuts[i - 1] && cand < rowCuts[i + 1]) rowCuts[i] = cand;
+        }
       }
     }
   }
@@ -1735,9 +1743,11 @@ function trimCellRect(frame, x0, x1, y0, y1, bg) {
   const cw = x1 - x0;
   const ch = y1 - y0;
 
-  // 1) Strip up to 4px straight single-color border line hugging the cut seam
+  // 1) Strip up to 4px straight single-color border line hugging the cut seam.
+  // Skip when the border pixel is already plain canvas background so thin ahoge/ear tips (<8% width) stay intact!
   const isUniformLineRow = (y) => {
     const baseP = (y * w + rx0) << 2;
+    if (bg.kind !== 'none' && !isFgPixel(data, baseP, bg)) return false;
     const r0 = data[baseP];
     const g0 = data[baseP + 1];
     const b0 = data[baseP + 2];
@@ -1747,15 +1757,16 @@ function trimCellRect(frame, x0, x1, y0, y1, bg) {
     let tot = 0;
     for (let x = rx0; x < rx1; x += step) {
       const p = (y * w + x) << 2;
+      const diff = Math.abs(data[p] - r0) + Math.abs(data[p + 1] - g0) + Math.abs(data[p + 2] - b0) + Math.abs(data[p + 3] - a0);
+      if (diff > 72) return false;
       tot++;
-      if (Math.abs(data[p] - r0) + Math.abs(data[p + 1] - g0) + Math.abs(data[p + 2] - b0) + Math.abs(data[p + 3] - a0) <= 28) {
-        match++;
-      }
+      if (diff <= 28) match++;
     }
     return tot > 0 && match / tot >= 0.92;
   };
   const isUniformLineCol = (x) => {
     const baseP = (ry0 * w + x) << 2;
+    if (bg.kind !== 'none' && !isFgPixel(data, baseP, bg)) return false;
     const r0 = data[baseP];
     const g0 = data[baseP + 1];
     const b0 = data[baseP + 2];
@@ -1765,10 +1776,10 @@ function trimCellRect(frame, x0, x1, y0, y1, bg) {
     let tot = 0;
     for (let y = ry0; y < ry1; y += step) {
       const p = (y * w + x) << 2;
+      const diff = Math.abs(data[p] - r0) + Math.abs(data[p + 1] - g0) + Math.abs(data[p + 2] - b0) + Math.abs(data[p + 3] - a0);
+      if (diff > 72) return false;
       tot++;
-      if (Math.abs(data[p] - r0) + Math.abs(data[p + 1] - g0) + Math.abs(data[p + 2] - b0) + Math.abs(data[p + 3] - a0) <= 28) {
-        match++;
-      }
+      if (diff <= 28) match++;
     }
     return tot > 0 && match / tot >= 0.92;
   };
@@ -1909,6 +1920,9 @@ export function splitStickerSheetBuffer(
   const r = clamp(Math.round(Number(rows) || 2), 1, MAX_MANUAL_GRID);
   const c = clamp(Math.round(Number(cols) || 2), 1, MAX_MANUAL_GRID);
   if (r * c < 2) throw new Error('Grid must contain at least 2 cells');
+  if (frame.width < c * 8 || frame.height < r * 8) {
+    throw new Error(`Image (${frame.width}×${frame.height}) is too small for a ${r}×${c} grid`);
+  }
 
   const computed = computeManualGridCuts(frame, r, c, { marginPct, snapToGutters: !colCuts && !rowCuts && marginPct === 0 });
   const xCuts = normalizeCutArray(colCuts, c, frame.width) || computed.colCuts;

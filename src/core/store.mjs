@@ -44,23 +44,33 @@ const DEFAULT_PREFS = Object.freeze({
   customAliases: Object.freeze({}),
 });
 
+function sliceCodePoints(str, max) {
+  const s = String(str ?? '');
+  if (s.length <= max) return s;
+  return Array.from(s).slice(0, max).join('');
+}
+
 export function sanitizeCustomAliases(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out = {};
   const cleanTerm = (v) =>
-    String(v ?? '')
-      .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 32);
+    sliceCodePoints(
+      String(v ?? '')
+        .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+      32,
+    );
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
     if (count >= 64) break;
-    const key = String(k ?? '')
-      .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 48);
+    const key = sliceCodePoints(
+      String(k ?? '')
+        .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+      48,
+    );
     if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
     if (Array.isArray(v)) {
       if (v.some((item) => Array.isArray(item))) {
@@ -157,30 +167,36 @@ export function sanitizeName(raw) {
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) throw new Error('Sticker name cannot be empty');
-  return cleaned.length > 32 ? cleaned.slice(0, 32).trim() : cleaned;
+  return cleaned.length > 32 ? sliceCodePoints(cleaned, 32).trim() : cleaned;
 }
 
 const FORMAT_NOISE_KW_RE = /^(?:动图|动态图|静态图|静图|gif|gif图|animated|animation)$/i;
 
 export function sanitizeKeywords(raw, { stripFormatNoise = false } = {}) {
-  const cleaned = String(raw ?? '')
-    .replace(/[\x00-\x1f\x7f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 500);
+  const cleaned = sliceCodePoints(
+    String(raw ?? '')
+      .replace(/[\x00-\x1f\x7f]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    500,
+  );
   if (!stripFormatNoise || !cleaned) return cleaned;
-  const kept = cleaned.split(' ').filter((tok) => tok && !FORMAT_NOISE_KW_RE.test(tok));
+  const kept = cleaned
+    .split(/[\s,，、/+|]+/)
+    .filter((tok) => tok && !FORMAT_NOISE_KW_RE.test(tok));
   return kept.length > 0 ? kept.join(' ') : cleaned;
 }
 
 export const LORE_PLACEHOLDER_RE = /^(?:\(?选填\)?|\(?optional\)?|无|暂无|没有|普通图|none|null|n\/a|-)$/i;
 
 export function sanitizeLore(raw, { stripPlaceholders = false } = {}) {
-  const cleaned = String(raw ?? '')
-    .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, MAX_LORE_CHARS);
+  const cleaned = sliceCodePoints(
+    String(raw ?? '')
+      .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    MAX_LORE_CHARS,
+  );
   if (stripPlaceholders && LORE_PLACEHOLDER_RE.test(cleaned)) return '';
   return cleaned;
 }
@@ -406,12 +422,17 @@ export class StickerStore {
     return this._loadCache().doc.stickers;
   }
 
-  getById(id) {
-    return this._loadCache().byId.get(id) || null;
+  getById(id, { fresh = false } = {}) {
+    const hit = this._loadCache(fresh).byId.get(id) || null;
+    if (hit || fresh) return hit;
+    return this._loadCache(true).byId.get(id) || null;
   }
 
-  getByName(name) {
-    return this._loadCache().byName.get(cleanKey(name)) || null;
+  getByName(name, { fresh = false } = {}) {
+    const key = cleanKey(name);
+    const hit = this._loadCache(fresh).byName.get(key) || null;
+    if (hit || fresh) return hit;
+    return this._loadCache(true).byName.get(key) || null;
   }
 
   getByHash(hash) {
@@ -645,7 +666,10 @@ export class StickerStore {
     return stickers.find((s) => s.id === key) || stickers.find((s) => s.name === key) || null;
   }
 
-  updateSticker(identifier, { newName, category, keywords, lore, annotated, pendingTag, aiPolicy } = {}) {
+  updateSticker(
+    identifier,
+    { newName, category, keywords, lore, annotated, pendingTag, aiPolicy, promoteAnnotatedOnMetaDiff = false } = {},
+  ) {
     return withFileLockSync(this.lockPath, () => {
       const doc = this.readIndex({ fresh: true });
       const key = cleanKey(identifier);
@@ -668,13 +692,22 @@ export class StickerStore {
         }
       }
 
-      const hasMetaEdit = newName !== undefined || category !== undefined || keywords !== undefined || lore !== undefined;
+      const nameChanged = targetName !== cur.name;
+      const targetCat = category !== undefined ? normalizeCategoryKey(category) : cur.category;
+      const catChanged = category !== undefined && targetCat !== normalizeCategoryKey(cur.category || '日常反应');
       const targetKw = keywords !== undefined ? sanitizeKeywords(keywords) : cur.keywords;
+      const kwChanged = keywords !== undefined && targetKw !== sanitizeKeywords(cur.keywords || '');
+      const cleanLore = lore !== undefined ? sanitizeLore(lore) : undefined;
+      const loreChanged = lore !== undefined && cleanLore !== sanitizeLore(cur.lore || '');
+      const policyChanged = aiPolicy !== undefined && normalizeAiPolicy(aiPolicy) !== normalizeAiPolicy(cur.aiPolicy);
+      const metaDiff = nameChanged || catChanged || kwChanged || loreChanged;
+      const hasAnyMetaArg = newName !== undefined || category !== undefined || keywords !== undefined || lore !== undefined;
+      const hasMetaEdit = promoteAnnotatedOnMetaDiff ? hasAnyMetaArg && (metaDiff || !policyChanged) : hasAnyMetaArg;
+
       cur.name = targetName;
-      cur.category = category !== undefined ? normalizeCategoryKey(category) : cur.category;
+      cur.category = targetCat;
       cur.keywords = targetKw;
       if (lore !== undefined) {
-        const cleanLore = sanitizeLore(lore);
         if (cleanLore) cur.lore = cleanLore;
         else delete cur.lore;
       }
@@ -740,11 +773,16 @@ export class StickerStore {
           // or human-annotated stickers; AI batches can only down-regulate (never self-promote to boost)
           if (!rec.aiPolicy && (!rec.annotated || markAnnotated)) {
             const rawExplicit = item.aiPolicy ?? item.ai_policy;
+            const restrictRank = (p) => (p === 'manual_only' ? 2 : p === 'dampen' ? 1 : 0);
+            const hasExplicit = rawExplicit !== undefined && isValidAiPolicy(rawExplicit);
+            const explicitPolicy = hasExplicit ? normalizeAiPolicy(rawExplicit) : 'normal';
+            const riskPolicy = item.risk !== undefined ? aiPolicyFromRisk(item.risk) : 'normal';
             let resolvedPolicy = 'normal';
-            if (rawExplicit !== undefined && isValidAiPolicy(rawExplicit)) {
-              resolvedPolicy = normalizeAiPolicy(rawExplicit);
-            } else if (item.risk !== undefined) {
-              resolvedPolicy = aiPolicyFromRisk(item.risk);
+            if (markAnnotated && hasExplicit) {
+              resolvedPolicy = explicitPolicy;
+            } else {
+              // AI batch tagging always takes the stricter restriction when both risk and ai_policy are supplied
+              resolvedPolicy = restrictRank(riskPolicy) >= restrictRank(explicitPolicy) ? riskPolicy : explicitPolicy;
             }
             if (resolvedPolicy === 'manual_only' || resolvedPolicy === 'dampen') {
               rec.aiPolicy = resolvedPolicy;

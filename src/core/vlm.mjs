@@ -226,12 +226,20 @@ export function resolveByokConfig({
   };
 }
 
+function sliceCodePoints(str, max) {
+  const s = String(str ?? '');
+  if (s.length <= max) return s;
+  return Array.from(s).slice(0, max).join('');
+}
+
 export function sanitizeContextHint(raw) {
-  return String(raw ?? '')
-    .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 240);
+  return sliceCodePoints(
+    String(raw ?? '')
+      .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    240,
+  );
 }
 
 /** Token-efficient bilingual prompt for 4x4 (fast) or 4x2 HD (precision) filmstrip contact sheets & direct WebP batches. */
@@ -309,21 +317,59 @@ export function buildCompactVisionPrompt(items, { lang = 'en', mode = 'sheet', c
 
 export function extractJsonArray(text) {
   const trimmed = String(text || '').trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
-  const start = candidate.indexOf('[');
-  const end = candidate.lastIndexOf(']');
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error('Model response did not contain a valid JSON array');
+  const tryParseArraySlice = (src) => {
+    const s = src.trim();
+    const start = s.indexOf('[');
+    const end = s.lastIndexOf(']');
+    if (start === -1 || end === -1 || end <= start) return { found: false, parsed: null };
+    try {
+      const p = JSON.parse(s.slice(start, end + 1));
+      if (Array.isArray(p)) return { found: true, parsed: p };
+    } catch {}
+    // Fallback when leading prose includes bracketed labels like "[Batch 1]: [{...}]"
+    const objRe = /\[\s*\{/g;
+    let m;
+    while ((m = objRe.exec(s)) !== null) {
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      for (let i = m.index; i < s.length; i++) {
+        const ch = s[i];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') inStr = true;
+        else if (ch === '[') depth++;
+        else if (ch === ']') {
+          depth--;
+          if (depth === 0) {
+            try {
+              const p = JSON.parse(s.slice(m.index, i + 1));
+              if (Array.isArray(p)) return { found: true, parsed: p };
+            } catch {}
+            break;
+          }
+        }
+      }
+    }
+    return { found: true, parsed: null };
+  };
+
+  let sawBrackets = false;
+  for (const m of trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const res = tryParseArraySlice(m[1]);
+    if (res.parsed) return res.parsed;
+    if (res.found) sawBrackets = true;
   }
-  let parsed;
-  try {
-    parsed = JSON.parse(candidate.slice(start, end + 1));
-  } catch {
+  const whole = tryParseArraySlice(trimmed);
+  if (whole.parsed) return whole.parsed;
+  if (whole.found || sawBrackets) {
     throw new Error('Model response contained malformed JSON');
   }
-  if (!Array.isArray(parsed)) throw new Error('Model response JSON root was not an array');
-  return parsed;
+  throw new Error('Model response did not contain a valid JSON array');
 }
 
 function emptyUsage() {
@@ -533,7 +579,7 @@ function scoreVisionModel(id, visionConfirmed) {
   const low = id.toLowerCase();
   let score = visionConfirmed ? 100 : 10;
   if (/flash-lite|\bmini\b|-mini\b|\bnano\b|-nano\b|\b[3478]b\b/i.test(low)) score += 35;
-  else if (/\bflash\b|-flash\b|helium|hydrogen|haiku|small|\blite\b|-lite\b/i.test(low)) score += 25;
+  else if (/\bflash\b|-flash\b|haiku|small|\blite\b|-lite\b/i.test(low)) score += 25;
   if (/latest/.test(low)) score += 8;
   const ver = low.match(/(?:^|[-/])(\d+(?:\.\d+)?)(?:-|$)/);
   if (ver) score += Math.min(12, parseFloat(ver[1]) * 2);

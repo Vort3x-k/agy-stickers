@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PNG } from 'pngjs';
 import { COLLOQUIAL_SYNONYMS, matchInlineSuggestions, matchInlineSuggestionsCore } from '../src/core/suggest.mjs';
+import { searchStickers } from '../src/core/search.mjs';
 import { StickerStore, sanitizeCustomAliases } from '../src/core/store.mjs';
 import { runHookPayload } from '../src/hook/pre-invocation.mjs';
 
@@ -432,4 +433,45 @@ test('matchInlineSuggestions diversifies results across category + lore sources 
     else process.env.AGY_STICKERS_DATA = prevEnv;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('COLLOQUIAL_SYNONYMS enforces English word boundaries, tightens bare 可以, blocks multi-word negation, and searchStickers expands customAliases', () => {
+  const pool = [
+    ...FIXTURE,
+    { id: 'cute1', name: '可爱猫猫', category: '可爱卖萌', keywords: '可爱 卖萌 贴贴 cute', animated: false, annotated: true, pinned: false, useCount: 1 },
+    { id: 'rage1', name: '红温生气', category: '无语吐槽', keywords: '红温 生气 rage angry', animated: false, annotated: true, pinned: false, useCount: 1 },
+    { id: 'troll1', name: '坏笑吃瓜', category: '调侃阴阳', keywords: '坏笑 吃瓜 troll smirk', animated: false, annotated: true, pinned: false, useCount: 1 },
+    { id: 'ok1', name: '点赞收到', category: '点赞收到', keywords: '点赞 收到 可以 ok approved', animated: false, annotated: true, pinned: false, useCount: 1 },
+    { id: 'peak1', name: '太强膜拜', category: '开心大笑', keywords: '膜拜 厉害 peak fire based', animated: false, annotated: true, pinned: false, useCount: 1 },
+    { id: 'laugh1', name: '开心大笑', category: '开心大笑', keywords: '好笑 大笑 funny laugh', animated: false, annotated: true, pinned: false, useCount: 1 },
+  ];
+  const quietCases = [
+    'execute the test',
+    'check test coverage',
+    'clear local storage',
+    'use AbortController',
+    'in this workspace',
+    'modern frameworks',
+    'unapproved request',
+    'disapproved change',
+    'prefixed key',
+    'deploy to firebase',
+    'zero-based index',
+    '这个函数可以删掉吗',
+    'not at all funny',
+    '没觉得好笑',
+    '不觉得可爱',
+  ];
+  for (const phrase of quietCases) {
+    assert.equal(matchInlineSuggestions(phrase, pool), null, `Expected NO false meme suggestion for "${phrase}"`);
+  }
+  assert.ok(matchInlineSuggestions('so cute', pool)?.items?.length > 0);
+  assert.ok(matchInlineSuggestions('pure rage', pool)?.items?.length > 0);
+  assert.ok(matchInlineSuggestions('可以的', pool)?.items?.length > 0);
+
+  const searchRes = searchStickers(pool, {
+    query: 'my_inside_cue',
+    prefs: { customAliases: { my_inside_cue: ['可爱猫猫', '开心大笑'] } },
+  });
+  assert.ok(searchRes.stickers.some((s) => s.id === 'cute1'), 'searchStickers must expand prefs.customAliases');
 });

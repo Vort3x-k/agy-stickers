@@ -154,7 +154,7 @@ export class SidecarController {
   }
 
   _readMediaUrl(hash, ext) {
-    if (!/^[a-f0-9]{64}$/.test(hash) || !MIME_BY_EXT[ext]) return null;
+    if (!/^[a-f0-9]{64}$/.test(hash) || !Object.hasOwn(MIME_BY_EXT, ext)) return null;
     const key = `${hash}.${ext}`;
     const hit = this._mediaLru.get(key);
     if (hit) {
@@ -277,38 +277,112 @@ export class SidecarController {
 
   _claimOrRenewLease() {
     const now = Date.now();
-    try {
-      if (fs.existsSync(this.leasePath)) {
-        const cur = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
-        if (
-          cur &&
-          cur.instanceId &&
-          cur.instanceId !== this.instanceId &&
-          now - Number(cur.ts || 0) < SIDECAR_LEASE_TTL_MS &&
-          isPidAlive(Number(cur.pid))
-        ) {
+    const payload = JSON.stringify({ instanceId: this.instanceId, pid: process.pid, ts: now });
+    try { fs.mkdirSync(this.dataDir, { recursive: true }); } catch { return false; }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let fd = null;
+      try {
+        fd = fs.openSync(this.leasePath, 'wx');
+        try {
+          fs.writeSync(fd, payload);
+        } catch (writeErr) {
+          try { fs.closeSync(fd); } catch {}
+          try { fs.unlinkSync(this.leasePath); } catch {}
+          throw writeErr;
+        }
+        try { fs.closeSync(fd); } catch {}
+        return true;
+      } catch (err) {
+        if (err?.code !== 'EEXIST') return false;
+      }
+
+      let cur = null;
+      try {
+        cur = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
+      } catch {
+        try {
+          const age = now - fs.statSync(this.leasePath).mtimeMs;
+          if (age > 3000 || age < -3000) {
+            fs.unlinkSync(this.leasePath);
+            continue;
+          }
+        } catch {}
+        return false;
+      }
+
+      if (cur && cur.instanceId === this.instanceId) {
+        const tmp = `${this.leasePath}.${process.pid}.${now}.${crypto.randomBytes(3).toString('hex')}.tmp`;
+        try {
+          fs.writeFileSync(tmp, payload);
+          fs.renameSync(tmp, this.leasePath);
+          return true;
+        } catch {
+          try { fs.unlinkSync(tmp); } catch {}
           return false;
         }
       }
-    } catch {}
-    const tmp = `${this.leasePath}.${process.pid}.${now}.tmp`;
-    try {
-      fs.mkdirSync(this.dataDir, { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify({ instanceId: this.instanceId, pid: process.pid, ts: now }));
-      fs.renameSync(tmp, this.leasePath);
-    } catch {
-      try { fs.unlinkSync(tmp); } catch {}
-      return false;
+
+      const activeOther =
+        cur &&
+        cur.instanceId &&
+        now - Number(cur.ts || 0) < SIDECAR_LEASE_TTL_MS &&
+        isPidAlive(Number(cur.pid));
+      if (activeOther) return false;
+
+      // Stale lease owned by a dead or expired instance: serialize takeover with a short .gc lock
+      const gcPath = `${this.leasePath}.gc`;
+      let gcFd = null;
+      try {
+        gcFd = fs.openSync(gcPath, 'wx');
+        try {
+          const latest = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
+          const stillActive =
+            latest &&
+            latest.instanceId &&
+            latest.instanceId !== this.instanceId &&
+            Date.now() - Number(latest.ts || 0) < SIDECAR_LEASE_TTL_MS &&
+            isPidAlive(Number(latest.pid));
+          if (stillActive) return false;
+          fs.unlinkSync(this.leasePath);
+        } catch {
+          try { fs.unlinkSync(this.leasePath); } catch {}
+        }
+      } catch (gcErr) {
+        if (gcErr?.code === 'EEXIST') {
+          try {
+            if (Date.now() - fs.statSync(gcPath).mtimeMs > 5000) fs.unlinkSync(gcPath);
+          } catch {}
+        }
+        return false;
+      } finally {
+        if (gcFd !== null) {
+          try { fs.closeSync(gcFd); } catch {}
+          try { fs.unlinkSync(gcPath); } catch {}
+        }
+      }
     }
-    return true;
+    return false;
   }
 
   _releaseLease() {
+    const gcPath = `${this.leasePath}.gc`;
+    let gcFd = null;
+    try {
+      gcFd = fs.openSync(gcPath, 'wx');
+    } catch {
+      gcFd = null;
+    }
     try {
       if (!fs.existsSync(this.leasePath)) return;
       const cur = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
       if (cur && cur.instanceId === this.instanceId) fs.unlinkSync(this.leasePath);
-    } catch {}
+    } catch {} finally {
+      if (gcFd !== null) {
+        try { fs.closeSync(gcFd); } catch {}
+        try { fs.unlinkSync(gcPath); } catch {}
+      }
+    }
   }
 
   async syncOnce() {

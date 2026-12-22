@@ -661,14 +661,14 @@ test('Gemini thinking vision models default to thinkingLevel LOW and gracefully 
           return JSON.stringify({
             models: [
               { name: 'models/gemini-pro-latest', supportedGenerationMethods: ['generateContent'], thinking: true },
-              { name: 'models/gemini-helium', supportedGenerationMethods: ['generateContent'], thinking: true },
+              { name: 'models/gemini-flash', supportedGenerationMethods: ['generateContent'], thinking: true },
               { name: 'models/gemini-nothink-meta-test', supportedGenerationMethods: ['generateContent'], thinking: false },
             ],
           });
         },
       }),
     });
-    assert.equal(listed.models[0].id, 'gemini-helium');
+    assert.equal(listed.models[0].id, 'gemini-flash');
 
     const s6 = store.addSticker({ name: 't6', buffer: makePng([40, 200, 200]), pendingTag: true }).sticker;
     const seenBodies6 = [];

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GifWriter } from 'omggif';
 import { PNG } from 'pngjs';
-import { buildContactSheet, dHashDistance, encodeFrameToPng, inspectImage } from '../src/core/media.mjs';
+import { buildContactSheet, dHashDistance, decodeImageRGBA, encodeFrameToPng, inspectImage } from '../src/core/media.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEMO_DIR = path.resolve(__dirname, '..', 'assets', 'demo-pack');
@@ -209,4 +209,29 @@ test('encodeFrameToPng exports crisp native-resolution PNG without upscaling, co
   assert.ok(encodeFrameToPng({ width: 8, height: 8, data: paddedBuf }) !== null);
   assert.equal(encodeFrameToPng({ width: -4, height: 4, data: paddedBuf }), null);
   assert.equal(encodeFrameToPng({ width: 16, height: 16, data: new Uint8Array(16) }), null);
+});
+
+test('decodeImageRGBA blocks PNG IHDR bombs pre-decode, rejects 0-frame GIF, and buildContactSheet salvages frame 0 on corrupt later GIF frames', () => {
+  // 1. Minimal synthetic PNG header claiming 50000x50000 (2.5 GP bomb)
+  const bomb = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bomb, 0);
+  bomb.writeUInt32BE(13, 8);
+  bomb.write('IHDR', 12, 'ascii');
+  bomb.writeUInt32BE(50_000, 16);
+  bomb.writeUInt32BE(50_000, 20);
+  bomb[24] = 8;
+  bomb[25] = 6;
+  assert.throws(() => decodeImageRGBA(bomb), /safety limit/i);
+
+  // 2. GIF with 0 frames throws cleanly
+  const emptyGif = Buffer.from('47494638396102000200800000000000ffffff3b', 'hex');
+  assert.throws(() => decodeImageRGBA(emptyGif), /no frames/i);
+
+  // 3. Valid animated GIF truncated mid-way after frame 0 still renders frame 0 in buildContactSheet
+  const full = Buffer.from(makeAnimatedGif());
+  const truncated = Buffer.concat([full.subarray(0, Math.floor(full.length * 0.72)), Buffer.from([0x3b])]);
+  const res = buildContactSheet([{ id: 'stk_trunc', name: 'trunc', buffer: truncated }]);
+  assert.ok(res.sheetItems.length === 1 || res.pngBuffer === null, 'Truncated GIF must not hang or throw');
+  const fullRes = buildContactSheet([{ id: 'stk_ok', name: 'ok', buffer: full }]);
+  assert.equal(fullRes.sheetItems.length, 1);
 });

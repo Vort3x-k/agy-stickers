@@ -88,6 +88,7 @@ export function computeCatalogRev(stickers) {
         s.id || '',
         s.name || '',
         s.category || '',
+        s.keywords || '',
         s.lore || '',
         s.pinned ? 1 : 0,
         s.annotated ? 1 : 0,
@@ -192,6 +193,12 @@ function isValidLastSentTauField(val) {
   return val === undefined || (typeof val === 'number' && Number.isFinite(val) && val >= -1);
 }
 
+const UNSAFE_OBJ_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isSafeObjKey(key) {
+  return typeof key === 'string' && key.length > 0 && !UNSAFE_OBJ_KEYS.has(key);
+}
+
 function sanitizeUsageState(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return createEmptyUsageState();
   const globalTau = sanitizeFiniteNonNeg(raw.globalTau);
@@ -199,12 +206,21 @@ function sanitizeUsageState(raw) {
   const items = {};
   if (raw.items && typeof raw.items === 'object' && !Array.isArray(raw.items)) {
     for (const [id, rec] of Object.entries(raw.items)) {
+      if (!isSafeObjKey(id)) continue;
       if (rec && typeof rec === 'object' && !Array.isArray(rec)) {
         items[id] = sanitizeUsageItem(rec, globalTau);
       }
     }
   }
-  const sessions = raw.sessions && typeof raw.sessions === 'object' && !Array.isArray(raw.sessions) ? { ...raw.sessions } : {};
+  const sessions = {};
+  if (raw.sessions && typeof raw.sessions === 'object' && !Array.isArray(raw.sessions)) {
+    for (const [cid, srec] of Object.entries(raw.sessions)) {
+      if (!isSafeObjKey(cid)) continue;
+      if (srec && typeof srec === 'object' && !Array.isArray(srec)) {
+        sessions[cid] = { ...srec };
+      }
+    }
+  }
   return {
     schemaVersion: USAGE_SCHEMA_VERSION,
     globalTau,
@@ -222,15 +238,33 @@ export function usageLockPath(dataDir) {
   return path.join(dataDir, USAGE_LOCK_NAME);
 }
 
-export function readUsageState(dataDir) {
+function sleepBriefSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function readUsageState(dataDir, { throwOnIoError = false } = {}) {
   const fp = usageFilePath(dataDir);
-  if (!fs.existsSync(fp)) return createEmptyUsageState();
-  try {
-    const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
-    return sanitizeUsageState(parsed);
-  } catch {
-    return createEmptyUsageState();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let raw;
+    try {
+      raw = fs.readFileSync(fp, 'utf8');
+    } catch (err) {
+      if (err?.code === 'ENOENT') return createEmptyUsageState();
+      if (err && (err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'EACCES') && attempt < 2) {
+        sleepBriefSync(20 * (attempt + 1));
+        continue;
+      }
+      if (throwOnIoError) throw err;
+      return createEmptyUsageState();
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      return sanitizeUsageState(parsed);
+    } catch {
+      return createEmptyUsageState();
+    }
   }
+  return createEmptyUsageState();
 }
 
 export function inspectUsageStateFile(dataDir) {
@@ -281,18 +315,20 @@ export function pruneSessionsLru(sessions, maxSessions = MAX_SESSIONS_LRU) {
 
 export function ensureUsageItem(state, stickerId) {
   if (!state.items) state.items = {};
-  let rec = state.items[stickerId];
+  const key = isSafeObjKey(stickerId) ? stickerId : '_invalid';
+  let rec = Object.hasOwn(state.items, key) ? state.items[key] : undefined;
   if (!rec || typeof rec !== 'object' || Array.isArray(rec)) {
     rec = sanitizeUsageItem(null, state.globalTau);
-    state.items[stickerId] = rec;
+    state.items[key] = rec;
   }
   return rec;
 }
 
 export function ensureSessionState(state, convId, nowMs = Date.now()) {
   if (!state.sessions) state.sessions = {};
-  const key = convId || '_default';
-  const raw = state.sessions[key];
+  const rawKey = convId || '_default';
+  const key = isSafeObjKey(rawKey) ? rawKey : '_default';
+  const raw = Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined;
   if (!raw || typeof raw !== 'object') {
     const fresh = createEmptySessionState(nowMs);
     state.sessions[key] = fresh;
@@ -433,11 +469,25 @@ export function applyCooldownActionInState(state, stickerIds, action, { nowMs = 
     if (act === 'ban_temp_7d') {
       decayItemInPlace(rec, { globalTau: tau, nowMs: safeNowMs, poolSize });
       rec.muteUntilMs = safeNowMs + TEMP_BAN_7D_MS;
+      for (const sess of Object.values(state.sessions || {})) {
+        if (!sess || typeof sess !== 'object') continue;
+        if (Array.isArray(sess.activePalette) && sess.activePalette.includes(id)) {
+          if (!Array.isArray(sess.pendingRevoke)) sess.pendingRevoke = [];
+          if (!sess.pendingRevoke.includes(id)) sess.pendingRevoke.push(id);
+        }
+      }
     } else if (act === 'cooldown_now') {
       decayItemInPlace(rec, { globalTau: tau, nowMs: safeNowMs, poolSize });
       rec.fSent = 4.5;
       rec.lastSentTau = tau;
       rec.lastSentTs = safeNowMs;
+      for (const sess of Object.values(state.sessions || {})) {
+        if (!sess || typeof sess !== 'object') continue;
+        if (Array.isArray(sess.activePalette) && sess.activePalette.includes(id)) {
+          if (!Array.isArray(sess.pendingRevoke)) sess.pendingRevoke = [];
+          if (!sess.pendingRevoke.includes(id)) sess.pendingRevoke.push(id);
+        }
+      }
     } else if (act === 'reset') {
       rec.fSent = 0;
       rec.fExp = 0;
@@ -995,7 +1045,7 @@ export function updateUsageState(
     return withFileLockSync(
       lp,
       () => {
-        const state = readUsageState(dataDir);
+        const state = readUsageState(dataDir, { throwOnIoError: true });
         capturedState = state;
         enteredMutator = true;
         const result = mutatorFn(state);

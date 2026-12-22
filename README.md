@@ -67,7 +67,7 @@ node dist/cli.mjs install --interactive
 
 **Clean uninstall:**
 
-Double-click `uninstall.bat` (Windows) or run `./uninstall.sh` (macOS / Linux). The wizard restores `app.asar` byte-for-byte if the optional desktop patch is active, then asks whether to delete `~/.gemini/antigravity/plugin_data/agy-stickers/` (defaults to a full wipe on Enter; enter `N` on the final prompt to keep your local memes).
+Double-click `uninstall.bat` (Windows) or run `./uninstall.sh` (macOS / Linux). The wizard restores `app.asar` byte-for-byte if the optional desktop patch is active, then asks whether to delete `~/.gemini/antigravity/plugin_data/agy-stickers/` (defaults to keeping your local memes on Enter; enter `Y` or pass `--purge` for a full wipe).
 
 **Useful CLI commands (headless install, desktop channels, library repair):**
 
@@ -128,7 +128,7 @@ Fresh installs seed one starter placeholder (`DROP MEMES!` / `快传你的图!`)
 **Default recommended workflow (zero extra cost, works for most users):**
 
 1. **Drop your folder in**: Drag your local meme folder straight into the sidebar Studio (or tell Antigravity in chat: `Import D:\MyStickers into agy-stickers and batch-tag them using a lightweight vision tier`).
-2. **Click "Built-in (No Key)"**: On Studio's banner, start a **fresh empty chat on `Hydrogen (Low)` or a lightweight vision tier** (~77% fewer thinking tokens and ~3× faster than heavy reasoning). Measured usage for **100 memes (7 contact sheets) is ~20k–25k net tokens** (~7 ordinary Q&A turns) at `$0` extra API cost.
+2. **Click "Built-in (No Key)"**: On Studio's banner, start a **fresh empty chat on a lightweight `Low` vision tier** (~77% fewer thinking tokens and ~3× faster than heavy reasoning). Measured usage for **100 memes (7 contact sheets) is ~20k–25k net tokens** (~7 ordinary Q&A turns) at `$0` extra API cost.
 3. **10-second touch-up**: Auto-tagging is not 100% exact on fast-cut GIFs or subjective inside jokes. Skim Studio after a batch, edit any card via `✎` (`Ctrl+Enter` saves and advances), or tell Antigravity in chat what `:that-meme:` means so it calls `update_sticker` and boosts that entry permanently.
 
 <details>

@@ -135,13 +135,22 @@ export async function resolveDroppedFiles(snapshot) {
 }
 
 export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected = null }) {
+  let uploadChain = Promise.resolve();
+
   async function uploadSingleOriginal(file, cachedDataUrl = '') {
     const L = t();
     try {
       const data = cachedDataUrl || (await fileToBase64(file));
       const sc = await callTool('ui_upload_files', { files: [{ filename: file.name, data }] });
       await refreshLibrary();
-      showToast(L.toastImported(sc?.added || 0, sc?.duplicates || 0), 3000);
+      const errs = Array.isArray(sc?.errors) ? sc.errors : [];
+      if (errs.length > 0 && (sc?.added || 0) === 0 && (sc?.duplicates || 0) === 0) {
+        showToast(L.toastImportFail(errs[0]), 4000);
+      } else if (errs.length > 0) {
+        showToast(L.toastImportedPartial(sc?.added || 0, sc?.duplicates || 0, errs.length, errs[0]), 4500);
+      } else {
+        showToast(L.toastImported(sc?.added || 0, sc?.duplicates || 0), 3000);
+      }
       return sc;
     } catch (err) {
       showToast(L.toastImportFail(err?.message || String(err)), 3600);
@@ -149,7 +158,13 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
     }
   }
 
-  async function uploadImageFiles(fileList) {
+  function uploadImageFiles(fileList) {
+    const task = uploadChain.then(() => runUploadImageFiles(fileList));
+    uploadChain = task.catch(() => {});
+    return task;
+  }
+
+  async function runUploadImageFiles(fileList) {
     const files = Array.from(fileList || []).filter(
       (f) => f && f.size > 0 && (MEDIA_EXT_RE.test(f.name) || (f.type && f.type.startsWith('image/'))),
     );
@@ -232,7 +247,7 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
       if (failMsgs.length > 0 && totalAdded === 0 && totalDup === 0) {
         showToast(L.toastImportFail(failMsgs[0]), 4200);
       } else if (failMsgs.length > 0) {
-        showToast(`${L.toastImported(totalAdded, totalDup)} · ${failMsgs.length} failed (${failMsgs[0]})`, 4500);
+        showToast(L.toastImportedPartial(totalAdded, totalDup, failMsgs.length, failMsgs[0]), 4500);
       } else {
         showToast(L.toastImported(totalAdded, totalDup), 3600);
       }

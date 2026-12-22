@@ -29,25 +29,25 @@ export const COLLOQUIAL_SYNONYMS = [
   },
 
   // General conversational emotions & reactions (strictly separated intents, zero office/coding auto-triggers)
-  { match: /(为什么|为啥|啥意思|什么情况|咋回事|怎么回事|搞啥|啥玩意|\bwtf\b|\bwhy\b|\bhuh\b|confused|\?{2,}|？{1,})/i, expand: ['问号', '疑惑', '懵圈', '不解', '质疑', 'confused', 'huh', 'question', 'why', 'wtf'] },
-  { match: /(真的假的|不信|怀疑|质疑|认真的吗|你确定|审视|斜眼|\bsus\b|doubt|really\?|sure\?|side[- ]?eye|skeptical)/i, expand: ['怀疑', '质疑', '审视', '不信', '斜眼', '问号', 'doubt', 'sus', 'skeptical', 'side-eye'] },
-  { match: /(绷不住|蚌埠住|笑嘻了|憋笑|笑死|哈哈|笑哭|乐了|生草|好笑|开心|xswl|\bhaha\b|\blol\b|\blmao\b|\blmfao\b|\brofl\b|hilarious|funny)/i, expand: ['绷不住', '大笑', '笑死', '开心', '笑哭', '搞笑', 'laugh', 'lol', 'lmao', 'haha', 'funny'] },
-  { match: /(好的|稳了|没问题|可以|收到|行吧|妥了|安排|赞成|没毛病|好耶|\bok\b|\bokay\b|\bnice\b|\bgood\b(?!\s+(?:morning|night|evening|afternoon|bye|luck))|\blgtm\b|ship it|sounds good|all good|approved|fixed|works)/i, expand: ['点赞', '收到', '好的', 'OK', '同意', '稳了', 'approved', 'ok', 'nice', 'lgtm', 'thumbs', 'good'] },
-  { match: /(牛逼|牛批|牛啊|厉害|强啊|大佬|绝了|太强|给力|佩服|膜拜|666|yyds|\bgoat\b|awesome|amazing|based|fire|cracked|let (?:him|her|them) cook|peak|cinema)/i, expand: ['膜拜', '点赞', '厉害', '佩服', '夸赞', '给力', '大厨', 'cook', 'awesome', 'goat', 'fire', 'nice', 'respect'] },
-  { match: /(无语|服了|离谱|离大谱|麻了|卧槽|我超|不是吧|震惊|吓死|呆住|傻眼|逆天|汗流浃背|\bbruh\b|speechless|shocked|\bomg\b|ain'?t no way|no way|insane|unbelievable)/i, expand: ['无语', '震惊', '离谱', '呆住', '凝视', '吐槽', 'bruh', 'shocked', 'speechless', 'omg', 'sarcastic', 'no way'] },
-  { match: /(谢谢|谢了|感谢|辛苦了|多谢|感恩|\bthanks\b|thank you|\bthx\b|\bty\b|\btysm\b|appreciate)/i, expand: ['感谢', '谢谢', '抱拳', '礼貌', 'thanks', 'thx', 'grateful'] },
+  { match: /(为什么|为啥|啥意思|什么情况|咋回事|怎么回事|搞啥|啥玩意|\bwtf\b|\bwhy\b|\bhuh\b|\bconfused\b|\?{2,}|？{1,})/i, expand: ['问号', '疑惑', '懵圈', '不解', '质疑', 'confused', 'huh', 'question', 'why', 'wtf'] },
+  { match: /(真的假的|不信|怀疑|质疑|认真的吗|你确定|审视|斜眼|\bsus\b|\bdoubt\b|\breally\?|\bsure\?|\bside[- ]?eye\b|\bskeptical\b)/i, expand: ['怀疑', '质疑', '审视', '不信', '斜眼', '问号', 'doubt', 'sus', 'skeptical', 'side-eye'] },
+  { match: /(绷不住|蚌埠住|笑嘻了|憋笑|笑死|哈哈|笑哭|乐了|生草|好笑|开心|\bxswl\b|\bhaha\b|\blol\b|\blmao\b|\blmfao\b|\brofl\b|\bhilarious\b|\bfunny\b)/i, expand: ['绷不住', '大笑', '笑死', '开心', '笑哭', '搞笑', 'laugh', 'lol', 'lmao', 'haha', 'funny'] },
+  { match: /(好的|稳了|没问题|(?<!不|没)可以(?!\s*[吗呢吧么删改用跑试写调换设加去])(?![^，。！!？?\n]{0,8}[吗呢?？])|收到|行吧|妥了|安排|赞成|没毛病|好耶|\bok\b|\bokay\b|\bnice\b|\bgood\b(?!\s+(?:morning|night|evening|afternoon|bye|luck))|\blgtm\b|\bship it\b|\bsounds good\b|\ball good\b|(?<!-)\bapproved\b|(?<!-)\bfixed\b|(?<!-)\bworks\b)/i, expand: ['点赞', '收到', '好的', 'OK', '同意', '稳了', 'approved', 'ok', 'nice', 'lgtm', 'thumbs', 'good'] },
+  { match: /(牛逼|牛批|牛啊|厉害|强啊|大佬|绝了|太强|给力|佩服|膜拜|666|\byyds\b|\bgoat\b|\bawesome\b|\bamazing\b|(?<!-)\bbased\b|(?<!-)\bfire\b|\bcracked\b|\blet (?:him|her|them) cook\b|(?<!-)\bpeak\b|\bcinema\b)/i, expand: ['膜拜', '点赞', '厉害', '佩服', '夸赞', '给力', '大厨', 'cook', 'awesome', 'goat', 'fire', 'nice', 'respect'] },
+  { match: /(无语|服了|离谱|离大谱|麻了|卧槽|我超|不是吧|震惊|吓死|呆住|傻眼|逆天|汗流浃背|\bbruh\b|\bspeechless\b|\bshocked\b|\bomg\b|\bain'?t no way\b|\bno way\b|\binsane\b|\bunbelievable\b)/i, expand: ['无语', '震惊', '离谱', '呆住', '凝视', '吐槽', 'bruh', 'shocked', 'speechless', 'omg', 'sarcastic', 'no way'] },
+  { match: /(谢谢|谢了|感谢|辛苦了|多谢|感恩|\bthanks\b|\bthank you\b|\bthx\b|\bty\b|\btysm\b|\bappreciate\b)/i, expand: ['感谢', '谢谢', '抱拳', '礼貌', 'thanks', 'thx', 'grateful'] },
 
   // Cleanly split: Greeting / Cute-Affection / Farewell / Sleepy-Tired (zero cross-bleed)
-  { match: /(早安|早上好|早呀|早啊|你好|哈喽|打招呼|\bhi\b|\bhello\b|\bhey\b|good morning|\bgm\b)/i, expand: ['早安', '早上好', '你好', '哈喽', '打招呼', '招手', 'hi', 'hello', 'morning'] },
-  { match: /(贴贴|抱抱|摸摸|可爱|萌死|好萌|卖萌|乖巧|亲亲|比心|cute|adorable|\bhug\b|kawaii)/i, expand: ['可爱', '卖萌', '贴贴', '抱抱', '摸摸', '乖巧', '萌', '比心', 'cute', 'adorable', 'hug'] },
-  { match: /(拜拜|再见|溜了|走了|回见|告辞|先撤|撤了|\bbye\b|goodbye|\bcya\b|see ya)/i, expand: ['拜拜', '再见', '挥手', '溜了', '告辞', 'bye', 'wave', 'goodbye'] },
-  { match: /(晚安|睡了|睡觉|困了|好困|困死|好累|累死|太累|累了|熬夜|想睡|good ?night|\bgn\b|sleepy|tired|exhausted)/i, expand: ['晚安', '睡觉', '躺平', '困', '累', '疲惫', '无力', 'sleep', 'sleepy', 'tired', 'goodnight'] },
+  { match: /(早安|早上好|早呀|早啊|你好|哈喽|打招呼|\bhi\b|\bhello\b|\bhey\b|\bgood morning\b|\bgm\b)/i, expand: ['早安', '早上好', '你好', '哈喽', '打招呼', '招手', 'hi', 'hello', 'morning'] },
+  { match: /(贴贴|抱抱|摸摸|可爱|萌死|好萌|卖萌|乖巧|亲亲|比心|\bcute\b|\badorable\b|\bhug\b|\bkawaii\b)/i, expand: ['可爱', '卖萌', '贴贴', '抱抱', '摸摸', '乖巧', '萌', '比心', 'cute', 'adorable', 'hug'] },
+  { match: /(拜拜|再见|溜了|走了|回见|告辞|先撤|撤了|\bbye\b|\bgoodbye\b|\bcya\b|\bsee ya\b)/i, expand: ['拜拜', '再见', '挥手', '溜了', '告辞', 'bye', 'wave', 'goodbye'] },
+  { match: /(晚安|睡了|睡觉|困了|好困|困死|好累|累死|太累|累了|熬夜|想睡|\bgood ?night\b|\bgn\b|\bsleepy\b|\btired\b|\bexhausted\b)/i, expand: ['晚安', '睡觉', '躺平', '困', '累', '疲惫', '无力', 'sleep', 'sleepy', 'tired', 'goodnight'] },
 
-  { match: /(委屈|难过|难受|伤心|崩溃|无力|心碎|寄了|完蛋|救命|求求|\bsad\b|\bcry\b|crying|panic|cooked|this is fine|help me|pls)/i, expand: ['委屈', '难过', '崩溃', '无力', '哭', '心碎', '完蛋', 'sad', 'cry', 'panic', 'cooked', 'this is fine', 'help', 'sweat'] },
-  { match: /(红温|急了|急急|破防|生气|气死|愤怒|炸毛|血压|\bmad\b|angry|rage|tilted|furious|salty|malding)/i, expand: ['红温', '生气', '愤怒', '急了', '破防', '炸毛', 'angry', 'mad', 'rage', 'tilted', 'salty'] },
-  { match: /(加油|冲啊|燃起来|干杯|庆祝|恭喜|太爽了|得劲|起飞|赢麻了|hype|let'?s go|lessgo|\blfg\b|cheers|congrats|congratulations|party|celebrate|\byay\b)/i, expand: ['加油', '燃起来', '庆祝', '开心', '恭喜', '跳舞', 'party', 'hype', 'cheers', 'congrats', 'celebrate'] },
-  { match: /(搞事|坏笑|期待|搓手|嘿嘿|阴险|吃瓜|看戏|乐子|smirk|troll|cheeky|evil|he+he+|popcorn)/i, expand: ['坏笑', '搓手', '期待', '得意', '调侃', '吃瓜', 'smirk', 'teasing', 'troll', 'cheeky', 'popcorn'] },
-  { match: /(摸鱼|摆烂|躺平|不想上班|打工|加班|搬砖|slacking|procrastinat|burnout|overtime|lazy)/i, expand: ['摸鱼', '摆烂', '躺平', '打工', '上班', '加班', '无力', 'lazy', 'tired', 'slacking'] },
+  { match: /(委屈|难过|难受|伤心|崩溃|无力|心碎|寄了|完蛋|救命|求求|\bsad\b|\bcry\b|\bcrying\b|\bpanic\b|\bcooked\b|\bthis is fine\b|\bhelp me\b|\bpls\b)/i, expand: ['委屈', '难过', '崩溃', '无力', '哭', '心碎', '完蛋', 'sad', 'cry', 'panic', 'cooked', 'this is fine', 'help', 'sweat'] },
+  { match: /(红温|急了|急急|破防|生气|气死|愤怒|炸毛|血压|\bmad\b|\bangry\b|\brage\b|\btilted\b|\bfurious\b|\bsalty\b|\bmalding\b)/i, expand: ['红温', '生气', '愤怒', '急了', '破防', '炸毛', 'angry', 'mad', 'rage', 'tilted', 'salty'] },
+  { match: /(加油|冲啊|燃起来|干杯|庆祝|恭喜|太爽了|得劲|起飞|赢麻了|\bhype\b|\blet'?s go\b|\blessgo\b|\blfg\b|\bcheers\b|\bcongrats\b|\bcongratulations\b|\bparty\b|\bcelebrate\b|\byay\b)/i, expand: ['加油', '燃起来', '庆祝', '开心', '恭喜', '跳舞', 'party', 'hype', 'cheers', 'congrats', 'celebrate'] },
+  { match: /(搞事|坏笑|期待|搓手|嘿嘿|阴险|吃瓜|看戏|乐子|\bsmirk\b|\btroll\b|\bcheeky\b|\bevil\b|\bhe+he+\b|\bpopcorn\b)/i, expand: ['坏笑', '搓手', '期待', '得意', '调侃', '吃瓜', 'smirk', 'teasing', 'troll', 'cheeky', 'popcorn'] },
+  { match: /(摸鱼|摆烂|躺平|不想上班|打工|加班|搬砖|\bslacking\b|\bprocrastinat|\bburnout\b|\bovertime\b|\blazy\b)/i, expand: ['摸鱼', '摆烂', '躺平', '打工', '上班', '加班', '无力', 'lazy', 'tired', 'slacking'] },
 ];
 
 export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, customAliases = null) {
@@ -215,7 +215,7 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
   };
 
   // Unified bilingual pre-negation guard: "prefer quiet over flipped polarity; never mechanically double-negate"
-  const ZH_NEG_RE = /(?:不怎么|不是|不要|不太|并非|绝不|并不|并未|还没|没太|不|没|别|勿|非)(?:太|很|真|算|挺|蛮|怎么|那么|这么)?\s*$/;
+  const ZH_NEG_RE = /(?:不怎么|不是|不要|不太|并非|绝不|并不|并未|还没|没太|不|没|别|勿|非)(?:觉得|算|够|是)?(?:太|很|真|算|挺|蛮|怎么|那么|这么|特别|多)?\s*$/;
   const EN_NEG_RE = /\b(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint|hardly|barely)(?:\s+(?:really|very|so|too|that|even|at\s+all))?\s+$/i;
   const EN_NEG_WORD_RE = /^(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint|hardly|barely)$/;
   const isMatchNegated = (str, idx) => {
@@ -394,10 +394,10 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
   if (
     !exclusiveMatched &&
     synonymTerms.size === 0 &&
-    (/^(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint)\s+(?:really\s+|very\s+|so\s+|too\s+)?(?:good|nice|ok|okay|bad|funny|great|cool|fine|sure|true|right|happy|sad|mad|angry|cute)\b/i.test(
+    (/^(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint)\s+(?:(?:really|very|so|too|that|even|at\s+all)\s+)*(?:good|nice|ok|okay|bad|funny|great|cool|fine|sure|true|right|happy|sad|mad|angry|cute)\b/i.test(
       clauseL,
     ) ||
-      /^(?:不是|并非)?(?:不怎么|不要|不太|不|没|别|勿|非)(?:好笑|搞笑|好玩|开心|高兴|生气|啥意思|意思|好|错|赖|稳|行|对|香|妙|可爱)$/.test(
+      /^(?:不是|并非)?(?:不怎么|不要|不太|不|没|别|勿|非)(?:觉得|算|够|是)?(?:太|很|真|挺|蛮)?(?:好笑|搞笑|好玩|开心|高兴|生气|啥意思|意思|好|错|赖|稳|行|对|香|妙|可爱)$/.test(
         strippedCjk,
       ))
   ) {
@@ -439,7 +439,8 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
         addDirect(wsTokens.slice(-2).join(' '));
       }
       const lastW = wsTokens[wsTokens.length - 1];
-      if (lastW.length >= 2 && enNegPos < 0) addDirect(lastW);
+      const lastWIdx = clauseL.lastIndexOf(lastW);
+      if (lastW.length >= 2 && enNegPos < 0 && !isMatchNegated(clauseL, lastWIdx)) addDirect(lastW);
     }
 
     if (strippedCjk !== lastSeg && strippedCjk.length >= 2 && strippedCjk.length <= 24) {

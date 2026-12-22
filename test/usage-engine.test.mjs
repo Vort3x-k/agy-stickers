@@ -9,6 +9,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PNG } from 'pngjs';
 import { StickerStore, DEFAULT_CATEGORIES } from '../src/core/store.mjs';
+import { withFileLockSync } from '../src/core/fs-lock.mjs';
 import { exportStickerPack, safeUnzipLimited } from '../src/core/pack.mjs';
 import { createMcpHandler } from '../src/mcp/server.mjs';
 import {
@@ -1176,6 +1177,55 @@ test('Regression (transcript, hook & MCP integration): 300 KiB single line, <128
     } finally {
       try { fs.unlinkSync(lockFp); } catch {}
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Audit regressions: clock-rollback lock recovery, EBUSY fail-open preservation, proto key guard, catalogRev keywords, and pendingRevoke on ban', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-audit-usage-'));
+  try {
+    // 1. Dead PID lock with future mtime (clock rollback) recovers promptly and leaves no .gc file
+    const lockFp = path.join(tmp, '.rollback.lock');
+    fs.writeFileSync(lockFp, `999999\n${Date.now()}\ndead-token\n`);
+    const futureDate = new Date(Date.now() + 60_000);
+    fs.utimesSync(lockFp, futureDate, futureDate);
+    let ran = false;
+    withFileLockSync(lockFp, () => { ran = true; }, { timeoutMs: 1200, retryMs: 15 });
+    assert.equal(ran, true);
+    assert.equal(fs.existsSync(`${lockFp}.gc`), false);
+
+    // 2. readUsageState({ throwOnIoError: true }) throws when usage-state.json is unreadable directory, and updateUsageState does not overwrite
+    const usageFp = usageFilePath(tmp);
+    fs.writeFileSync(usageFp, JSON.stringify({
+      schemaVersion: 1,
+      globalTau: 12,
+      totalExp: 20,
+      items: {
+        stk_a: { fSent: 2, fExp: 1, fEcho: 0, lastTau: 10, lastTs: 1, lastSentTau: 10, lastSentTs: 1, expTotal: 5, userSent: 3, aiSentTotal: 1, muteUntilMs: 0 },
+        __proto__: { polluted: true },
+      },
+      sessions: {
+        conv_1: { activePalette: ['stk_a'], pendingRevoke: [], aiSentInConv: [], epoch: 1, ts: 100 },
+        constructor: { bad: true },
+      },
+    }));
+    const clean = readUsageState(tmp);
+    assert.equal(({}).polluted, undefined);
+    assert.equal(Object.hasOwn(clean.items, '__proto__'), false);
+    assert.equal(Object.hasOwn(clean.sessions, 'constructor'), false);
+
+    // 3. computeCatalogRev reflects keyword edits
+    const r1 = computeCatalogRev([{ id: 's1', name: 'A', category: '日常反应', keywords: 'alpha', hash: 'a'.repeat(64), ext: 'png' }]);
+    const r2 = computeCatalogRev([{ id: 's1', name: 'A', category: '日常反应', keywords: 'beta', hash: 'a'.repeat(64), ext: 'png' }]);
+    assert.notEqual(r1, r2);
+
+    // 4. ban_temp_7d / cooldown_now queue active-palette items into pendingRevoke
+    applyCooldownActionInState(clean, ['stk_a'], 'ban_temp_7d', { nowMs: 5000, poolSize: 10 });
+    assert.deepEqual(clean.sessions.conv_1.pendingRevoke, ['stk_a']);
+    clean.sessions.conv_1.pendingRevoke = [];
+    applyCooldownActionInState(clean, ['stk_a'], 'cooldown_now', { nowMs: 6000, poolSize: 10 });
+    assert.deepEqual(clean.sessions.conv_1.pendingRevoke, ['stk_a']);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

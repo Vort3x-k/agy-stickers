@@ -37,7 +37,6 @@ export const UI_STRINGS = {
     tipRandom: "I'm Feeling Lucky: pick a random meme",
     tipTheme: 'Appearance, grid density & AI rotation pace',
     tipPack: 'Packs & external vision API',
-    tipSelectMode: 'Bulk manage & delete memes',
     tipImport: 'Pick multiple images or GIFs to import',
     lblSurface: 'Surface Theme',
     surfaces: { auto: 'Auto Host', glass: 'Liquid Glass', paper: 'Warm Paper', obsidian: 'Obsidian Dark' },
@@ -86,7 +85,7 @@ export const UI_STRINGS = {
       mode === 'precision'
         ? `✓ Precision prompt copied (tags ONLY ${n === 1 ? 'this 1 new meme' : `these ${n} new memes`})`
         : `✓ Fast prompt copied (tags ONLY ${n === 1 ? 'this 1 new meme' : `these ${n} new memes`})`,
-    guideSubFast: 'Best quota tip: open a fresh empty chat, pick Hydrogen (Low) or a lightweight vision tier, and press Ctrl+V + Enter (1-shot pure vision, 0 searches).',
+    guideSubFast: 'Best quota tip: open a fresh empty chat, pick a lightweight Low vision tier, and press Ctrl+V + Enter (1-shot pure vision, 0 searches).',
     guideSubPrecision: 'Precision tip: open a fresh empty chat on a lightweight Low tier (or a flagship Low tier for ultra-hard niche faces — avoid heavy Medium/High thinking) and press Ctrl+V + Enter.',
     guideRecopy: 'Copy Again',
     guideGotIt: 'Got it, stay quiet next time',
@@ -103,6 +102,7 @@ export const UI_STRINGS = {
     ctxBtnSplit: 'Split Sheet',
     ctxBtnDelete: 'Delete',
     ctxBtnDeleteConfirm: 'Confirm?',
+    ctxCloseAria: 'Close details',
     tabs: {
       all: 'All',
       pinned: (n) => (n > 0 ? `Pinned (${n})` : 'Pinned'),
@@ -195,6 +195,15 @@ export const UI_STRINGS = {
     toastSplitNoGif: 'Animated GIFs cannot be split into static grid tiles',
     toastSplitUnsupported: 'Only static PNG / JPG images can be split into sticker tiles',
     toastSplitFail: (m) => `Split failed: ${m}`,
+    toastSplitUploadCancelled: 'Import cancelled',
+    toastSplitBatchPartial: (splitAdded, origAdded, dups, failCount, firstErr) => {
+      const parts = [];
+      if (splitAdded > 0) parts.push(`split +${splitAdded}`);
+      if (origAdded > 0) parts.push(`kept ${origAdded}`);
+      if (dups > 0) parts.push(`${dups} dup`);
+      parts.push(`${failCount} failed (${firstErr})`);
+      return `Batch finished with errors: ${parts.join(' · ')}`;
+    },
     btnSaveNext: 'Save & Next →',
     dropTitle: 'Drop Images, Folders, or ZIP Packs Here',
     dropSub: 'Supports whole folders (recursive), PNG / JPG / GIF / WebP & ZIP packs with 4-stage pixel dedup',
@@ -203,13 +212,13 @@ export const UI_STRINGS = {
     toastNoDropImages: 'No supported images (PNG/JPG/GIF/WebP) or ZIP found in drop',
     toastPinned: (p) => (p ? 'Pinned to favorites' : 'Unpinned'),
     toastSent: (tok) => `Sent ${tok}`,
-    toastAttached: (name) => `Attached "${name}" (cue copied)`,
     toastCopied: (tok) => `Copied ${tok}`,
     toastNoRandom: 'No stickers in current view',
     toastSaved: '✓ Annotation saved & synced',
     toastSaveFail: (m) => `Save failed: ${m}`,
     toastImporting: (n) => `Importing ${n} sticker(s)...`,
     toastImported: (a, d) => `Imported ${a}${d ? ` (${d} duplicate skipped)` : ''}`,
+    toastImportedPartial: (a, d, failCount, firstErr) => `Imported ${a}${d ? ` (${d} dup)` : ''} · ${failCount} failed (${firstErr})`,
     toastImportZip: (n) => `Importing pack ${n}...`,
     toastImportZipOk: (a) => `Pack imported: +${a} sticker(s)`,
     toastImportFail: (m) => `Import failed: ${m}`,
@@ -231,7 +240,7 @@ export const UI_STRINGS = {
       if (isPrecision) {
         return `Follow the agy-stickers skill in Precision Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="precision"${hintArg})${hintNote} and read_file (recommended: fresh chat on a lightweight Low vision tier, or flagship Low for ultra-hard faces — avoid heavy Medium/High thinking). Inspect the HD sheet first; skip redundant search_web ONLY once the exact person/character/meme name is known (search unnamed appearance-only hard cells first), zoom via sheet_items[].zoom_path (auto-exported HD Hero PNG for GIFs, never raw .gif) and/or search_web in AT MOST 2 parallel verification rounds (Round 1 <=6 zooms / <=5 searches, max 1 search per cell; Round 2 <=3 zooms / <=2 searches ONLY for new zoom clues or EN/ZH track switch—NEVER repeat failed appearance queries, max 2 per cell total; NEVER Round 3). Assign accurate English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
       }
-      return `Follow the agy-stickers skill in Fast Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="fast"${hintArg})${hintNote} and read_file (recommended: fresh chat on Hydrogen Low / lightweight vision tier; strictly 0 single-cell zooms and 0 web searches—finish in 1 shot). Assign natural English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
+      return `Follow the agy-stickers skill in Fast Mode to tag ONLY the ${n} newly imported untagged sticker${n === 1 ? '' : 's'} (do not modify already-tagged stickers): call prepare_tag_batch(lang="en", mode="fast"${hintArg})${hintNote} and read_file (recommended: fresh chat on a lightweight Low vision tier; strictly 0 single-cell zooms and 0 web searches—finish in 1 shot). Assign natural English cues, chat slang/catchphrase triggers, optional concise lore & risk tier, and save via apply_tag_batch.`;
     },
     apiTitle: 'External Vision API (BYOK)',
     apiTokenBadge: '16× Token Saver',
@@ -307,7 +316,6 @@ export const UI_STRINGS = {
     tipRandom: '手气不错：随机抽一张梗图',
     tipTheme: '界面质感、网格密度与 AI 换图节奏',
     tipPack: '图包管理与外部视觉 API',
-    tipSelectMode: '批量管理 / 删减表情',
     tipImport: '选择多张图片或 GIF 批量导入',
     lblSurface: '界面质感（自动兼容宿主主题）',
     surfaces: { auto: '跟随宿主', glass: '液态毛玻璃', paper: '暖白手账', obsidian: '深空黑曜' },
@@ -356,7 +364,7 @@ export const UI_STRINGS = {
       mode === 'precision'
         ? `✓ 精准打标指令已复制（仅识别这 ${n} 张新图）`
         : `✓ 快速打标指令已复制（仅识别这 ${n} 张新图）`,
-    guideSubFast: '最省额度用法：新开空白对话切到 Hydrogen (Low) 或轻量视觉档位，按 Ctrl+V 粘贴发送（0 搜网 1 轮纯视觉直出）。',
+    guideSubFast: '最省额度用法：新开空白对话切到轻量 Low 视觉档位，按 Ctrl+V 粘贴发送（0 搜网 1 轮纯视觉直出）。',
     guideSubPrecision: '精准模式提示：新开空白对话选轻量 Low 档（极难认人脸可切旗舰 Low 档，勿开重思考档），按 Ctrl+V 发送——自动启用动图高清帧与最多 2 轮核验。',
     guideRecopy: '重新复制',
     guideGotIt: '知道了，下次静默复制',
@@ -373,6 +381,7 @@ export const UI_STRINGS = {
     ctxBtnSplit: '切分合集',
     ctxBtnDelete: '删除',
     ctxBtnDeleteConfirm: '确认删除?',
+    ctxCloseAria: '关闭详情',
     tabs: {
       all: '全部',
       pinned: (n) => (n > 0 ? `常用置顶 (${n})` : '常用置顶'),
@@ -465,6 +474,15 @@ export const UI_STRINGS = {
     toastSplitNoGif: '动图 GIF 不支持拆分为静态格子',
     toastSplitUnsupported: '仅支持对静态 PNG / JPG 大图执行切分',
     toastSplitFail: (m) => `切图失败：${m}`,
+    toastSplitUploadCancelled: '已取消导入',
+    toastSplitBatchPartial: (splitAdded, origAdded, dups, failCount, firstErr) => {
+      const parts = [];
+      if (splitAdded > 0) parts.push(`拆出 ${splitAdded} 张`);
+      if (origAdded > 0) parts.push(`原图 ${origAdded} 张`);
+      if (dups > 0) parts.push(`跳过重复 ${dups} 张`);
+      parts.push(`失败 ${failCount} 项（${firstErr}）`);
+      return `批量处理部分失败：${parts.join('，')}`;
+    },
     btnSaveNext: '保存并下一张 →',
     dropTitle: '松开鼠标直接收录图片、整个文件夹或 ZIP',
     dropSub: '支持直接拖入整个文件夹（含子目录递归）、PNG / JPG / GIF / WebP 与 ZIP，自动四级去重',
@@ -473,13 +491,13 @@ export const UI_STRINGS = {
     toastNoDropImages: '拖入的内容里未发现支持的图片（PNG/JPG/GIF/WebP）或 ZIP 图包',
     toastPinned: (p) => (p ? '已置顶到常用顺手栏' : '已取消置顶'),
     toastSent: (tok) => `已发出 ${tok}`,
-    toastAttached: (name) => `已附带「${name}」胶囊（同时已复制暗号）`,
     toastCopied: (tok) => `已复制暗号 ${tok}`,
     toastNoRandom: '当前列表没有可抽取的表情',
     toastSaved: '✓ 批注已保存并即时同步',
     toastSaveFail: (m) => `保存失败：${m}`,
     toastImporting: (n) => `正在导入 ${n} 张表情…`,
     toastImported: (a, d) => `导入完成：新增 ${a} 张${d ? `，去重跳过 ${d} 张` : ''}`,
+    toastImportedPartial: (a, d, failCount, firstErr) => `导入完成：新增 ${a} 张${d ? `，去重跳过 ${d} 张` : ''} · 失败 ${failCount} 项（${firstErr}）`,
     toastImportZip: (n) => `正在导入图包 ${n}…`,
     toastImportZipOk: (a) => `图包导入成功：新增 ${a} 张`,
     toastImportFail: (m) => `导入失败：${m}`,
@@ -501,7 +519,7 @@ export const UI_STRINGS = {
       if (isPrecision) {
         return `请按 agy-stickers 技能「精准模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="precision"${hintArg})${hintNote} 并用 read_file 查看拼图（推荐新开空白对话选轻量 Low 档，极难认人脸可切旗舰 Low 档，勿开重思考档）。对拼图中拿不准的人物、角色或小字，请使用 sheet_items[].zoom_path（动图已自动导出高清 Hero 关键帧 PNG，切勿裸读 .gif）并按需配合 search_web，整批最多 2 轮并行核验（仅已明确叫出姓名/角色/梗名者免搜，只看出外貌叫不出名字的难图第 1 轮优先搜清；第 1 轮放图 ≤6 张 / 搜网 ≤5 条，单格限 1 搜；第 2 轮放图 ≤3 张 / 搜网 ≤2 条，仅新看清线索或中英文换轨补刀、严禁复读失败外貌词，单格累计 ≤2 搜，严禁第 3 轮）；补齐精准人物/角色名、聊天接梗触发词、选填 lore 与安全分级并调用 apply_tag_batch（传入 cleanup_sheet_path）保存清理。`;
       }
-      return `请按 agy-stickers 技能「快速模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="fast"${hintArg})${hintNote} 和 read_file（推荐新开空白对话用 Hydrogen Low / 轻量视觉档位；严格 0 放图、0 搜网，1 轮纯视觉直出最省额度）；自动起名、分类、补齐聊天接梗触发词并调用 apply_tag_batch（传入 cleanup_sheet_path）保存。`;
+      return `请按 agy-stickers 技能「快速模式」，仅识别这 ${n} 张新导入的待打标梗图（不要改动已有老图）：调用 prepare_tag_batch(lang="zh", mode="fast"${hintArg})${hintNote} 和 read_file（推荐新开空白对话用轻量 Low 视觉档位；严格 0 放图、0 搜网，1 轮纯视觉直出最省额度）；自动起名、分类、补齐聊天接梗触发词并调用 apply_tag_batch（传入 cleanup_sheet_path）保存。`;
     },
     apiTitle: '外部视觉 API 识图 (BYOK)',
     apiTokenBadge: '16× 省 Token',

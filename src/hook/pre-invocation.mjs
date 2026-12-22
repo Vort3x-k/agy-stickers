@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { StickerStore, resolveDataDir } from '../core/store.mjs';
+import { StickerStore, resolveDataDir, sanitizeCustomAliases } from '../core/store.mjs';
 import { searchStickers } from '../core/search.mjs';
 import { COLLOQUIAL_SYNONYMS } from '../core/suggest.mjs';
 import { categoryLabel, detectSystemLang } from '../core/i18n.mjs';
@@ -125,7 +125,17 @@ function readLibraryFast(dataDir) {
 }
 
 function safeInlineMeta(raw, maxLen = 80, maxBytes = Infinity) {
-  const normalized = String(raw || '').replace(/[\x00-\x1f\x7f\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const normalized = String(raw || '')
+    .replace(/[\x00-\x1f\x7f\r\n]+/g, ' ')
+    // Neutralize Markdown image/link openers, URL schemes, and structural parens/brackets from untrusted ZIP metadata
+    .replace(/!\s*\[/g, '【')
+    .replace(/\b(?:https?|file|data):\/\//gi, '')
+    .replace(/\(/g, '（')
+    .replace(/\)/g, '）')
+    .replace(/\[/g, '【')
+    .replace(/\]/g, '】')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!normalized || maxLen <= 0 || maxBytes <= 0) return '';
   let out = '';
   let chars = 0;
@@ -165,7 +175,7 @@ export function formatCompactLine(mediaDir, s, lang = 'en', opts = {}) {
   const cat = safeInlineMeta(categoryLabel(s.category || '日常反应', lang), 40);
   const name = safeInlineMeta(s.name, 40);
   const nameCatLow = `${name} ${cat}`.toLowerCase();
-  const rawWords = safeInlineMeta(s.keywords || '', 160).split(/\s+/).filter(Boolean);
+  const rawWords = safeInlineMeta(s.keywords || '', 160).split(/[\s,，、/+|]+/).filter(Boolean);
   const unique = [];
   const seenLow = new Set();
   if (kwCap > 0) {
@@ -198,7 +208,7 @@ export function buildCorePalette(stickers, maxCount = MAX_PALETTE, options = {})
   return sampleCorePalette(stickers, maxCount, options);
 }
 
-const HOOK_ZH_NEG_RE = /(?:不怎么|不是|不要|不太|并非|绝不|并不|并未|还没|没太|不|没|别|勿|非)(?:太|很|真|算|挺|蛮|怎么|那么|这么)?\s*$/;
+const HOOK_ZH_NEG_RE = /(?:不怎么|不是|不要|不太|并非|绝不|并不|并未|还没|没太|不|没|别|勿|非)(?:觉得|算|够|是)?(?:太|很|真|算|挺|蛮|怎么|那么|这么|特别|多)?\s*$/;
 const HOOK_EN_NEG_RE = /\b(?:not|no|never|don't|dont|doesn't|doesnt|didn't|didnt|isn't|isnt|aren't|arent|ain't|aint|hardly|barely)(?:\s+(?:really|very|so|too|that|even|at\s+all))?\s+$/i;
 
 function isHookMatchNegated(str, idx) {
@@ -236,9 +246,10 @@ function extractIntentQuery(text, { allowShortFallback = true, customAliases = n
     }
 
     // Pass 3: Optional user-defined local `prefs.customAliases` (1D flat or 2D multi-branch interleaved)
-    if (customAliases && typeof customAliases === 'object' && !Array.isArray(customAliases)) {
+    const cleanAliases = sanitizeCustomAliases(customAliases);
+    if (Object.keys(cleanAliases).length > 0) {
       const low = trimmed.toLowerCase();
-      for (const [rawKey, rawVal] of Object.entries(customAliases).slice(0, 64)) {
+      for (const [rawKey, rawVal] of Object.entries(cleanAliases)) {
         if (!rawKey || !Array.isArray(rawVal) || rawVal.length === 0) continue;
         const triggers = String(rawKey).split('|').map((t) => t.trim().toLowerCase()).filter(Boolean);
         let hit = false;

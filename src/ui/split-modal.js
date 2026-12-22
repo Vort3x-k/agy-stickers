@@ -13,11 +13,13 @@ function makeSvgEl(tag, attrs = {}) {
 }
 
 function buildUniformCuts(totalPx, count, marginPct) {
+  const safeTotal = Math.max(8, Math.floor(Number(totalPx) || 8));
+  const safeCount = clamp(Math.round(Number(count) || 1), 1, Math.max(1, Math.floor(safeTotal / 8)));
   const m = clamp(Number(marginPct) || 0, 0, 18) / 100;
-  const start = Math.round(totalPx * m);
-  const end = Math.max(start + count * 8, Math.round(totalPx * (1 - m)));
+  const start = clamp(Math.round(safeTotal * m), 0, Math.max(0, safeTotal - safeCount * 8));
+  const end = clamp(Math.round(safeTotal * (1 - m)), Math.min(safeTotal, start + safeCount * 8), safeTotal);
   const out = [start];
-  for (let i = 1; i < count; i++) out.push(Math.round(start + ((end - start) * i) / count));
+  for (let i = 1; i < safeCount; i++) out.push(Math.round(start + ((end - start) * i) / safeCount));
   out.push(end);
   return out;
 }
@@ -104,6 +106,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
   let tweakIndex = -1; // index inside batchItems when mode === 'batch_tweak'
   let busy = false;
   let busyText = '';
+  let queuedUploads = [];
 
   function isOpen() {
     return !$('splitDrawer').classList.contains('hidden');
@@ -481,9 +484,26 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       );
     if (built.length === 0) return;
 
-    // If batch modal is already open, merge new items into the same checklist instead of interrupting
-    if (mode === 'batch' && batchItems.length > 0) {
+    // Queue new uploads while a split/upload execution is actively running so nothing is silently dropped
+    if (busy) {
+      queuedUploads.push(...built);
+      return;
+    }
+
+    // If batch modal (or batch_tweak) is already open, merge new items into the same checklist instead of interrupting
+    if ((mode === 'batch' || mode === 'batch_tweak') && batchItems.length > 0) {
       batchItems.push(...built);
+      if (mode === 'batch') renderModal();
+      return;
+    }
+
+    // If a single dropped upload is open in preview, promote it into the unified batch checklist instead of discarding it
+    if (mode === 'single' && active && active.sourceKind === 'upload') {
+      const prev = active;
+      active = null;
+      tweakIndex = -1;
+      batchItems = [{ ...prev, selected: true }, ...built];
+      mode = 'batch';
       renderModal();
       return;
     }
@@ -505,6 +525,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
   }
 
   async function openForExistingSticker(id) {
+    if (busy) return;
     const L = t();
     try {
       showToast(L.toastSplitAnalyzing, 4000);
@@ -528,7 +549,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
   }
 
   async function openForLocalFile(file) {
-    if (!file) return;
+    if (busy || !file) return;
     const L = t();
     try {
       const dataUrl = await new Promise((resolve, reject) => {
@@ -561,7 +582,19 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     batchItems = [];
     tweakIndex = -1;
     busyText = '';
+    const batchSec = $('splitBatchSections');
+    if (batchSec) batchSec.innerHTML = '';
+    const prevImg = $('splitPreviewImg');
+    if (prevImg) prevImg.removeAttribute('src');
     setDrawerOpen('splitDrawer', false);
+    if (queuedUploads.length > 0) {
+      const next = queuedUploads;
+      queuedUploads = [];
+      batchItems = next;
+      mode = 'batch';
+      setDrawerOpen('splitDrawer', true);
+      renderModal();
+    }
   }
 
   async function runBatchExecution(forceKeepAll = false) {
@@ -601,6 +634,9 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
           });
           splitAdded += sc?.added || 0;
           totalDup += sc?.duplicates || 0;
+          if (Array.isArray(sc?.errors) && sc.errors.length > 0) {
+            errs.push(...sc.errors.map((m) => `${it.filename}: ${m}`));
+          }
         } catch (err) {
           errs.push(`${it.filename}: ${err?.message || String(err)}`);
         }
@@ -617,6 +653,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
           });
           origAdded += sc?.added || 0;
           totalDup += sc?.duplicates || 0;
+          if (Array.isArray(sc?.errors) && sc.errors.length > 0) errs.push(...sc.errors);
         } catch (err) {
           errs.push(err?.message || String(err));
         }
@@ -628,6 +665,8 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       closeAll();
       if (errs.length > 0 && splitAdded === 0 && origAdded === 0) {
         showToast(L.toastSplitFail(errs[0]), 4200);
+      } else if (errs.length > 0) {
+        showToast(L.toastSplitBatchPartial(splitAdded, origAdded, totalDup, errs.length, errs[0]), 5200);
       } else {
         showToast(L.toastSplitBatchDone(splitAdded, origAdded, totalDup), 4800);
       }
@@ -680,7 +719,14 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       await refreshLibrary();
       busy = false;
       closeAll();
-      showToast(L.toastSplitDone(sc?.added || 0, sc?.duplicates || 0, sc?.skippedEmpty || 0), 4600);
+      const scErrs = Array.isArray(sc?.errors) ? sc.errors : [];
+      if (scErrs.length > 0 && (sc?.added || 0) === 0) {
+        showToast(L.toastSplitFail(scErrs[0]), 4200);
+      } else if (scErrs.length > 0) {
+        showToast(L.toastSplitBatchPartial(sc?.added || 0, 0, sc?.duplicates || 0, scErrs.length, scErrs[0]), 5200);
+      } else {
+        showToast(L.toastSplitDone(sc?.added || 0, sc?.duplicates || 0, sc?.skippedEmpty || 0), 4600);
+      }
     } catch (err) {
       busy = false;
       renderModal();
@@ -726,7 +772,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     }
     const hadUpload = mode === 'batch' || active?.sourceKind === 'upload';
     closeAll();
-    if (hadUpload) showToast(t().btnSplitCancel, 1800);
+    if (hadUpload) showToast(t().toastSplitUploadCancelled, 1800);
   }
 
   function bindSplitEvents() {

@@ -43,6 +43,70 @@ export function atomicWriteFileSync(filePath, data, { maxRetries = 10, retryBase
   }
 }
 
+function parseLockOwner(raw) {
+  const text = String(raw || '');
+  const nlIdx = text.indexOf('\n');
+  if (nlIdx < 0) return { complete: false, ownerPid: 0 };
+  const firstLine = text.slice(0, nlIdx).replace(/\r$/, '');
+  const ownerPid = Number.parseInt(firstLine, 10);
+  const hasValidPid = /^\d+$/.test(firstLine) && Number.isInteger(ownerPid) && ownerPid > 0;
+  return { complete: hasValidPid && text.split('\n').length >= 3, ownerPid: hasValidPid ? ownerPid : 0 };
+}
+
+function isLockStale(lockPath) {
+  const st = fs.statSync(lockPath);
+  const ageMs = Date.now() - st.mtimeMs;
+  let parsed = { complete: false, ownerPid: 0 };
+  try {
+    parsed = parseLockOwner(fs.readFileSync(lockPath, 'utf8'));
+  } catch {}
+  const hasValidPid = parsed.ownerPid > 0;
+  const ownerAlive = hasValidPid && isPidAlive(parsed.ownerPid);
+  // Treat negative ageMs < -1000 as clock rollback when PID is confirmed dead on a complete lock record
+  const deadAged = ageMs > 250 || (parsed.complete && ageMs < -1000);
+  const staleDeadLock = hasValidPid && !ownerAlive && deadAged;
+  const staleCorruptLock = !hasValidPid && (ageMs > 15000 || ageMs < -15000);
+  return staleDeadLock || staleCorruptLock || (!ownerAlive && ageMs > 120000);
+}
+
+function tryCleanupStaleLock(lockPath) {
+  const gcPath = `${lockPath}.gc`;
+  let gcFd = null;
+  const gcToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  try {
+    gcFd = fs.openSync(gcPath, 'wx');
+    try {
+      fs.writeSync(gcFd, `${gcToken}\n`);
+    } catch {
+      try { fs.closeSync(gcFd); } catch {}
+      try { fs.unlinkSync(gcPath); } catch {}
+      return false;
+    }
+    try {
+      if (isLockStale(lockPath)) {
+        fs.unlinkSync(lockPath);
+        return true;
+      }
+    } catch {}
+    return false;
+  } catch (err) {
+    if (err?.code === 'EEXIST') {
+      try {
+        const gcAge = Date.now() - fs.statSync(gcPath).mtimeMs;
+        if (gcAge > 5000 || gcAge < -5000) fs.unlinkSync(gcPath);
+      } catch {}
+    }
+    return false;
+  } finally {
+    if (gcFd !== null) {
+      try { fs.closeSync(gcFd); } catch {}
+      try {
+        if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
+      } catch {}
+    }
+  }
+}
+
 export function withFileLockSync(lockPath, fn, { timeoutMs = 8000, retryMs = 25 } = {}) {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
@@ -50,26 +114,21 @@ export function withFileLockSync(lockPath, fn, { timeoutMs = 8000, retryMs = 25 
   let fd = null;
   const deadline = Date.now() + timeoutMs;
   while (fd === null) {
+    let openedFd = null;
     try {
-      fd = fs.openSync(lockPath, 'wx');
-      fs.writeSync(fd, `${process.pid}\n${Date.now()}\n${token}\n`);
+      openedFd = fs.openSync(lockPath, 'wx');
+      try {
+        fs.writeSync(openedFd, `${process.pid}\n${Date.now()}\n${token}\n`);
+      } catch (writeErr) {
+        try { fs.closeSync(openedFd); } catch {}
+        try { fs.unlinkSync(lockPath); } catch {}
+        throw writeErr;
+      }
+      fd = openedFd;
     } catch (err) {
       if (err?.code !== 'EEXIST') throw err;
       try {
-        const st = fs.statSync(lockPath);
-        const ageMs = Date.now() - st.mtimeMs;
-        let ownerPid = 0;
-        try {
-          ownerPid = Number.parseInt(fs.readFileSync(lockPath, 'utf8').split(/\r?\n/, 1)[0], 10);
-        } catch {}
-        const hasValidPid = Number.isInteger(ownerPid) && ownerPid > 0;
-        const ownerAlive = hasValidPid && isPidAlive(ownerPid);
-        const staleDeadLock = hasValidPid && !ownerAlive && ageMs > 250;
-        const staleCorruptLock = !hasValidPid && ageMs > 15000;
-        if (staleDeadLock || staleCorruptLock || (!ownerAlive && ageMs > 120000)) {
-          fs.unlinkSync(lockPath);
-          continue;
-        }
+        if (isLockStale(lockPath) && tryCleanupStaleLock(lockPath)) continue;
       } catch {}
       if (Date.now() > deadline) {
         const errTimeout = new Error('Library lock timed out; please retry');

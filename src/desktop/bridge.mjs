@@ -26,24 +26,80 @@ export function buildMainBridgeSnippet({ dataDir }) {
       try { process.kill(pid, 0); return true; } catch (err) { return err && err.code === 'EPERM'; }
     };
 
+    function isLockStale() {
+      const st = fs.statSync(lockPath);
+      const ageMs = Date.now() - st.mtimeMs;
+      let raw = '';
+      try { raw = fs.readFileSync(lockPath, 'utf8'); } catch {}
+      const nl = raw.indexOf('\\n');
+      const firstLine = nl >= 0 ? raw.slice(0, nl).replace(/\\r$/, '') : '';
+      const ownerPid = /^\\d+$/.test(firstLine) ? parseInt(firstLine, 10) : 0;
+      const hasValidPid = ownerPid > 0;
+      const ownerAlive = hasValidPid && isPidAlive(ownerPid);
+      if (hasValidPid && !ownerAlive && (ageMs > 250 || (raw.split('\\n').length >= 3 && ageMs < -1000))) return true;
+      if (!hasValidPid && (ageMs > 15000 || ageMs < -15000)) return true;
+      return !ownerAlive && ageMs > 120000;
+    }
+
+    function tryCleanupStaleLock() {
+      const gcPath = lockPath + '.gc';
+      const gcToken = process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
+      let gcFd = null;
+      try {
+        gcFd = fs.openSync(gcPath, 'wx');
+        try {
+          fs.writeFileSync(gcFd, gcToken + '\\n');
+        } catch {
+          try { fs.closeSync(gcFd); } catch {}
+          try { fs.unlinkSync(gcPath); } catch {}
+          return false;
+        }
+        try {
+          if (isLockStale()) {
+            fs.unlinkSync(lockPath);
+            return true;
+          }
+        } catch {}
+        return false;
+      } catch (err) {
+        if (err && err.code === 'EEXIST') {
+          try {
+            const gcAge = Date.now() - fs.statSync(gcPath).mtimeMs;
+            if (gcAge > 5000 || gcAge < -5000) fs.unlinkSync(gcPath);
+          } catch {}
+        }
+        return false;
+      } finally {
+        if (gcFd !== null) {
+          try { fs.closeSync(gcFd); } catch {}
+          try {
+            if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
+          } catch {}
+        }
+      }
+    }
+
     function withLibraryLockSync(fn) {
       fs.mkdirSync(dataDir, { recursive: true });
       const token = process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 10);
       const deadline = Date.now() + 4000;
       let fd = null;
       while (fd === null) {
+        let openedFd = null;
         try {
-          fd = fs.openSync(lockPath, 'wx');
-          fs.writeFileSync(fd, process.pid + '\\n' + Date.now() + '\\n' + token + '\\n');
+          openedFd = fs.openSync(lockPath, 'wx');
+          try {
+            fs.writeFileSync(openedFd, process.pid + '\\n' + Date.now() + '\\n' + token + '\\n');
+          } catch (writeErr) {
+            try { fs.closeSync(openedFd); } catch {}
+            try { fs.unlinkSync(lockPath); } catch {}
+            throw writeErr;
+          }
+          fd = openedFd;
         } catch (err) {
           if (err && err.code === 'EEXIST') {
             try {
-              const ownerPid = parseInt(fs.readFileSync(lockPath, 'utf8').split(/\\r?\\n/)[0], 10);
-              const st = fs.statSync(lockPath);
-              if (ownerPid > 0 && !isPidAlive(ownerPid) && Date.now() - st.mtimeMs > 1000) {
-                fs.unlinkSync(lockPath);
-                continue;
-              }
+              if (isLockStale() && tryCleanupStaleLock()) continue;
             } catch {}
             if (Date.now() > deadline) throw new Error('Library lock timed out');
             sleepSync(25);
@@ -102,7 +158,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
     }
 
     function readMediaUrl(hash, ext) {
-      if (!/^[a-f0-9]{64}$/.test(hash) || !MIME[ext]) return null;
+      if (!/^[a-f0-9]{64}$/.test(hash) || !Object.hasOwn(MIME, ext)) return null;
       const key = hash + '.' + ext;
       const hit = mediaLru.get(key);
       if (hit) {

@@ -130,9 +130,24 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       prefs: () => ipcRenderer.invoke('agy-stickers:prefs'),
       media: ({ hash, ext }) => ipcRenderer.invoke('agy-stickers:media', { hash, ext }),
       mediaBatch: ({ items }) => ipcRenderer.invoke('agy-stickers:media-batch', { items }),
-      onChanged: (cb) => {
+      onChanged: (cb, isSynced) => {
         ipcRenderer.on('agy-stickers:changed', cb);
+        let retryCount = 0;
+        let stopped = false;
+        let retryTimer = null;
+        const scheduleRetry = () => {
+          if (stopped || retryCount >= 3) return;
+          retryCount++;
+          retryTimer = setTimeout(async () => {
+            if (stopped || (typeof isSynced === 'function' && isSynced())) return;
+            const ok = await cb();
+            if (!ok) scheduleRetry();
+          }, 1200 * retryCount);
+        };
+        scheduleRetry();
         return () => {
+          stopped = true;
+          clearTimeout(retryTimer);
           try { ipcRenderer.removeListener?.('agy-stickers:changed', cb); } catch {}
         };
       },
@@ -1067,7 +1082,9 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
             const val = ch.nodeValue || '';
             if (!val) continue;
             const blk = nearestBlockAncestor(ch.parentElement, bubble);
-            if (prevBlock && prevBlock !== blk && !joined.endsWith('\\n')) joined += '\\n';
+            if (prevBlock && prevBlock !== blk && !joined.endsWith('\\n\\n')) {
+              joined += joined.endsWith('\\n') ? '\\n' : '\\n\\n';
+            }
             const start = joined.length;
             joined += val;
             entries.push({ node: ch, start, end: joined.length });
@@ -1411,9 +1428,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       if (document.documentElement?.setAttribute) {
         const liveTag = document.documentElement.getAttribute('data-agy-stickers-overlay') || '';
         if (globalThis.__agyStickersOverlayMode === 'ipc') {
-          if (liveTag === 'ipc' || liveTag.startsWith('ipc:')) {
-            if (!liveTag) document.documentElement.setAttribute('data-agy-stickers-overlay', 'ipc');
-          } else {
+          if (liveTag !== 'ipc') {
             document.documentElement.setAttribute('data-agy-stickers-overlay', 'ipc');
             if (liveTag.startsWith('sidecar:')) {
               try {
