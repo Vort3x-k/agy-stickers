@@ -330,11 +330,19 @@ export class SidecarController {
         isPidAlive(Number(cur.pid));
       if (activeOther) return false;
 
-      // Stale lease owned by a dead or expired instance: serialize takeover with a short .gc lock
+      // Stale lease owned by a dead or expired instance: serialize takeover with a short token-checked .gc lock
       const gcPath = `${this.leasePath}.gc`;
+      const gcToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
       let gcFd = null;
       try {
         gcFd = fs.openSync(gcPath, 'wx');
+        try {
+          fs.writeSync(gcFd, `${gcToken}\n`);
+        } catch {
+          try { fs.closeSync(gcFd); } catch {}
+          try { fs.unlinkSync(gcPath); } catch {}
+          return false;
+        }
         try {
           const latest = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
           const stillActive =
@@ -351,14 +359,17 @@ export class SidecarController {
       } catch (gcErr) {
         if (gcErr?.code === 'EEXIST') {
           try {
-            if (Date.now() - fs.statSync(gcPath).mtimeMs > 5000) fs.unlinkSync(gcPath);
+            const gcAge = Date.now() - fs.statSync(gcPath).mtimeMs;
+            if (gcAge > 5000 || gcAge < -5000) fs.unlinkSync(gcPath);
           } catch {}
         }
         return false;
       } finally {
         if (gcFd !== null) {
           try { fs.closeSync(gcFd); } catch {}
-          try { fs.unlinkSync(gcPath); } catch {}
+          try {
+            if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
+          } catch {}
         }
       }
     }
@@ -367,11 +378,13 @@ export class SidecarController {
 
   _releaseLease() {
     const gcPath = `${this.leasePath}.gc`;
+    const gcToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     let gcFd = null;
     try {
       gcFd = fs.openSync(gcPath, 'wx');
-    } catch {
-      gcFd = null;
+      try { fs.writeSync(gcFd, `${gcToken}\n`); } catch {}
+    } catch (gcErr) {
+      if (gcErr?.code === 'EEXIST') return;
     }
     try {
       if (!fs.existsSync(this.leasePath)) return;
@@ -380,7 +393,9 @@ export class SidecarController {
     } catch {} finally {
       if (gcFd !== null) {
         try { fs.closeSync(gcFd); } catch {}
-        try { fs.unlinkSync(gcPath); } catch {}
+        try {
+          if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
+        } catch {}
       }
     }
   }

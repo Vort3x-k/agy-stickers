@@ -227,11 +227,12 @@ test('decodeImageRGBA blocks PNG IHDR bombs pre-decode, rejects 0-frame GIF, and
   const emptyGif = Buffer.from('47494638396102000200800000000000ffffff3b', 'hex');
   assert.throws(() => decodeImageRGBA(emptyGif), /no frames/i);
 
-  // 3. Valid animated GIF truncated mid-way after frame 0 still renders frame 0 in buildContactSheet
+  // 3. Valid animated GIF truncated mid-way after frame 0 MUST still preserve frame 0 in buildContactSheet
   const full = Buffer.from(makeAnimatedGif());
   const truncated = Buffer.concat([full.subarray(0, Math.floor(full.length * 0.72)), Buffer.from([0x3b])]);
   const res = buildContactSheet([{ id: 'stk_trunc', name: 'trunc', buffer: truncated }]);
-  assert.ok(res.sheetItems.length === 1 || res.pngBuffer === null, 'Truncated GIF must not hang or throw');
+  assert.equal(res.sheetItems.length, 1, 'Truncated GIF with intact frame 0 must salvage frame 0');
+  assert.ok(Buffer.isBuffer(res.pngBuffer) && res.pngBuffer.length > 0);
   const fullRes = buildContactSheet([{ id: 'stk_ok', name: 'ok', buffer: full }]);
   assert.equal(fullRes.sheetItems.length, 1);
 });

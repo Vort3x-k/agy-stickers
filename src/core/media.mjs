@@ -125,8 +125,67 @@ function readPngIhdrDims(buf) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
+function extractFirstGifFrameBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 24) return null;
+  const sig = buf.toString('ascii', 0, 6);
+  if (sig !== 'GIF87a' && sig !== 'GIF89a') return null;
+  let pos = 13;
+  const packed = buf[10];
+  if (packed & 0x80) {
+    pos += 3 * (1 << ((packed & 0x07) + 1));
+  }
+  if (pos >= buf.length) return null;
+  const skipSubBlocks = (start) => {
+    let p = start;
+    while (p < buf.length) {
+      const sz = buf[p++];
+      if (sz === 0) return p;
+      p += sz;
+    }
+    return -1;
+  };
+  while (pos < buf.length) {
+    const intro = buf[pos];
+    if (intro === 0x21) {
+      if (pos + 2 >= buf.length) return null;
+      const next = skipSubBlocks(pos + 2);
+      if (next < 0) return null;
+      pos = next;
+    } else if (intro === 0x2c) {
+      if (pos + 10 >= buf.length) return null;
+      const lPacked = buf[pos + 9];
+      let imgPos = pos + 10;
+      if (lPacked & 0x80) imgPos += 3 * (1 << ((lPacked & 0x07) + 1));
+      if (imgPos >= buf.length) return null;
+      imgPos++; // LZW min code size
+      const endPos = skipSubBlocks(imgPos);
+      if (endPos < 0 || endPos > buf.length) return null;
+      return Buffer.concat([buf.subarray(0, endPos), Buffer.from([0x3b])]);
+    } else {
+      return null;
+    }
+  }
+  return null;
+}
+
 function decodeGifFrames(buf, maxSamples = 3, { densePeaks = false } = {}) {
-  const reader = new GifReader(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+  let reader;
+  try {
+    reader = new GifReader(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+  } catch (err) {
+    // Only attempt single-frame salvage when callers ask for a fallback sample (maxSamples <= 1)
+    if (maxSamples <= 1) {
+      const firstOnly = extractFirstGifFrameBuffer(buf);
+      if (firstOnly) {
+        reader = new GifReader(new Uint8Array(firstOnly.buffer, firstOnly.byteOffset, firstOnly.byteLength));
+        buf = firstOnly;
+      } else {
+        throw err;
+      }
+    } else {
+      throw err;
+    }
+  }
   const { width, height } = reader;
   if (width <= 0 || height <= 0 || width > MAX_DECODE_SIDE || height > MAX_DECODE_SIDE || width * height > 16_000_000) {
     throw new Error('GIF dimensions exceed safety limit');
