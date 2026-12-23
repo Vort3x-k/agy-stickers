@@ -303,29 +303,77 @@ body[data-surface="glass"] .menu-popover { background: rgba(18, 22, 32, 0.88); }
 .menu-row.danger { color: var(--s-danger); }
 .menu-row.danger:hover { background: color-mix(in srgb, var(--s-danger) 12%, transparent); }
 
-/* Bulk Manage / Delete Bar */
+/* Bulk Manage / Delete Floating Dock (High-Contrast Opaque Centered Island) */
 .bulk-bar {
   position: fixed;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  z-index: 36;
-  padding: 8px 11px;
-  border-radius: 13px;
-  border: 1px solid color-mix(in srgb, var(--s-accent) 36%, var(--s-border));
-  background: color-mix(in srgb, var(--s-elev) 92%, var(--s-accent-soft));
-  backdrop-filter: blur(16px) saturate(145%);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 20px;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  z-index: 38;
+  padding: 9px 14px;
+  border-radius: 15px;
+  border: 1.5px solid color-mix(in srgb, var(--s-accent) 62%, var(--s-border));
+  background: rgba(255, 253, 250, 0.98);
+  box-shadow: 0 16px 42px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.5) inset;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  gap: 8px 12px;
   flex-wrap: wrap;
-  animation: popIn 0.16s var(--spring);
+  animation: bulkPopIn 0.16s var(--spring);
 }
-.bulk-left, .bulk-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.bulk-count { font-size: 12px; font-weight: 700; color: var(--s-fg); padding: 0 4px; }
-.bulk-bar .btn { padding: 5px 10px; font-size: 11.5px; }
+html[data-theme="dark"] body[data-surface="auto"] .bulk-bar,
+body[data-surface="obsidian"] .bulk-bar,
+body[data-surface="glass"] .bulk-bar {
+  background: rgba(20, 24, 34, 0.97);
+  border-color: color-mix(in srgb, var(--s-accent) 72%, rgba(255, 255, 255, 0.18));
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.09) inset;
+}
+.bulk-left, .bulk-right { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.bulk-count {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--s-accent);
+  background: var(--s-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--s-accent) 32%, transparent);
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.bulk-bar .btn { padding: 6px 12px; font-size: 12px; white-space: nowrap; }
+.bulk-bar .btn-soft {
+  background: color-mix(in srgb, var(--s-fg) 8%, transparent);
+  border-color: color-mix(in srgb, var(--s-fg) 18%, transparent);
+  color: var(--s-fg);
+}
+.bulk-bar .btn-soft:hover {
+  background: color-mix(in srgb, var(--s-fg) 14%, transparent);
+  border-color: var(--s-accent);
+}
+.bulk-bar .btn-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(220, 38, 38, 0.4);
+}
+.bulk-bar .btn-danger:hover {
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+.bulk-bar .btn-danger.armed {
+  background: #b91c1c;
+  border-color: #fecaca;
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.45), 0 6px 18px rgba(185, 28, 28, 0.55);
+}
+@keyframes bulkPopIn {
+  from { opacity: 0; transform: translate(-50%, 10px) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
 
 /* Mood Distribution Bar */
 .mood-bar { display: flex; height: 5px; width: 100%; gap: 2px; padding: 0 14px; margin-top: 8px; flex: none; }
@@ -849,6 +897,8 @@ body[data-surface="glass"] .ctx-card { background: rgba(18, 22, 32, 0.94); }
 .ctx-act-btn.primary { background: var(--s-accent); border-color: var(--s-accent); color: #fffdf9; }
 .ctx-act-btn.primary:hover { filter: brightness(1.06); color: #fffdf9; }
 .ctx-act-btn.danger { color: var(--s-danger); }
+.ctx-act-btn.danger-solid { background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700; }
+.ctx-act-btn.danger-solid:hover, .ctx-act-btn.danger-solid.armed { background: #b91c1c; border-color: #fecaca; color: #fff; }
 .ctx-act-btn.danger:hover, .ctx-act-btn.danger.armed { background: var(--s-danger); border-color: var(--s-danger); color: #fff; }
 
 /* Welcome Empty State */

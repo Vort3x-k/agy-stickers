@@ -744,12 +744,104 @@ function openContextCard(s, clientX, clientY) {
   syncCtxHighlight();
 }
 
+function openBulkContextCard(anchorSticker, clientX, clientY) {
+  const L = t();
+  const selCount = state.selectedIds.size;
+  if (selCount < 2) return openContextCard(anchorSticker, clientX, clientY);
+  $('themePopover').classList.add('hidden');
+  $('packPopover').classList.add('hidden');
+  state.ctxStickerId = '__bulk__';
+  state.ctxDeleteArmed = false;
+  clearTimeout(ctxDeleteTimer);
+  ctxDeleteTimer = null;
+  ctxAnchorCoords = { x: clientX || 0, y: clientY || 0 };
+
+  const pop = $('ctxCard');
+  pop.innerHTML = '';
+
+  const closeBtn = el('button', {
+    className: 'ctx-close',
+    type: 'button',
+    'aria-label': L.ctxCloseAria,
+    textContent: '×',
+    onclick: () => closeContextCard(),
+  });
+  const head = el(
+    'div',
+    { className: 'ctx-head' },
+    el(
+      'div',
+      { className: 'ctx-title-col' },
+      el('div', { className: 'ctx-name-row' }, el('span', { className: 'ctx-name', textContent: L.ctxBulkTitle(selCount) })),
+      el('div', { className: 'ctx-token', textContent: L.ctxBulkSub }),
+    ),
+    closeBtn,
+  );
+
+  const actions = el('div', { className: 'ctx-actions' });
+  const delBtn = el('button', {
+    className: 'ctx-act-btn danger-solid',
+    type: 'button',
+    textContent: L.btnBulkDelete(selCount),
+    onclick: async () => {
+      if (!state.ctxDeleteArmed) {
+        state.ctxDeleteArmed = true;
+        delBtn.classList.add('armed');
+        delBtn.textContent = L.btnBulkDeleteConfirm(state.selectedIds.size);
+        clearTimeout(ctxDeleteTimer);
+        ctxDeleteTimer = setTimeout(() => {
+          if (state.ctxStickerId !== '__bulk__') return;
+          state.ctxDeleteArmed = false;
+          delBtn.classList.remove('armed');
+          delBtn.textContent = t().btnBulkDelete(state.selectedIds.size);
+        }, 5000);
+        return;
+      }
+      state.bulkConfirm = 'selected';
+      closeContextCard();
+      await runBulkDelete(false);
+    },
+  });
+  actions.appendChild(delBtn);
+
+  actions.appendChild(
+    el('button', {
+      className: 'ctx-act-btn',
+      type: 'button',
+      textContent: L.btnBulkDone,
+      onclick: () => {
+        closeContextCard();
+        clearSelection();
+      },
+    }),
+  );
+  if (anchorSticker) {
+    actions.appendChild(
+      el('button', {
+        className: 'ctx-act-btn',
+        type: 'button',
+        textContent: L.ctxBulkInspectOne,
+        onclick: () => openContextCard(anchorSticker, ctxAnchorCoords.x, ctxAnchorCoords.y),
+      }),
+    );
+  }
+  pop.append(head, actions);
+  pop.style.left = '8px';
+  pop.style.top = '8px';
+  pop.classList.remove('hidden');
+  pop.setAttribute('aria-hidden', 'false');
+  clampContextCardPosition(ctxAnchorCoords.x, ctxAnchorCoords.y);
+  syncCtxHighlight();
+}
+
 function renderAll() {
   mediaLoader.clearPending();
   const validIds = new Set(state.stickers.map((s) => s.id));
   for (const id of Array.from(state.selectedIds)) if (!validIds.has(id)) state.selectedIds.delete(id);
   if (state.stickers.length === 0 && (state.selectedIds.size > 0 || state.clearAllPrompt)) clearSelection({ syncDom: false });
-  if (state.ctxStickerId) {
+  if (state.ctxStickerId === '__bulk__') {
+    if (state.selectedIds.size < 2) closeContextCard();
+  } else if (state.ctxStickerId) {
     const liveCtx = state.stickers.find((x) => x.id === state.ctxStickerId);
     if (!liveCtx) {
       closeContextCard();
@@ -910,7 +1002,11 @@ function renderAll() {
     card.oncontextmenu = (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openContextCard(s, e.clientX, e.clientY);
+      if (state.selectedIds.size >= 2 && state.selectedIds.has(s.id)) {
+        openBulkContextCard(s, e.clientX, e.clientY);
+      } else {
+        openContextCard(s, e.clientX, e.clientY);
+      }
     };
     card.onkeydown = (e) => {
       if (e.target !== card) return;
@@ -1634,7 +1730,21 @@ function bindEvents() {
       }
       return;
     }
-    if ((state.selectedIds.size > 0 || state.clearAllPrompt) && e.key === 'Escape') clearSelection();
+    if ((state.selectedIds.size > 0 || state.clearAllPrompt) && e.key === 'Escape') {
+      clearSelection();
+      return;
+    }
+    if (
+      state.selectedIds.size > 0 &&
+      e.key === 'Delete' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.target?.closest?.('input, textarea, select')
+    ) {
+      e.preventDefault();
+      runBulkDelete(false);
+    }
   });
 
   const isExternalFileDrag = (e) => {
