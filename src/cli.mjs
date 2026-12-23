@@ -267,7 +267,7 @@ function installPlugin(targetDir, { lang, dataDir } = {}) {
 
   if (!isInPlace) {
     const runtimeItems = [
-      'plugin.json', 'hooks.json', 'agy-market.json', 'LICENSE', 'SECURITY.md', 'README.md', 'README.zh-CN.md',
+      'plugin.json', 'hooks.json', 'agy-market.json', 'LICENSE', 'SECURITY.md',
       'assets', 'rules', 'skills', 'dist',
       'install.bat', 'install.sh', 'uninstall.bat', 'uninstall.sh',
     ];
@@ -294,11 +294,37 @@ function installPlugin(targetDir, { lang, dataDir } = {}) {
       copyRecursiveSync(src, dst);
     }
 
+    // Install clean, image-free Antigravity-native plugin Overview README (avoids blocked remote shields.io cards)
+    const effectiveLang = detectSystemLang(lang);
+    const overviewSrc = path.join(srcRoot, 'assets', effectiveLang === 'zh' ? 'overview.zh-CN.md' : 'overview.en.md');
+    const fallbackReadme = path.join(srcRoot, effectiveLang === 'zh' ? 'README.zh-CN.md' : 'README.md');
+    const chosenReadme = fs.existsSync(overviewSrc) ? overviewSrc : fallbackReadme;
+    if (fs.existsSync(chosenReadme)) {
+      fs.copyFileSync(chosenReadme, path.join(dest, 'README.md'));
+    }
+    for (const staleReadme of ['README.en.md', 'README.zh-CN.md']) {
+      const p = path.join(dest, staleReadme);
+      if (fs.existsSync(p)) {
+        try { fs.unlinkSync(p); } catch {}
+      }
+    }
+
     try {
       const installedManifest = path.join(dest, 'plugin.json');
       if (fs.existsSync(installedManifest)) {
         const meta = JSON.parse(fs.readFileSync(installedManifest, 'utf8'));
-        meta.displayName = detectSystemLang(lang) === 'zh' ? '个人表情库' : 'AGY Stickers';
+        if (effectiveLang === 'zh') {
+          meta.displayName = '个人表情库';
+          meta.description = '本地优先的 Antigravity 个人表情包与 GIF 斗图插件：AI 零图像 Token 静默自动斗图，Studio 侧栏支持整文件夹拖入、合集大图自由切图、拉框多选、16 合 1 免 Key 视觉打标与可选桌面 Alt+E / 语义联想。';
+          meta.suggestedPrompts = [
+            '打开 AGY Stickers 个人表情库',
+            '把我本地文件夹里的表情导入并批量打标',
+            '找一张疑惑或震惊的表情包',
+          ];
+        } else {
+          meta.displayName = 'AGY Stickers';
+          meta.description = 'Local-first personal meme & GIF chat MCP App for Google Antigravity: zero-token silent AI meme replies, Studio sidebar with folder drag-drop, sheet splitter, marquee select, 16-in-1 no-key vision tagging, and optional Alt+E / semantic suggest.';
+        }
         fs.writeFileSync(installedManifest, JSON.stringify(meta, null, 2) + '\n', 'utf8');
       }
     } catch {}

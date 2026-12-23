@@ -80,6 +80,9 @@ test('Cross-platform E2E: CLI install, mixed PNG/JPG/GIF import, plain & manifes
     assert.equal(fs.existsSync(path.join(pluginDir, 'plugin.json')), true);
     assert.equal(fs.existsSync(path.join(pluginDir, 'hooks.json')), true);
     assert.equal(fs.existsSync(path.join(pluginDir, 'dist', 'server.mjs')), true);
+    const installedReadmeEn = fs.readFileSync(path.join(pluginDir, 'README.md'), 'utf8');
+    assert.equal(installedReadmeEn.includes('img.shields.io'), false, 'Installed Overview README must not contain remote shields.io badges');
+    assert.equal(/<img\b|\!\[|docs\/banners/i.test(installedReadmeEn), false, 'Installed Overview README must stay image-free for Antigravity Plugins Manager');
     assert.equal(fs.existsSync(path.join(dataDir, 'library.json')), true);
     const seededLib = JSON.parse(fs.readFileSync(path.join(dataDir, 'library.json'), 'utf8'));
     assert.equal(seededLib.stickers.length, 1);
