@@ -8,8 +8,8 @@ Local-first **bidirectional meme & GIF chat plugin** for **Google Antigravity** 
 | :--- | :--- |
 | **Sticker Studio (Sidebar)** | Drag & drop images, entire folders, or ZIP packs (4-stage pixel dedup), default **Newest** sort (+ 4 other sorts), desktop-style marquee box selection, right-click detail card, and double-click inline editing |
 | **Sticker Sheet Splitter** | Pure-Node auto-detection for light, transparent, and dark-mode sticker panels (with clipped half-row trimming), freely draggable cut lines & crop borders, and click-to-skip individual cells |
-| **0-Token AI Meme Replies** | Silent hook with dynamic anti-repetition rotation (dual-scale cooldowns, 4 AI frequency policies, optional `lore` context cues, and edgy/risky safety tiers) — zero extra tool cards or image tokens |
-| **Dual-Mode Vision Tagging** | 16-in-1 filmstrip contact sheets for ultra-low-quota zero-key tagging in **⚡ Fast** (1-shot pure vision) or **🎯 Precision** mode (HD GIF Hero frames + one-time hint), plus zero-disk BYOK external Vision API and manual queue |
+| **0-Token AI Meme Replies** | Silent hook tracks recent sends and rotates across moods to avoid repeats, with 4 AI frequency policies, optional context notes, and balanced safety tiers — zero extra tool cards or image tokens |
+| **Dual-Mode Vision Tagging** | 16-in-1 filmstrip contact sheets for low-quota no-key tagging in **Fast** (1-shot pure vision) or **Precision** mode (optimized for specific people, anime/game characters, VTubers, and film/esports scenes with full-res GIF keyframes, controlled 2-round verification, and an optional one-time topic hint), plus zero-disk BYOK external Vision API and manual queue |
 | **Optional Desktop Overlay** | WeChat-style EN/ZH semantic type-to-suggest, `Alt+E` popup picker, and full-speed GIF user bubbles via zero-patch Sidecar + CDP or SHA-256 reversible ASAR (core plugin itself stays 100% unmodified) |
 
 ## Quick Reference

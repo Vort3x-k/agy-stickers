@@ -1,7 +1,7 @@
 {
   "name": "agy-stickers",
   "version": "1.3.0",
-  "description": "Bidirectional local meme & GIF chat MCP App (EN/ZH) for Google Antigravity: AI auto-replies with your memes (0 image tokens, 0 tool cards, dynamic anti-repeat cooldown & lore cues); you send full-speed GIFs via Alt+E or EN/ZH semantic type-to-suggest. Sticker-sheet splitter with draggable cuts, marquee multi-select, 4-stage dedup, Fast/Precision 16-in-1 vision tagging, zero-patch core / Sidecar+CDP / reversible ASAR, doctor repair, 127 tests.",
+  "description": "Local-first bidirectional meme & GIF chat MCP App (EN/ZH) for Google Antigravity: zero-token AI meme replies with anti-repeat rotation, Studio sidebar with sheet splitting, 4-stage dedup, Fast/Precision 16-in-1 vision tagging, and optional Alt+E / semantic suggest.",
   "author": "Vort3x",
   "type": "module",
   "license": "MIT",
