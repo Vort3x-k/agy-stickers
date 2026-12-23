@@ -638,6 +638,12 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
       };
       const hOf = (u) => (u.match(/([a-f0-9]{64})\.(?:png|jpg|gif|webp)$/i)?.[1] || '').toLowerCase();
 
+      // Normalize OS-dependent temp directory prefix lengths (e.g., Windows runneradmin vs /tmp)
+      // so the 4 KiB / 12 KiB KV-cache budget tests actual Hook payload size consistently across OSes.
+      const mediaPrefixHref = pathToFileURL(sMediaDir).href;
+      const CANON_MEDIA_HREF = 'file:///home/user/.gemini/antigravity/plugin_data/agy-stickers/media';
+      const normByteLen = (s) => Buffer.byteLength(s.replaceAll(mediaPrefixHref, CANON_MEDIA_HREF), 'utf8');
+
       withIsolatedEnv(stressDir, 'zh', () => {
         const rng = createMulberry32(99887766);
         let nowMs = 1770100000000;
@@ -646,8 +652,9 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
           { nowMs, rng },
         );
         const sp = extract(startRes);
-        let totalBytes = Buffer.byteLength(sp.msg, 'utf8');
+        let totalBytes = normByteLen(sp.msg);
         let peakBytes = totalBytes;
+        let rawPeakBytes = Buffer.byteLength(sp.msg, 'utf8');
         let board = [...sp.urls];
         const sent = [];
         let stepIdx = 0;
@@ -665,9 +672,10 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
             continue;
           }
           const { msg, urls } = extract(res);
-          const b = Buffer.byteLength(msg, 'utf8');
+          const b = normByteLen(msg);
           totalBytes += b;
           peakBytes = Math.max(peakBytes, b);
+          rawPeakBytes = Math.max(rawPeakBytes, Buffer.byteLength(msg, 'utf8'));
           if (msg.includes('瞬发表情板 #E')) board = [...urls];
           else if (msg.includes('换图提示 -> #E')) board.push(...urls);
           const sentIds = new Set(sent.map((x) => x.id));
@@ -679,6 +687,7 @@ test('Gate 4: lore search recall, zero-byte overhead on plain stickers, UTF-8 sa
           fs.appendFileSync(fullPath, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: ++stepIdx, content: `哈哈\n![](${url})` }) + '\n');
         }
         assert.ok(peakBytes <= 4096, `50% ZH-Stress peak ${peakBytes} B exceeded 4 KiB`);
+        assert.ok(rawPeakBytes <= 5120, `50% ZH-Stress raw peak ${rawPeakBytes} B exceeded 5 KiB`);
         assert.ok(totalBytes <= 12288, `50% ZH-Stress full 30-turn ${totalBytes} B exceeded 12 KiB`);
       });
     } finally {

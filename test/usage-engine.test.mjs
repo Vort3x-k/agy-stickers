@@ -314,14 +314,20 @@ test('Gate 3 & 4: 30-turn mixed session enforces 0% repeat, anti-induction MICRO
     let currentBoardUrls = [];
     let stepIdx = 0;
 
+    const mediaPrefixHref = pathToFileURL(mediaDir).href;
+    const CANON_MEDIA_HREF = 'file:///home/user/.gemini/antigravity/plugin_data/agy-stickers/media';
+    const normByteLen = (s) => (s ? Buffer.byteLength(s.replaceAll(mediaPrefixHref, CANON_MEDIA_HREF), 'utf8') : 0);
+    let rawPeakBytes = 0;
+
     withIsolatedEnv(tmp, 'zh', () => {
       const startRes = runHookPayload(
         { hookEventName: 'SessionStart', conversationId: convId, transcriptPath: compactPath },
         { nowMs, rng },
       );
       const startParsed = extractUrlsFromHookResult(startRes);
-      startBytes = Buffer.byteLength(startParsed.msg, 'utf8');
+      startBytes = normByteLen(startParsed.msg);
       peakBytes = Math.max(peakBytes, startBytes);
+      rawPeakBytes = Math.max(rawPeakBytes, Buffer.byteLength(startParsed.msg, 'utf8'));
       currentBoardUrls = [...startParsed.urls];
       assert.equal(currentBoardUrls.length, 18);
 
@@ -350,9 +356,10 @@ test('Gate 3 & 4: 30-turn mixed session enforces 0% repeat, anti-induction MICRO
         }
 
         const { msg, urls } = extractUrlsFromHookResult(res);
-        const stepBytes = msg ? Buffer.byteLength(msg, 'utf8') : 0;
+        const stepBytes = normByteLen(msg);
         turnsBytes += stepBytes;
         peakBytes = Math.max(peakBytes, stepBytes);
+        rawPeakBytes = Math.max(rawPeakBytes, msg ? Buffer.byteLength(msg, 'utf8') : 0);
 
         const sentIdSet = new Set(sentHistory.map((s) => s.id));
 
@@ -408,6 +415,7 @@ test('Gate 3 & 4: 30-turn mixed session enforces 0% repeat, anti-induction MICRO
     // - Full 30-turn lifecycle INCLUDING SessionStart (15 coding + 15/15 casual sends) <= 12 KiB
     const totalWithStartBytes = startBytes + turnsBytes;
     assert.ok(peakBytes <= 4 * 1024, `Peak single-step injection must be <= 4096 B, got ${peakBytes} B`);
+    assert.ok(rawPeakBytes <= 5 * 1024, `Raw peak single-step injection must be <= 5120 B, got ${rawPeakBytes} B`);
     assert.ok(turnsBytes <= 12 * 1024, `30-turn PreInvocation cumulative injection must be <= 12288 B, got ${turnsBytes} B`);
     assert.ok(totalWithStartBytes <= 12 * 1024, `Full 30-turn lifecycle incl. SessionStart (15/15 sends) must be <= 12288 B, got ${totalWithStartBytes} B`);
   } finally {
