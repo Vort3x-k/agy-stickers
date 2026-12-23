@@ -737,18 +737,33 @@ test('Gate 5: 0 new LLM MCP tools (remains 12), one-sentence batch update_sticke
     assert.equal(store.getById(qA.id).annotated, false);
     assert.equal(store.getById(qA.id).pendingTag, true);
 
-    // Q2: lore-only edit on pending sticker -> marks annotated=true & pendingTag=false
+    // Q2: lore-only edit on blank-keyword pending sticker -> saves lore while keeping annotated=false & pendingTag=true (F05)
     invokeTool('ui_update', { id: qB.id, lore: '手动补了一句梗出处' });
+    assert.equal(store.getById(qB.id).lore, '手动补了一句梗出处');
+    assert.equal(store.getById(qB.id).annotated, false);
+    assert.equal(store.getById(qB.id).pendingTag, true);
+    // Once non-empty keywords are provided, it promotes to annotated=true & pendingTag=false while keeping lore
+    invokeTool('ui_update', { id: qB.id, keywords: '梗 出处 实锤' });
     assert.equal(store.getById(qB.id).lore, '手动补了一句梗出处');
     assert.equal(store.getById(qB.id).annotated, true);
     assert.equal(store.getById(qB.id).pendingTag, false);
 
-    // Q3: Manual Queue default confirm (unchanged name/cat/kw/lore, unchanged policy) -> marks annotated=true & pendingTag=false
+    // Q3: Zero-diff save on pending sticker keeps pending state (F05); actual metadata edit promotes to annotated=true & pendingTag=false
     invokeTool('ui_update', {
       id: qC.id,
       new_name: '待标四象限C',
       category: '日常反应',
       keywords: '已有关键词',
+      lore: '',
+      ai_policy: 'normal',
+    });
+    assert.equal(store.getById(qC.id).annotated, false);
+    assert.equal(store.getById(qC.id).pendingTag, true);
+    invokeTool('ui_update', {
+      id: qC.id,
+      new_name: '待标四象限C',
+      category: '日常反应',
+      keywords: '已有关键词 确认',
       lore: '',
       ai_policy: 'normal',
     });

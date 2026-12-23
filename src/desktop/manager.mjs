@@ -191,12 +191,164 @@ export function statusDesktop({ target, dataDir } = {}) {
   return { found: true, target: asarPath, enabledInState: Boolean(state?.enabled), ...probeAsarCompatibility(fs.readFileSync(asarPath)) };
 }
 
-export function watchUntilUnlocked({ target, dataDir, intervalMs = 2500, timeoutMs = 6 * 3600 * 1000 } = {}) {
+const WATCH_DEFAULT_TIMEOUT_MS = 6 * 3600 * 1000;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function writeAllSync(fd, str) {
+  const buf = Buffer.from(str, 'utf8');
+  let offset = 0;
+  while (offset < buf.length) {
+    const n = fs.writeSync(fd, buf, offset, buf.length - offset);
+    if (!n || n <= 0) {
+      const err = new Error('Short write on watch lock file');
+      err.code = 'ESHORTWRITE';
+      throw err;
+    }
+    offset += n;
+  }
+}
+
+function isWatchLockStale(watchLock, maxLockAgeMs) {
+  let st;
+  try {
+    st = fs.statSync(watchLock);
+  } catch {
+    return { stale: false };
+  }
+  let raw = '';
+  try {
+    raw = fs.readFileSync(watchLock, 'utf8');
+  } catch {
+    return { stale: false };
+  }
+  const now = Date.now();
+  const lines = raw.split(/\r?\n/);
+  const pidStr = lines[0] || '';
+  const tsStr = lines[1] || '';
+  const ownerPid = /^\d+$/.test(pidStr) ? Number.parseInt(pidStr, 10) : 0;
+  const lockTs = /^\d+$/.test(tsStr) ? Number.parseInt(tsStr, 10) : 0;
+  const complete = ownerPid > 0 && lines.length >= 3 && Boolean(lines[2]);
+  const mtimeAge = now - st.mtimeMs;
+  const recordAge = lockTs > 0 ? Math.max(mtimeAge, now - lockTs) : mtimeAge;
+
+  let stale = false;
+  if (ownerPid > 0 && !isPidAlive(ownerPid) && (complete || mtimeAge > 250 || mtimeAge < -1000)) {
+    stale = true;
+  } else if (ownerPid <= 0 && (mtimeAge > 15000 || mtimeAge < -15000)) {
+    stale = true;
+  } else if (recordAge > maxLockAgeMs || mtimeAge < -60000) {
+    stale = true;
+  }
+  return { stale, ino: st.ino, raw };
+}
+
+function tryCleanupStaleWatchLock(watchLock, maxLockAgeMs) {
+  const snap = isWatchLockStale(watchLock, maxLockAgeMs);
+  if (!snap.stale) return false;
+  const gcPath = `${watchLock}.gc`;
+  const gcToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  let gcFd = null;
+  try {
+    gcFd = fs.openSync(gcPath, 'wx');
+    try {
+      writeAllSync(gcFd, `${process.pid}\n${Date.now()}\n${gcToken}\n`);
+    } catch {
+      try { fs.closeSync(gcFd); } catch {}
+      gcFd = null;
+      try { fs.unlinkSync(gcPath); } catch {}
+      return false;
+    }
+    const reSnap = isWatchLockStale(watchLock, maxLockAgeMs);
+    if (reSnap.stale && reSnap.ino === snap.ino && reSnap.raw === snap.raw) {
+      const verifySt = fs.statSync(watchLock);
+      const verifyRaw = fs.readFileSync(watchLock, 'utf8');
+      if (verifySt.ino === snap.ino && verifyRaw === snap.raw) {
+        fs.unlinkSync(watchLock);
+        return true;
+      }
+    }
+    return false;
+  } catch (err) {
+    if (err?.code === 'EEXIST') {
+      try {
+        const gcStat = fs.statSync(gcPath);
+        const gcAge = Date.now() - gcStat.mtimeMs;
+        let gcRaw = '';
+        let readOk = false;
+        try {
+          gcRaw = fs.readFileSync(gcPath, 'utf8');
+          readOk = true;
+        } catch {}
+        if (readOk) {
+          const first = (gcRaw.split(/\r?\n/)[0] || '').trim();
+          const gcPid = /^\d+$/.test(first) ? Number.parseInt(first, 10) : 0;
+          if ((!isPidAlive(gcPid) && gcAge > 5000) || gcAge > 30000 || gcAge < -5000) {
+            const reStat = fs.statSync(gcPath);
+            const reRaw = fs.readFileSync(gcPath, 'utf8');
+            if (reStat.ino === gcStat.ino && reRaw === gcRaw) fs.unlinkSync(gcPath);
+          }
+        } else if (gcAge > 30000 || gcAge < -5000) {
+          fs.unlinkSync(gcPath);
+        }
+      } catch {}
+    }
+    return false;
+  } finally {
+    if (gcFd !== null) {
+      try { fs.closeSync(gcFd); } catch {}
+      gcFd = null;
+      try {
+        if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
+      } catch {}
+    }
+  }
+}
+
+export function watchUntilUnlocked({
+  target,
+  dataDir,
+  intervalMs = 2500,
+  timeoutMs = WATCH_DEFAULT_TIMEOUT_MS,
+  maxLockAgeMs = Math.max(WATCH_DEFAULT_TIMEOUT_MS + 60_000, Number(timeoutMs) || 0),
+} = {}) {
   const state = readDesktopState(dataDir);
   const asarPath = findAntigravityAsar(target || state?.target);
   const watchLock = lockPathForTarget(asarPath + ':watch');
-  let fd;
-  try { fd = fs.openSync(watchLock, 'wx'); } catch { return 'already_watching'; }
+  fs.mkdirSync(path.dirname(watchLock), { recursive: true });
+  const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  let fd = null;
+  for (let attempt = 0; attempt < 3 && fd === null; attempt++) {
+    let openedFd = null;
+    try {
+      openedFd = fs.openSync(watchLock, 'wx');
+      try {
+        writeAllSync(openedFd, `${process.pid}\n${Date.now()}\n${token}\n`);
+      } catch (writeErr) {
+        try { fs.closeSync(openedFd); } catch {}
+        try { fs.unlinkSync(watchLock); } catch {}
+        throw writeErr;
+      }
+      fd = openedFd;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      if (tryCleanupStaleWatchLock(watchLock, maxLockAgeMs)) continue;
+      if (attempt === 0) {
+        sleepSync(30);
+        if (tryCleanupStaleWatchLock(watchLock, maxLockAgeMs)) continue;
+      }
+      return 'already_watching';
+    }
+  }
+  if (fd === null) return 'already_watching';
   const deadline = Date.now() + timeoutMs;
   try {
     while (Date.now() < deadline) {
@@ -220,6 +372,10 @@ export function watchUntilUnlocked({ target, dataDir, intervalMs = 2500, timeout
     return 'timeout';
   } finally {
     try { fs.closeSync(fd); } catch {}
-    try { fs.unlinkSync(watchLock); } catch {}
+    try {
+      if (fs.readFileSync(watchLock, 'utf8').includes(token)) {
+        fs.unlinkSync(watchLock);
+      }
+    } catch {}
   }
 }

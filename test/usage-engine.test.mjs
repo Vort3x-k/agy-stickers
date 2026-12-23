@@ -1150,7 +1150,8 @@ test('Regression (transcript, hook & MCP integration): 300 KiB single line, <128
     assert.equal(Boolean(pendingAfter.annotated), false, 'ui_update changing only ai_policy must not mark annotated=true');
     assert.equal(pendingAfter.pendingTag, true, 'ui_update changing only ai_policy must not clear pendingTag');
 
-    // Confirming unchanged default fields in Manual Queue (with unchanged ai_policy) MUST mark annotated & clear pendingTag
+    // Zero-diff save on blank pending sticker MUST preserve annotated=false & pendingTag=true (F05);
+    // real keyword/category edit marks annotated=true & clears pendingTag
     invokeTool('ui_update', {
       id: sPending.id,
       new_name: pendingAfter.name,
@@ -1158,9 +1159,20 @@ test('Regression (transcript, hook & MCP integration): 300 KiB single line, <128
       keywords: pendingAfter.keywords,
       ai_policy: 'manual_only',
     });
+    const pendingZeroDiff = store.readIndex({ fresh: true }).stickers.find((s) => s.id === sPending.id);
+    assert.equal(Boolean(pendingZeroDiff.annotated), false, 'Zero-diff ui_update on blank pending sticker must not mark annotated=true');
+    assert.equal(pendingZeroDiff.pendingTag, true, 'Zero-diff ui_update on blank pending sticker must keep pendingTag=true');
+
+    invokeTool('ui_update', {
+      id: sPending.id,
+      new_name: pendingAfter.name,
+      category: pendingAfter.category,
+      keywords: '已补关键词',
+      ai_policy: 'manual_only',
+    });
     const pendingConfirmed = store.readIndex({ fresh: true }).stickers.find((s) => s.id === sPending.id);
-    assert.equal(pendingConfirmed.annotated, true, 'Manual Queue confirm with unchanged fields must mark annotated=true');
-    assert.equal(pendingConfirmed.pendingTag, false, 'Manual Queue confirm with unchanged fields must clear pendingTag');
+    assert.equal(pendingConfirmed.annotated, true, 'ui_update with real keyword edit must mark annotated=true');
+    assert.equal(pendingConfirmed.pendingTag, false, 'ui_update with real keyword edit must clear pendingTag');
 
     const updManual = invokeTool('update_sticker', { name: s2.name, ai_policy: 'manual_only' }).structuredContent;
     assert.equal(updManual.reply, undefined, 'update_sticker must hide reply for manual_only');

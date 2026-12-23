@@ -300,7 +300,7 @@ export class StickerStore {
     const byId = new Map();
     const byName = new Map();
     const byHash = new Map();
-    const categories = {};
+    const categories = Object.create(null);
     let animated = 0;
     let annotated = 0;
     let pendingTag = 0;
@@ -310,7 +310,11 @@ export class StickerStore {
       byId.set(s.id, s);
       byName.set(s.name, s);
       if (s.hash && !byHash.has(s.hash)) byHash.set(s.hash, s);
-      categories[s.category] = (categories[s.category] || 0) + 1;
+      const safeCat =
+        !s.category || s.category === '__proto__' || s.category === 'constructor' || s.category === 'prototype'
+          ? '日常反应'
+          : s.category;
+      categories[safeCat] = (categories[safeCat] || 0) + 1;
       if (s.animated) animated++;
       if (s.annotated) annotated++;
       if (s.pendingTag && !s.annotated) pendingTag++;
@@ -724,20 +728,18 @@ export class StickerStore {
       const kwChanged = keywords !== undefined && targetKw !== sanitizeKeywords(cur.keywords || '');
       const cleanLore = lore !== undefined ? sanitizeLore(lore) : undefined;
       const loreChanged = lore !== undefined && cleanLore !== sanitizeLore(cur.lore || '');
-      const policyChanged = aiPolicy !== undefined && normalizeAiPolicy(aiPolicy) !== normalizeAiPolicy(cur.aiPolicy);
       const metaDiff = nameChanged || catChanged || kwChanged || loreChanged;
       const hasAnyMetaArg = newName !== undefined || category !== undefined || keywords !== undefined || lore !== undefined;
-      const hasMetaEdit = promoteAnnotatedOnMetaDiff ? hasAnyMetaArg && (metaDiff || !policyChanged) : hasAnyMetaArg;
+      const hasMetaEdit = promoteAnnotatedOnMetaDiff ? metaDiff : hasAnyMetaArg;
 
-      const effectiveLore = lore !== undefined ? cleanLore : sanitizeLore(cur.lore || '');
       const keepBlankPending =
         Boolean(cur.pendingTag) &&
         !cur.annotated &&
         annotated === undefined &&
         pendingTag === undefined &&
         !targetKw &&
-        ((keywords === undefined && lore === undefined) ||
-          (!effectiveLore && nameChanged && !catChanged && !kwChanged && !loreChanged));
+        !catChanged &&
+        !kwChanged;
 
       cur.name = targetName;
       cur.category = targetCat;
@@ -994,6 +996,7 @@ export class StickerStore {
             corruptedFingerprints: false,
             corruptedUsageState: false,
             missingMedia: [],
+            extMismatches: [],
             orphanMedia: [],
             staleFingerprints: [],
             bloatedFingerprints: [],

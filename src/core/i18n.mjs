@@ -47,10 +47,15 @@ export function detectSystemLang(override) {
   }
 }
 
+const PROTO_RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function normalizeCategoryKey(raw) {
   const clean = String(raw || '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!clean) return '日常反应';
-  return CANONICAL_BY_LOWER.get(clean.toLowerCase()) || clean.slice(0, 40);
+  const lower = clean.toLowerCase();
+  if (PROTO_RESERVED_KEYS.has(lower)) return '日常反应';
+  const mapped = CANONICAL_BY_LOWER.get(lower) || clean.slice(0, 40);
+  return PROTO_RESERVED_KEYS.has(mapped.toLowerCase()) ? '日常反应' : mapped;
 }
 
 export function categoryLabel(key, lang = 'en') {

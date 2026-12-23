@@ -196,6 +196,31 @@ export function collectReleaseEntries(rootDir = ROOT, { requireAll = false } = {
   return entries;
 }
 
+export function buildMarketTarEntries(entries, rootDir = ROOT) {
+  const overviewEntry = entries.find((e) => e.relPosix === 'assets/overview.en.md');
+  const overviewPath = path.join(rootDir, 'assets', 'overview.en.md');
+  const overviewBytes = overviewEntry
+    ? overviewEntry.bytes
+    : fs.existsSync(overviewPath)
+      ? fs.readFileSync(overviewPath)
+      : null;
+  const out = [];
+  let replacedReadme = false;
+  for (const entry of entries) {
+    if (entry.relPosix === 'README.zh-CN.md' || entry.relPosix === 'README.en.md') continue;
+    if (entry.relPosix === 'README.md') {
+      replacedReadme = true;
+      out.push(overviewBytes ? { ...entry, bytes: overviewBytes } : entry);
+      continue;
+    }
+    out.push(entry);
+  }
+  if (!replacedReadme && overviewBytes) {
+    out.push({ relPosix: 'README.md', bytes: overviewBytes, mode: 0o100644 });
+  }
+  return out;
+}
+
 function main() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const entries = collectReleaseEntries(ROOT, { requireAll: true });
@@ -221,9 +246,10 @@ function main() {
   const zipped = Buffer.from(zipSync(zipFiles, { level: 9 }));
   fs.writeFileSync(zipPath, zipped);
 
+  const tarEntries = buildMarketTarEntries(entries, ROOT);
   const tarName = 'agy-stickers.tar.gz';
   const tarPath = path.join(outDir, tarName);
-  const targz = buildTarGz(entries, 'agy-stickers');
+  const targz = buildTarGz(tarEntries, 'agy-stickers');
   fs.writeFileSync(tarPath, targz);
 
   const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
@@ -235,7 +261,7 @@ function main() {
   );
 
   console.log(`[release] Packed ${entries.length} files -> ${zipPath} (${(zipped.length / 1024).toFixed(1)} KB)`);
-  console.log(`[release] Packed ${entries.length} files -> ${tarPath} (${(targz.length / 1024).toFixed(1)} KB)`);
+  console.log(`[release] Packed ${tarEntries.length} files -> ${tarPath} (${(targz.length / 1024).toFixed(1)} KB)`);
   console.log(`[release] Wrote checksums -> ${sumsPath}`);
 }
 

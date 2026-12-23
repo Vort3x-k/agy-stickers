@@ -4,7 +4,7 @@ export const MEDIA_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
 const STATIC_SHEET_EXT_RE = /\.(png|jpe?g)$/i;
 const MEDIA_OR_ZIP_RE = /\.(png|jpe?g|gif|webp|zip)$/i;
 const MAX_AUTO_PROBE_FILES = 30;
-const MIN_AUTO_PROBE_BYTES = 10 * 1024;
+const MIN_AUTO_PROBE_BYTES = 4 * 1024;
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -159,7 +159,8 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
   }
 
   function uploadImageFiles(fileList) {
-    const task = uploadChain.then(() => runUploadImageFiles(fileList));
+    const snapshot = Array.from(fileList || []);
+    const task = uploadChain.then(() => runUploadImageFiles(snapshot));
     uploadChain = task.catch(() => {});
     return task;
   }
@@ -200,8 +201,9 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
           const dataUrl = await fileToBase64(f);
           preReadMap.set(f, dataUrl);
           const dims = await probeDataUrlDims(dataUrl);
-          const is2dCandidate = dims.width >= 260 && dims.height >= 260;
-          const isStripCandidate = dims.width >= 340 && dims.height >= 110 && dims.width / Math.max(1, dims.height) >= 2.2;
+          const aspect = dims.width / Math.max(1, dims.height);
+          const is2dCandidate = dims.width >= 180 && dims.height >= 180 && aspect <= 3.5 && aspect >= 1 / 3.5;
+          const isStripCandidate = dims.width >= 340 && dims.height >= 110 && aspect >= 2.2;
           if (is2dCandidate || isStripCandidate) {
             const analysis = await callTool('ui_analyze_sheet', { data: dataUrl, filename: f.name });
             if (analysis?.detected) {

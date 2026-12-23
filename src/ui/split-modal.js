@@ -6,6 +6,10 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+function maxGridForDim(dimPx) {
+  return Math.min(10, Math.max(1, Math.floor((Number(dimPx) || 0) / 8)));
+}
+
 function makeSvgEl(tag, attrs = {}) {
   const node = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
@@ -139,6 +143,24 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
   let queuedUploads = [];
   let analyzeSeq = 0;
   let dragState = null; // { axis: 'col'|'row', index: number, pointerId: number }
+  let activeDragHandlers = null; // { svg, onDragMove, finishDrag }
+
+  function cancelActiveDrag() {
+    const pid = dragState?.pointerId;
+    dragState = null;
+    if (activeDragHandlers) {
+      const { svg, onDragMove, finishDrag } = activeDragHandlers;
+      activeDragHandlers = null;
+      try {
+        if (pid !== undefined) svg?.releasePointerCapture?.(pid);
+      } catch {}
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('pointermove', onDragMove);
+        window.removeEventListener('pointerup', finishDrag);
+        window.removeEventListener('pointercancel', finishDrag);
+      }
+    }
+  }
 
   function isOpen() {
     return !$('splitDrawer').classList.contains('hidden');
@@ -146,6 +168,8 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
   function buildItem({ sourceKind, id = '', file = null, filename = 'sheet', previewDataUrl, analysis, tier = 'high' }) {
     const prop = getAutoProposal(analysis);
+    const maxRows = maxGridForDim(analysis.height);
+    const maxCols = maxGridForDim(analysis.width);
     return {
       sourceKind, // 'upload' | 'existing' | 'manual_file'
       id,
@@ -157,8 +181,8 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       selected: tier === 'high',
       width: analysis.width,
       height: analysis.height,
-      rows: prop ? prop.rows : 2,
-      cols: prop ? prop.cols : 2,
+      rows: clamp(prop ? prop.rows : 2, 1, maxRows),
+      cols: clamp(prop ? prop.cols : 2, 1, maxCols),
       marginPct: 0,
       useAutoCuts: Boolean(prop),
       customColCuts: null,
@@ -577,8 +601,24 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     for (const ctrl of $('splitDrawer').querySelectorAll('button, input')) {
       ctrl.disabled = busy;
     }
-    if (!busy && mode === 'single' && estCount <= 0) {
-      $('btnSplitConfirm').disabled = true;
+    if (!busy) {
+      const maxRows = maxGridForDim(active.height);
+      const maxCols = maxGridForDim(active.width);
+      const incR = $('btnSplitRowsInc');
+      const incC = $('btnSplitColsInc');
+      const decR = $('btnSplitRowsDec');
+      const decC = $('btnSplitColsDec');
+      if (incR) incR.disabled = rows >= maxRows;
+      if (incC) incC.disabled = cols >= maxCols;
+      if (decR) decR.disabled = rows <= 1 || (rows - 1) * cols < 2;
+      if (decC) decC.disabled = cols <= 1 || rows * (cols - 1) < 2;
+      for (const btn of $('splitPresetRow').querySelectorAll('[data-grid]')) {
+        const [pr, pc] = btn.dataset.grid.split('x').map(Number);
+        if (pr > maxRows || pc > maxCols) btn.disabled = true;
+      }
+      if ((mode === 'single' || mode === 'batch_tweak') && estCount <= 0) {
+        $('btnSplitConfirm').disabled = true;
+      }
     }
 
     renderPreviewOverlay();
@@ -638,7 +678,6 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
    */
   function openUploadQueue(items) {
     if (!Array.isArray(items) || items.length === 0) return;
-    analyzeSeq++;
     const built = items
       .filter((it) => it?.analysis?.canSplit && it.analysis.width && it.analysis.height)
       .map((it) =>
@@ -653,11 +692,13 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       );
     if (built.length === 0) return;
 
-    // Queue new uploads while a split/upload execution is actively running so nothing is silently dropped
-    if (busy) {
+    // Queue new uploads while busy OR while user is manually tweaking an existing/local single image
+    if (busy || (mode === 'single' && active && active.sourceKind !== 'upload')) {
       queuedUploads.push(...built);
       return;
     }
+
+    analyzeSeq++;
 
     // If batch modal (or batch_tweak) is already open, merge new items into the same checklist instead of interrupting
     if ((mode === 'batch' || mode === 'batch_tweak') && batchItems.length > 0) {
@@ -668,6 +709,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
     // If a single dropped upload is open in preview, promote it into the unified batch checklist instead of discarding it
     if (mode === 'single' && active && active.sourceKind === 'upload') {
+      cancelActiveDrag();
       const prev = active;
       active = null;
       tweakIndex = -1;
@@ -753,7 +795,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
   function closeAll() {
     if (busy) return;
-    dragState = null;
+    cancelActiveDrag();
     analyzeSeq++;
     mode = 'closed';
     active = null;
@@ -768,18 +810,26 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     if (queuedUploads.length > 0) {
       const next = queuedUploads;
       queuedUploads = [];
-      batchItems = next;
-      mode = 'batch';
-      setDrawerOpen('splitDrawer', true);
-      renderModal();
+      if (next.length === 1 && next[0].tier === 'high') {
+        batchItems = [];
+        tweakIndex = -1;
+        showSingleItem(next[0], 'single', { preserveToast: true });
+      } else {
+        active = null;
+        tweakIndex = -1;
+        batchItems = next;
+        mode = 'batch';
+        setDrawerOpen('splitDrawer', true);
+        renderModal();
+      }
     }
   }
 
   async function runBatchExecution(forceKeepAll = false) {
     if (busy || batchItems.length === 0) return;
     const L = t();
-    const toSplit = forceKeepAll ? [] : batchItems.filter((it) => it.selected);
-    const toKeep = forceKeepAll ? [...batchItems] : batchItems.filter((it) => !it.selected);
+    const toSplit = forceKeepAll ? [] : batchItems.filter((it) => it.selected && estimateItemTiles(it) > 0);
+    const toKeep = forceKeepAll ? [...batchItems] : batchItems.filter((it) => !it.selected || estimateItemTiles(it) <= 0);
     const totalJobs = toSplit.length + (toKeep.length > 0 ? Math.ceil(toKeep.length / 8) : 0);
     let doneJobs = 0;
 
@@ -860,12 +910,14 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
   async function handleConfirmSplit() {
     if (busy) return;
+    cancelActiveDrag();
     if (mode === 'batch') {
       await runBatchExecution(false);
       return;
     }
     if (mode === 'batch_tweak') {
-      if (active && tweakIndex >= 0 && batchItems[tweakIndex]) {
+      if (!active || estimateItemTiles(active) <= 0) return;
+      if (tweakIndex >= 0 && batchItems[tweakIndex]) {
         batchItems[tweakIndex] = { ...active, selected: true };
       }
       active = null;
@@ -874,7 +926,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       renderModal();
       return;
     }
-    if (!active) return;
+    if (!active || estimateItemTiles(active) <= 0) return;
 
     busy = true;
     renderModal();
@@ -918,6 +970,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
   async function handleKeepOrCancel() {
     if (busy) return;
+    cancelActiveDrag();
     if (mode === 'batch') {
       await runBatchExecution(true);
       return;
@@ -945,6 +998,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
   function handleDismissCurrent() {
     if (busy) return;
+    cancelActiveDrag();
     if (mode === 'batch_tweak') {
       active = null;
       tweakIndex = -1;
@@ -1010,6 +1064,9 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       btn.onclick = () => {
         if (!active || busy) return;
         const [r, c] = btn.dataset.grid.split('x').map(Number);
+        const maxRows = maxGridForDim(active.height);
+        const maxCols = maxGridForDim(active.width);
+        if (!r || !c || r > maxRows || c > maxCols || r * c < 2) return;
         active.rows = r;
         active.cols = c;
         active.marginPct = 0;
@@ -1021,9 +1078,10 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
     const step = (field, delta) => {
       if (!active || busy) return;
-      const next = clamp(active[field] + delta, 1, 10);
+      const maxVal = maxGridForDim(field === 'rows' ? active.height : active.width);
+      const next = clamp(active[field] + delta, 1, maxVal);
       const other = field === 'rows' ? active.cols : active.rows;
-      if (next * other < 2) return;
+      if (next * other < 2 || next === active[field]) return;
       active[field] = next;
       active.useAutoCuts = false;
       clearCustom(active);
@@ -1047,11 +1105,17 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     const updateDraggedCut = (clientX, clientY) => {
       if (!dragState || !active) return;
       const rect = svg.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      if (!rect.width || !rect.height || !active.width || !active.height) return;
+      const scale = Math.min(rect.width / active.width, rect.height / active.height);
+      if (!(scale > 0)) return;
+      const drawnW = active.width * scale;
+      const drawnH = active.height * scale;
+      const offX = (rect.width - drawnW) / 2;
+      const offY = (rect.height - drawnH) / 2;
       if (dragState.axis === 'col') {
         const cuts = active.customColCuts;
         const i = dragState.index;
-        const rawPx = Math.round(((clientX - rect.left) / rect.width) * active.width);
+        const rawPx = Math.round(((clientX - rect.left - offX) / drawnW) * active.width);
         const minGap = Math.max(8, Math.min(14, Math.floor(active.width / (active.cols * 2))));
         const lo = i === 0 ? 0 : cuts[i - 1] + minGap;
         const hi = i === cuts.length - 1 ? active.width : cuts[i + 1] - minGap;
@@ -1059,7 +1123,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       } else {
         const cuts = active.customRowCuts;
         const i = dragState.index;
-        const rawPx = Math.round(((clientY - rect.top) / rect.height) * active.height);
+        const rawPx = Math.round(((clientY - rect.top - offY) / drawnH) * active.height);
         const minGap = Math.max(8, Math.min(14, Math.floor(active.height / (active.rows * 2))));
         const lo = i === 0 ? 0 : cuts[i - 1] + minGap;
         const hi = i === cuts.length - 1 ? active.height : cuts[i + 1] - minGap;
@@ -1079,12 +1143,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     };
     const finishDrag = () => {
       if (!dragState) return;
-      const pid = dragState.pointerId;
-      dragState = null;
-      try { if (pid !== undefined) svg.releasePointerCapture?.(pid); } catch {}
-      window.removeEventListener('pointermove', onDragMove);
-      window.removeEventListener('pointerup', finishDrag);
-      window.removeEventListener('pointercancel', finishDrag);
+      cancelActiveDrag();
       renderModal();
     };
     if (svg && typeof svg.addEventListener === 'function') {
@@ -1095,6 +1154,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         if (lineEl) {
           e.preventDefault();
           e.stopPropagation();
+          cancelActiveDrag();
           const cur = computeItemCuts(active);
           active.customColCuts = [...cur.colCuts];
           active.customRowCuts = [...cur.rowCuts];
@@ -1104,10 +1164,13 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
             index: Number(lineEl.dataset.index) || 0,
             pointerId: e.pointerId,
           };
+          activeDragHandlers = { svg, onDragMove, finishDrag };
           try { if (e.pointerId !== undefined) svg.setPointerCapture?.(e.pointerId); } catch {}
-          window.addEventListener('pointermove', onDragMove);
-          window.addEventListener('pointerup', finishDrag);
-          window.addEventListener('pointercancel', finishDrag);
+          if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('pointermove', onDragMove);
+            window.addEventListener('pointerup', finishDrag);
+            window.addEventListener('pointercancel', finishDrag);
+          }
           renderPreviewOverlay();
           return;
         }

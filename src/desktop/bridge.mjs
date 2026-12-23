@@ -44,29 +44,57 @@ export function buildMainBridgeSnippet({ dataDir }) {
       try { process.kill(pid, 0); return true; } catch (err) { return err && err.code === 'EPERM'; }
     };
 
-    function isLockStale() {
-      const st = fs.statSync(lockPath);
-      const ageMs = Date.now() - st.mtimeMs;
-      let raw = '';
-      try { raw = fs.readFileSync(lockPath, 'utf8'); } catch { return false; }
+    function parseOwnerPid(raw) {
       const nl = raw.indexOf('\\n');
-      const firstLine = nl >= 0 ? raw.slice(0, nl).replace(/\\r$/, '') : '';
+      const firstLine = (nl >= 0 ? raw.slice(0, nl) : raw).replace(/\\r$/, '');
       const ownerPid = /^\\d+$/.test(firstLine) ? parseInt(firstLine, 10) : 0;
-      const hasValidPid = ownerPid > 0;
-      const ownerAlive = hasValidPid && isPidAlive(ownerPid);
-      if (hasValidPid && !ownerAlive && (ageMs > 250 || (raw.split('\\n').length >= 3 && ageMs < -1000))) return true;
-      if (!hasValidPid && (ageMs > 15000 || ageMs < -15000)) return true;
-      return !ownerAlive && ageMs > 120000;
+      return { ownerPid: ownerPid > 0 ? ownerPid : 0, complete: ownerPid > 0 && raw.split('\\n').length >= 3 };
     }
 
-    function tryCleanupStaleLock() {
+    function inspectLockSnapshot() {
+      let st;
+      try { st = fs.statSync(lockPath); } catch { return { stale: false }; }
+      const ageMs = Date.now() - st.mtimeMs;
+      let raw = '';
+      try { raw = fs.readFileSync(lockPath, 'utf8'); } catch { return { stale: false }; }
+      const parsed = parseOwnerPid(raw);
+      const hasValidPid = parsed.ownerPid > 0;
+      const ownerAlive = hasValidPid && isPidAlive(parsed.ownerPid);
+      let stale = false;
+      if (hasValidPid && !ownerAlive && (ageMs > 250 || (parsed.complete && ageMs < -1000))) stale = true;
+      else if (!hasValidPid && (ageMs > 15000 || ageMs < -15000)) stale = true;
+      else if (!ownerAlive && ageMs > 120000) stale = true;
+      return { stale, ino: st.ino, mtimeMs: st.mtimeMs, raw };
+    }
+
+    function tryReclaimStaleGcLock(gcPath) {
+      try {
+        const gcStat = fs.statSync(gcPath);
+        const gcAge = Date.now() - gcStat.mtimeMs;
+        let gcRaw = '';
+        let readOk = false;
+        try { gcRaw = fs.readFileSync(gcPath, 'utf8'); readOk = true; } catch {}
+        if (readOk) {
+          const gcPid = parseOwnerPid(gcRaw).ownerPid;
+          if ((!isPidAlive(gcPid) && gcAge > 5000) || gcAge > 30000 || gcAge < -5000) {
+            const reStat = fs.statSync(gcPath);
+            const reRaw = fs.readFileSync(gcPath, 'utf8');
+            if (reStat.ino === gcStat.ino && reRaw === gcRaw) fs.unlinkSync(gcPath);
+          }
+        } else if (gcAge > 30000 || gcAge < -5000) {
+          fs.unlinkSync(gcPath);
+        }
+      } catch {}
+    }
+
+    function tryCleanupStaleLock(expectedSnap) {
       const gcPath = lockPath + '.gc';
       const gcToken = process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
       let gcFd = null;
       try {
         gcFd = fs.openSync(gcPath, 'wx');
         try {
-          writeAllSync(gcFd, gcToken + '\\n');
+          writeAllSync(gcFd, process.pid + '\\n' + Date.now() + '\\n' + gcToken + '\\n');
         } catch {
           try { fs.closeSync(gcFd); } catch {}
           gcFd = null;
@@ -74,18 +102,20 @@ export function buildMainBridgeSnippet({ dataDir }) {
           return false;
         }
         try {
-          if (isLockStale()) {
-            fs.unlinkSync(lockPath);
-            return true;
+          const snap = inspectLockSnapshot();
+          if (snap.stale && (!expectedSnap || (snap.ino === expectedSnap.ino && snap.raw === expectedSnap.raw))) {
+            const verifyStat = fs.statSync(lockPath);
+            const verifyRaw = fs.readFileSync(lockPath, 'utf8');
+            if (verifyStat.ino === snap.ino && verifyRaw === snap.raw) {
+              fs.unlinkSync(lockPath);
+              return true;
+            }
           }
         } catch {}
         return false;
       } catch (err) {
         if (err && err.code === 'EEXIST') {
-          try {
-            const gcAge = Date.now() - fs.statSync(gcPath).mtimeMs;
-            if (gcAge > 5000 || gcAge < -5000) fs.unlinkSync(gcPath);
-          } catch {}
+          tryReclaimStaleGcLock(gcPath);
         }
         return false;
       } finally {
@@ -119,7 +149,8 @@ export function buildMainBridgeSnippet({ dataDir }) {
         } catch (err) {
           if (err && err.code === 'EEXIST') {
             try {
-              if (isLockStale() && tryCleanupStaleLock()) continue;
+              const snap = inspectLockSnapshot();
+              if (snap.stale && tryCleanupStaleLock(snap)) continue;
             } catch {}
             if (perfNow() > deadline) throw new Error('Library lock timed out');
             sleepSync(25);
@@ -162,6 +193,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
           hash: s.hash,
           animated: Boolean(s.animated),
           annotated: Boolean(s.annotated),
+          pendingTag: Boolean(s.pendingTag),
           pinned: Boolean(s.pinned),
           useCount: Number(s.useCount || 0),
         }));

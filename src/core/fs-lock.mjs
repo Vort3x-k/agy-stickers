@@ -63,14 +63,19 @@ function writeAllSync(fd, str) {
   }
 }
 
-function isLockStale(lockPath) {
-  const st = fs.statSync(lockPath);
+function inspectLockSnapshot(lockPath) {
+  let st;
+  try {
+    st = fs.statSync(lockPath);
+  } catch {
+    return { stale: false };
+  }
   const ageMs = Date.now() - st.mtimeMs;
   let raw;
   try {
     raw = fs.readFileSync(lockPath, 'utf8');
   } catch {
-    return false;
+    return { stale: false };
   }
   const parsed = parseLockOwner(raw);
   const hasValidPid = parsed.ownerPid > 0;
@@ -79,17 +84,44 @@ function isLockStale(lockPath) {
   const deadAged = ageMs > 250 || (parsed.complete && ageMs < -1000);
   const staleDeadLock = hasValidPid && !ownerAlive && deadAged;
   const staleCorruptLock = !hasValidPid && (ageMs > 15000 || ageMs < -15000);
-  return staleDeadLock || staleCorruptLock || (!ownerAlive && ageMs > 120000);
+  const stale = staleDeadLock || staleCorruptLock || (!ownerAlive && ageMs > 120000);
+  return { stale, ino: st.ino, mtimeMs: st.mtimeMs, raw };
 }
 
-function tryCleanupStaleLock(lockPath) {
+function tryReclaimStaleGcLock(gcPath) {
+  try {
+    const gcStat = fs.statSync(gcPath);
+    const gcAge = Date.now() - gcStat.mtimeMs;
+    let gcRaw = '';
+    let readOk = false;
+    try {
+      gcRaw = fs.readFileSync(gcPath, 'utf8');
+      readOk = true;
+    } catch {}
+    if (readOk) {
+      const parsed = parseLockOwner(gcRaw);
+      const gcPid = parsed.ownerPid;
+      if ((!isPidAlive(gcPid) && gcAge > 5000) || gcAge > 30000 || gcAge < -5000) {
+        const reStat = fs.statSync(gcPath);
+        const reRaw = fs.readFileSync(gcPath, 'utf8');
+        if (reStat.ino === gcStat.ino && reRaw === gcRaw) {
+          fs.unlinkSync(gcPath);
+        }
+      }
+    } else if (gcAge > 30000 || gcAge < -5000) {
+      fs.unlinkSync(gcPath);
+    }
+  } catch {}
+}
+
+function tryCleanupStaleLock(lockPath, expectedSnap = null) {
   const gcPath = `${lockPath}.gc`;
   let gcFd = null;
   const gcToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   try {
     gcFd = fs.openSync(gcPath, 'wx');
     try {
-      writeAllSync(gcFd, `${gcToken}\n`);
+      writeAllSync(gcFd, `${process.pid}\n${Date.now()}\n${gcToken}\n`);
     } catch {
       try { fs.closeSync(gcFd); } catch {}
       gcFd = null;
@@ -97,18 +129,23 @@ function tryCleanupStaleLock(lockPath) {
       return false;
     }
     try {
-      if (isLockStale(lockPath)) {
-        fs.unlinkSync(lockPath);
-        return true;
+      const snap = inspectLockSnapshot(lockPath);
+      if (
+        snap.stale &&
+        (!expectedSnap || (snap.ino === expectedSnap.ino && snap.raw === expectedSnap.raw))
+      ) {
+        const verifyStat = fs.statSync(lockPath);
+        const verifyRaw = fs.readFileSync(lockPath, 'utf8');
+        if (verifyStat.ino === snap.ino && verifyRaw === snap.raw) {
+          fs.unlinkSync(lockPath);
+          return true;
+        }
       }
     } catch {}
     return false;
   } catch (err) {
     if (err?.code === 'EEXIST') {
-      try {
-        const gcAge = Date.now() - fs.statSync(gcPath).mtimeMs;
-        if (gcAge > 5000 || gcAge < -5000) fs.unlinkSync(gcPath);
-      } catch {}
+      tryReclaimStaleGcLock(gcPath);
     }
     return false;
   } finally {
@@ -143,7 +180,8 @@ export function withFileLockSync(lockPath, fn, { timeoutMs = 8000, retryMs = 25 
     } catch (err) {
       if (err?.code !== 'EEXIST') throw err;
       try {
-        if (isLockStale(lockPath) && tryCleanupStaleLock(lockPath)) continue;
+        const snap = inspectLockSnapshot(lockPath);
+        if (snap.stale && tryCleanupStaleLock(lockPath, snap)) continue;
       } catch {}
       if (performance.now() > deadline) {
         const errTimeout = new Error('Library lock timed out; please retry');

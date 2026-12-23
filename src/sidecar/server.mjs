@@ -161,6 +161,7 @@ export class SidecarController {
         hash: s.hash,
         animated: Boolean(s.animated),
         annotated: Boolean(s.annotated),
+        pendingTag: Boolean(s.pendingTag),
         pinned: Boolean(s.pinned),
         useCount: Number(s.useCount || 0),
       }));
@@ -336,7 +337,7 @@ export class SidecarController {
       try {
         gcFd = fs.openSync(gcPath, 'wx');
         try {
-          writeAllSync(gcFd, `${gcToken}\n`);
+          writeAllSync(gcFd, `${process.pid}\n${Date.now()}\n${gcToken}\n`);
         } catch {
           try { fs.closeSync(gcFd); } catch {}
           gcFd = null;
@@ -357,8 +358,28 @@ export class SidecarController {
       } catch (gcErr) {
         if (gcErr?.code === 'EEXIST') {
           try {
-            const gcAge = Date.now() - fs.statSync(gcPath).mtimeMs;
-            if (gcAge > 5000 || gcAge < -5000) fs.unlinkSync(gcPath);
+            const gcStat = fs.statSync(gcPath);
+            const gcAge = Date.now() - gcStat.mtimeMs;
+            let gcRaw = '';
+            let readOk = false;
+            try {
+              gcRaw = fs.readFileSync(gcPath, 'utf8');
+              readOk = true;
+            } catch {}
+            if (readOk) {
+              const nl = gcRaw.indexOf('\n');
+              const firstLine = (nl >= 0 ? gcRaw.slice(0, nl) : gcRaw).replace(/\r$/, '');
+              const gcPid = /^\d+$/.test(firstLine) ? Number.parseInt(firstLine, 10) : 0;
+              if ((!isPidAlive(gcPid) && gcAge > 5000) || gcAge > 30000 || gcAge < -5000) {
+                const reStat = fs.statSync(gcPath);
+                const reRaw = fs.readFileSync(gcPath, 'utf8');
+                if (reStat.ino === gcStat.ino && reRaw === gcRaw) {
+                  fs.unlinkSync(gcPath);
+                }
+              }
+            } else if (gcAge > 30000 || gcAge < -5000) {
+              fs.unlinkSync(gcPath);
+            }
           } catch {}
           if (attempt < maxRetries) {
             sleepSync(retryMs);
@@ -434,10 +455,18 @@ export class SidecarController {
   _releaseLease() {
     this._withLeaseGcLock(
       () => {
-        const cur = this._readLeaseStrict();
-        if (cur.status === 'ok' && cur.lease.instanceId === this.instanceId) {
-          try { fs.unlinkSync(this.leasePath); } catch {}
-        }
+        try {
+          const st1 = fs.statSync(this.leasePath);
+          const raw1 = fs.readFileSync(this.leasePath, 'utf8');
+          const parsed = JSON.parse(raw1);
+          if (parsed && typeof parsed === 'object' && parsed.instanceId === this.instanceId) {
+            const st2 = fs.statSync(this.leasePath);
+            const raw2 = fs.readFileSync(this.leasePath, 'utf8');
+            if (st2.ino === st1.ino && raw2 === raw1) {
+              fs.unlinkSync(this.leasePath);
+            }
+          }
+        } catch {}
       },
       { maxRetries: 3, retryMs: 20 },
     );

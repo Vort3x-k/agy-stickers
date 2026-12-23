@@ -293,14 +293,17 @@ function installPlugin(targetDir, { lang, dataDir } = {}) {
       if (fs.existsSync(dst)) fs.rmSync(dst, { recursive: true, force: true });
       copyRecursiveSync(src, dst);
     }
+  }
 
+  if (!isGitCheckout) {
     // Install clean, image-free Antigravity-native plugin Overview README (avoids blocked remote shields.io cards)
     const effectiveLang = detectSystemLang(lang);
     const overviewSrc = path.join(srcRoot, 'assets', effectiveLang === 'zh' ? 'overview.zh-CN.md' : 'overview.en.md');
     const fallbackReadme = path.join(srcRoot, effectiveLang === 'zh' ? 'README.zh-CN.md' : 'README.md');
     const chosenReadme = fs.existsSync(overviewSrc) ? overviewSrc : fallbackReadme;
-    if (fs.existsSync(chosenReadme)) {
-      fs.copyFileSync(chosenReadme, path.join(dest, 'README.md'));
+    const destReadme = path.join(dest, 'README.md');
+    if (fs.existsSync(chosenReadme) && !samePath(chosenReadme, destReadme)) {
+      fs.copyFileSync(chosenReadme, destReadme);
     }
     for (const staleReadme of ['README.en.md', 'README.zh-CN.md']) {
       const p = path.join(dest, staleReadme);
@@ -324,6 +327,11 @@ function installPlugin(targetDir, { lang, dataDir } = {}) {
         } else {
           meta.displayName = 'AGY Stickers';
           meta.description = 'Local-first personal meme & GIF chat MCP App for Google Antigravity: zero-token silent AI meme replies, Studio sidebar with folder drag-drop, sheet splitter, marquee select, 16-in-1 no-key vision tagging, and optional Alt+E / semantic suggest.';
+          meta.suggestedPrompts = [
+            'Open the AGY Stickers studio',
+            'Import my local meme folder into agy-stickers and batch-tag it',
+            'Find a confused or shocked reaction meme',
+          ];
         }
         fs.writeFileSync(installedManifest, JSON.stringify(meta, null, 2) + '\n', 'utf8');
       }

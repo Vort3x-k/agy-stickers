@@ -34,10 +34,14 @@ let diceSeq = 0;
 let diceTimer = null;
 let ctxDeleteTimer = null;
 const deletingIds = new Set();
+const manualVisitedIds = new Set();
 let drawerBusy = false;
+let bulkDeleteBusy = false;
 let suppressCtxScrollCloseUntil = 0;
 let suppressNextClickUntil = 0;
 let ctxAnchorCoords = { x: 8, y: 8 };
+let ctxBulkAnchorId = null;
+let ctxBulkLastCount = 0;
 
 async function callTool(name, args = {}, opts) {
   const res = await app.callServerTool({ name, arguments: args }, opts);
@@ -53,8 +57,9 @@ function closeMenus() {
   closeContextCard();
 }
 
-let refreshInFlight = false;
+let refreshInFlight = null;
 let refreshQueued = false;
+let queuedRefreshWaiters = [];
 let lastSyncSig = '';
 let pendingSyncTimer = null;
 
@@ -70,42 +75,89 @@ function schedulePendingLiveSync() {
   }, 3500);
 }
 
-async function refreshLibrary({ silent = false } = {}) {
+async function executeRefreshOnce({ silent = false } = {}) {
+  const sc = await callTool('ui_list');
+  if (!sc) return false;
+  const nextSig = `${sc.updatedAt || ''}|${(sc.stickers || []).length}|${sc.stats?.pendingTag || 0}|${sc.stats?.annotated || 0}|${sc.prefs?.lang || ''}|${sc.prefs?.aiCooldownLevel || ''}|${sc.usageSummary?.coolingCount || 0}|${sc.usageSummary?.mutedCount || 0}|${sc.usageSummary?.globalTau || 0}|${sc.usageSummary?.coolingSig || ''}`;
+  if (silent && nextSig === lastSyncSig) return false;
+  lastSyncSig = nextSig;
+  state.stickers = sc.stickers || [];
+  state.stats = sc.stats || state.stats;
+  if (sc.usageSummary) state.usageSummary = { ...state.usageSummary, ...sc.usageSummary };
+  state.categories = sc.categories || [];
+  if (sc.systemLang) state.systemLang = sc.systemLang;
+  if (Array.isArray(sc.categoryMap)) {
+    for (const c of sc.categoryMap) if (c?.key && c?.en) state.categoryLabels[c.key] = c.en;
+  }
+  if (sc.byokEnv) state.byokEnv = { ...state.byokEnv, ...sc.byokEnv };
+  if (sc.prefs) {
+    state.prefs = { ...state.prefs, ...sc.prefs };
+    applyPrefsToDom();
+  }
+  if (state.tab === 'pending' && !(state.stats.pendingTag > 0)) state.tab = 'all';
+  renderAll();
+  schedulePendingLiveSync();
+  return true;
+}
+
+function refreshLibrary({ silent = false } = {}) {
   if (refreshInFlight) {
-    if (!silent) refreshQueued = true;
-    return false;
+    if (silent) return refreshInFlight.catch(() => false);
+    refreshQueued = true;
+    return new Promise((resolve, reject) => {
+      queuedRefreshWaiters.push({ resolve, reject });
+    });
   }
-  refreshInFlight = true;
-  try {
-    const sc = await callTool('ui_list');
-    if (!sc) return false;
-    const nextSig = `${sc.updatedAt || ''}|${(sc.stickers || []).length}|${sc.stats?.pendingTag || 0}|${sc.stats?.annotated || 0}|${sc.prefs?.lang || ''}|${sc.prefs?.aiCooldownLevel || ''}|${sc.usageSummary?.coolingCount || 0}|${sc.usageSummary?.mutedCount || 0}|${sc.usageSummary?.globalTau || 0}|${sc.usageSummary?.coolingSig || ''}`;
-    if (silent && nextSig === lastSyncSig) return false;
-    lastSyncSig = nextSig;
-    state.stickers = sc.stickers || [];
-    state.stats = sc.stats || state.stats;
-    if (sc.usageSummary) state.usageSummary = { ...state.usageSummary, ...sc.usageSummary };
-    state.categories = sc.categories || [];
-    if (sc.systemLang) state.systemLang = sc.systemLang;
-    if (Array.isArray(sc.categoryMap)) {
-      for (const c of sc.categoryMap) if (c?.key && c?.en) state.categoryLabels[c.key] = c.en;
+
+  const runLoop = async (firstSilent) => {
+    let curSilent = firstSilent;
+    let curWaiters = [];
+    let firstResult = false;
+    let firstError = null;
+    let isFirst = true;
+
+    try {
+      while (true) {
+        let res = false;
+        let err = null;
+        try {
+          res = await executeRefreshOnce({ silent: curSilent });
+        } catch (e) {
+          err = e;
+        }
+        if (isFirst) {
+          firstResult = res;
+          firstError = err;
+          isFirst = false;
+        } else {
+          for (const w of curWaiters) {
+            if (err) w.reject(err);
+            else w.resolve(res);
+          }
+        }
+        if (refreshQueued) {
+          refreshQueued = false;
+          curSilent = false;
+          curWaiters = queuedRefreshWaiters;
+          queuedRefreshWaiters = [];
+          continue;
+        }
+        break;
+      }
+    } finally {
+      refreshInFlight = null;
+      if (queuedRefreshWaiters.length > 0) {
+        const leftover = queuedRefreshWaiters;
+        queuedRefreshWaiters = [];
+        for (const w of leftover) w.resolve(false);
+      }
     }
-    if (sc.byokEnv) state.byokEnv = { ...state.byokEnv, ...sc.byokEnv };
-    if (sc.prefs) {
-      state.prefs = { ...state.prefs, ...sc.prefs };
-      applyPrefsToDom();
-    }
-    if (state.tab === 'pending' && !(state.stats.pendingTag > 0)) state.tab = 'all';
-    renderAll();
-    schedulePendingLiveSync();
-    return true;
-  } finally {
-    refreshInFlight = false;
-    if (refreshQueued) {
-      refreshQueued = false;
-      refreshLibrary({ silent: false }).catch(() => {});
-    }
-  }
+    if (firstError) throw firstError;
+    return firstResult;
+  };
+
+  refreshInFlight = runLoop(silent);
+  return refreshInFlight;
 }
 
 const byokDrawer = createByokDrawer({ callTool, refreshLibrary, closeMenus });
@@ -184,7 +236,14 @@ function applyStaticLocaleText() {
     }
   }
   if (splitModal.isOpen()) splitModal.renderModal();
-  if (state.ctxStickerId) {
+  if (state.ctxStickerId === '__bulk__') {
+    if (state.selectedIds.size < 2) {
+      closeContextCard();
+    } else {
+      renderBulkContextCardContent();
+      clampContextCardPosition(ctxAnchorCoords.x, ctxAnchorCoords.y);
+    }
+  } else if (state.ctxStickerId) {
     const curCtx = state.stickers.find((x) => x.id === state.ctxStickerId);
     if (curCtx) {
       renderContextCardContent(curCtx);
@@ -480,14 +539,14 @@ function renderBulkBar(visibleItems = state.renderedItems) {
   const delBtn = $('btnBulkDelete');
   const armDel = state.bulkConfirm === 'selected' && selCount > 0;
   delBtn.classList.toggle('hidden', selCount === 0 && state.clearAllPrompt);
-  delBtn.disabled = selCount === 0;
+  delBtn.disabled = bulkDeleteBusy || selCount === 0;
   delBtn.classList.toggle('armed', armDel);
   delBtn.textContent = armDel ? L.btnBulkDeleteConfirm(selCount) : L.btnBulkDelete(selCount);
 
   const clrBtn = $('btnBulkClearAll');
   const armClr = state.bulkConfirm === 'clear';
   clrBtn.classList.toggle('hidden', !state.clearAllPrompt);
-  clrBtn.disabled = state.stickers.length === 0;
+  clrBtn.disabled = bulkDeleteBusy || state.stickers.length === 0;
   clrBtn.classList.toggle('armed', armClr);
   clrBtn.textContent = armClr ? L.btnBulkClearAllConfirm(state.stickers.length) : L.btnBulkClearAll;
 
@@ -573,6 +632,8 @@ function closeContextCard() {
   }
   state.ctxStickerId = null;
   state.ctxDeleteArmed = false;
+  ctxBulkAnchorId = null;
+  ctxBulkLastCount = 0;
   clearTimeout(ctxDeleteTimer);
   ctxDeleteTimer = null;
   syncCtxHighlight();
@@ -800,6 +861,8 @@ function openContextCard(s, clientX, clientY) {
   $('packPopover').classList.add('hidden');
   state.ctxStickerId = latest.id;
   state.ctxDeleteArmed = false;
+  ctxBulkAnchorId = null;
+  ctxBulkLastCount = 0;
   clearTimeout(ctxDeleteTimer);
   ctxDeleteTimer = null;
   ctxAnchorCoords = { x: clientX || 0, y: clientY || 0 };
@@ -815,19 +878,22 @@ function openContextCard(s, clientX, clientY) {
   syncCtxHighlight();
 }
 
-function openBulkContextCard(anchorSticker, clientX, clientY) {
+function renderBulkContextCardContent() {
+  const pop = $('ctxCard');
+  if (!pop) return;
   const L = t();
   const selCount = state.selectedIds.size;
-  if (selCount < 2) return openContextCard(anchorSticker, clientX, clientY);
-  $('themePopover').classList.add('hidden');
-  $('packPopover').classList.add('hidden');
-  state.ctxStickerId = '__bulk__';
-  state.ctxDeleteArmed = false;
-  clearTimeout(ctxDeleteTimer);
-  ctxDeleteTimer = null;
-  ctxAnchorCoords = { x: clientX || 0, y: clientY || 0 };
-
-  const pop = $('ctxCard');
+  if (selCount < 2) {
+    closeContextCard();
+    return;
+  }
+  if (ctxBulkLastCount !== selCount) {
+    ctxBulkLastCount = selCount;
+    state.ctxDeleteArmed = false;
+    clearTimeout(ctxDeleteTimer);
+    ctxDeleteTimer = null;
+  }
+  const anchorSticker = ctxBulkAnchorId ? state.stickers.find((x) => x.id === ctxBulkAnchorId) || null : null;
   pop.innerHTML = '';
 
   const closeBtn = el('button', {
@@ -851,20 +917,27 @@ function openBulkContextCard(anchorSticker, clientX, clientY) {
 
   const actions = el('div', { className: 'ctx-actions' });
   const delBtn = el('button', {
-    className: 'ctx-act-btn danger-solid',
+    className: `ctx-act-btn danger-solid${state.ctxDeleteArmed ? ' armed' : ''}`,
     type: 'button',
-    textContent: L.btnBulkDelete(selCount),
+    dataset: { ctxAction: 'bulk-delete' },
+    disabled: bulkDeleteBusy,
+    textContent: state.ctxDeleteArmed ? L.btnBulkDeleteConfirm(selCount) : L.btnBulkDelete(selCount),
     onclick: async () => {
+      if (bulkDeleteBusy) return;
       if (!state.ctxDeleteArmed) {
         state.ctxDeleteArmed = true;
+        ctxBulkLastCount = state.selectedIds.size;
         delBtn.classList.add('armed');
-        delBtn.textContent = L.btnBulkDeleteConfirm(state.selectedIds.size);
+        delBtn.textContent = t().btnBulkDeleteConfirm(state.selectedIds.size);
         clearTimeout(ctxDeleteTimer);
         ctxDeleteTimer = setTimeout(() => {
           if (state.ctxStickerId !== '__bulk__') return;
           state.ctxDeleteArmed = false;
-          delBtn.classList.remove('armed');
-          delBtn.textContent = t().btnBulkDelete(state.selectedIds.size);
+          const liveBtn = $('ctxCard')?.querySelector('[data-ctx-action="bulk-delete"]');
+          if (liveBtn) {
+            liveBtn.classList.remove('armed');
+            liveBtn.textContent = t().btnBulkDelete(state.selectedIds.size);
+          }
         }, 5000);
         return;
       }
@@ -897,6 +970,23 @@ function openBulkContextCard(anchorSticker, clientX, clientY) {
     );
   }
   pop.append(head, actions);
+}
+
+function openBulkContextCard(anchorSticker, clientX, clientY) {
+  const selCount = state.selectedIds.size;
+  if (selCount < 2) return openContextCard(anchorSticker, clientX, clientY);
+  $('themePopover').classList.add('hidden');
+  $('packPopover').classList.add('hidden');
+  state.ctxStickerId = '__bulk__';
+  state.ctxDeleteArmed = false;
+  clearTimeout(ctxDeleteTimer);
+  ctxDeleteTimer = null;
+  ctxAnchorCoords = { x: clientX || 0, y: clientY || 0 };
+  ctxBulkAnchorId = anchorSticker?.id || null;
+  ctxBulkLastCount = selCount;
+
+  const pop = $('ctxCard');
+  renderBulkContextCardContent();
   pop.style.left = '8px';
   pop.style.top = '8px';
   pop.classList.remove('hidden');
@@ -911,7 +1001,12 @@ function renderAll() {
   for (const id of Array.from(state.selectedIds)) if (!validIds.has(id)) state.selectedIds.delete(id);
   if (state.stickers.length === 0 && (state.selectedIds.size > 0 || state.clearAllPrompt)) clearSelection({ syncDom: false });
   if (state.ctxStickerId === '__bulk__') {
-    if (state.selectedIds.size < 2) closeContextCard();
+    if (state.selectedIds.size < 2) {
+      closeContextCard();
+    } else {
+      renderBulkContextCardContent();
+      clampContextCardPosition(ctxAnchorCoords.x, ctxAnchorCoords.y);
+    }
   } else if (state.ctxStickerId) {
     const liveCtx = state.stickers.find((x) => x.id === state.ctxStickerId);
     if (!liveCtx) {
@@ -1207,6 +1302,7 @@ function closeDrawer({ force = false } = {}) {
   state.editingId = null;
   state.editingOrigPolicy = 'normal';
   state.manualQueueMode = false;
+  manualVisitedIds.clear();
   setDrawerOpen('drawer', false);
 }
 
@@ -1232,27 +1328,32 @@ async function saveDrawer(goNext = false) {
   const policyChanged = nextPolicy !== origPolicy;
   setDrawerBusy(true);
   try {
-    const payload =
-      policyChanged && !metaChanged
-        ? { id: curId, ai_policy: nextPolicy }
-        : {
-            id: curId,
-            new_name: nextName,
-            category: nextCat,
-            keywords: nextKw,
-            lore: nextLore,
-            ...(policyChanged ? { ai_policy: nextPolicy } : {}),
-          };
-    await callTool('ui_update', payload);
-    showToast(L.toastSaved);
-    await refreshLibrary();
+    if (metaChanged || policyChanged) {
+      const payload =
+        policyChanged && !metaChanged
+          ? { id: curId, ai_policy: nextPolicy }
+          : {
+              id: curId,
+              new_name: nextName,
+              category: nextCat,
+              keywords: nextKw,
+              lore: nextLore,
+              ...(policyChanged ? { ai_policy: nextPolicy } : {}),
+            };
+      await callTool('ui_update', payload);
+      showToast(L.toastSaved);
+      await refreshLibrary();
+    }
     setDrawerBusy(false);
     if (goNext) {
       if (state.manualQueueMode) {
-        const nextPending = state.stickers.find((s) => s.pendingTag && s.id !== curId);
+        manualVisitedIds.add(curId);
+        const nextPending = state.stickers.find((s) => s.pendingTag && s.id !== curId && !manualVisitedIds.has(s.id));
         if (nextPending) return openDrawer(nextPending.id);
+        const anyPendingLeft = state.stickers.some((s) => s.pendingTag);
         closeDrawer({ force: true });
-        return void showToast(L.toastManualEmpty);
+        if (!anyPendingLeft) showToast(L.toastManualEmpty);
+        return;
       }
       if (fallbackNext) return openDrawer(fallbackNext.id);
     }
@@ -1275,6 +1376,7 @@ async function loadDemoPack() {
 }
 
 async function runBulkDelete(clearAll) {
+  if (bulkDeleteBusy) return;
   const ids = Array.from(state.selectedIds);
   if (!clearAll && ids.length === 0) return;
   if (clearAll && state.stickers.length === 0) return;
@@ -1284,6 +1386,11 @@ async function runBulkDelete(clearAll) {
     return renderBulkBar(state.renderedItems);
   }
   clearBulkConfirm();
+  bulkDeleteBusy = true;
+  const delBtn = $('btnBulkDelete');
+  const clrBtn = $('btnBulkClearAll');
+  if (delBtn) delBtn.disabled = true;
+  if (clrBtn) clrBtn.disabled = true;
   const L = t();
   try {
     const sc = await callTool('ui_delete_batch', clearAll ? { clearAll: true } : { ids });
@@ -1304,6 +1411,9 @@ async function runBulkDelete(clearAll) {
     showToast(clearAll ? L.toastClearedAll(count) : L.toastBulkDeleted(count), clearAll ? 3200 : 2600);
   } catch (err) {
     showToast(L.toastDeleteFail(err.message), 3200);
+  } finally {
+    bulkDeleteBusy = false;
+    renderBulkBar(state.renderedItems);
   }
 }
 
@@ -1422,16 +1532,19 @@ function bindEvents() {
     if (state.editingId && !drawerBusy) splitModal.openForExistingSticker(state.editingId);
   };
   $('fileInput').onchange = $('folderInput').onchange = (e) => {
-    dropUploader.uploadImageFiles(e.target.files);
+    const snapshot = Array.from(e.target.files || []);
     e.target.value = '';
+    if (snapshot.length > 0) dropUploader.uploadImageFiles(snapshot);
   };
   $('zipInput').onchange = (e) => {
-    dropUploader.uploadZipFile(e.target.files?.[0]);
+    const file = e.target.files?.[0];
     e.target.value = '';
+    if (file) dropUploader.uploadZipFile(file);
   };
   $('splitInput').onchange = (e) => {
-    splitModal.openForLocalFile(e.target.files?.[0]);
+    const file = e.target.files?.[0];
     e.target.value = '';
+    if (file) splitModal.openForLocalFile(file);
   };
   splitModal.bindSplitEvents();
 
@@ -1472,6 +1585,7 @@ function bindEvents() {
     state.query = '';
     $('searchInput').value = '';
     state.manualQueueMode = true;
+    manualVisitedIds.clear();
     renderAll();
     openDrawer(firstPending.id);
   };
@@ -1530,11 +1644,31 @@ function bindEvents() {
       if (!e.target?.closest?.('input, textarea')) e.preventDefault();
     });
 
+    const getWrapViewport = (wRect) => {
+      const viewW = wrap.clientWidth > 0 ? wrap.clientWidth : Math.max(0, wRect.width || 0);
+      const viewH = wrap.clientHeight > 0 ? wrap.clientHeight : Math.max(0, wRect.height || 0);
+      return {
+        visL: wRect.left,
+        visR: wRect.left + viewW,
+        visT: wRect.top,
+        visB: wRect.top + viewH,
+        viewW,
+        viewH,
+      };
+    };
+
     const updateMarquee = () => {
       if (!mDrag || !mDrag.active) return;
       const wRect = wrap.getBoundingClientRect();
-      const curX = Math.max(0, Math.min(wrap.scrollWidth, mDrag.lastClientX - wRect.left + wrap.scrollLeft));
-      const curY = Math.max(0, Math.min(wrap.scrollHeight, mDrag.lastClientY - wRect.top + wrap.scrollTop));
+      const { visL, visR, visT, visB } = getWrapViewport(wRect);
+      mDrag.minScrollLeft = Math.min(mDrag.minScrollLeft, wrap.scrollLeft);
+      mDrag.maxScrollLeft = Math.max(mDrag.maxScrollLeft, wrap.scrollLeft);
+      mDrag.minScrollTop = Math.min(mDrag.minScrollTop, wrap.scrollTop);
+      mDrag.maxScrollTop = Math.max(mDrag.maxScrollTop, wrap.scrollTop);
+      const clampedCurX = Math.max(visL, Math.min(visR, mDrag.lastClientX));
+      const clampedCurY = Math.max(visT, Math.min(visB, mDrag.lastClientY));
+      const curX = Math.max(0, Math.min(wrap.scrollWidth, clampedCurX - visL + wrap.scrollLeft));
+      const curY = Math.max(0, Math.min(wrap.scrollHeight, clampedCurY - visT + wrap.scrollTop));
       const left = Math.min(mDrag.startX, curX);
       const top = Math.min(mDrag.startY, curY);
       const width = Math.abs(curX - mDrag.startX);
@@ -1544,18 +1678,32 @@ function bindEvents() {
       box.style.width = `${width}px`;
       box.style.height = `${height}px`;
 
-      const selL = wRect.left + left - wrap.scrollLeft;
+      const selL = visL + left - wrap.scrollLeft;
       const selR = selL + width;
-      const selT = wRect.top + top - wrap.scrollTop;
+      const selT = visT + top - wrap.scrollTop;
       const selB = selT + height;
 
+      const effVisL = visL - (wrap.scrollLeft - mDrag.minScrollLeft);
+      const effVisR = visR + (mDrag.maxScrollLeft - wrap.scrollLeft);
+      const effVisT = visT - (wrap.scrollTop - mDrag.minScrollTop);
+      const effVisB = visB + (mDrag.maxScrollTop - wrap.scrollTop);
+
       const nextSet = new Set(mDrag.baseSelected);
-      for (const card of $('grid').children) {
-        const id = card.dataset?.id;
-        if (!id) continue;
-        const r = card.getBoundingClientRect();
-        if (r.right >= selL && r.left <= selR && r.bottom >= selT && r.top <= selB) {
-          nextSet.add(id);
+      if (mDrag.enteredWrap) {
+        for (const card of $('grid').children) {
+          const id = card.dataset?.id;
+          if (!id) continue;
+          const r = card.getBoundingClientRect();
+          const cL = Math.max(r.left, effVisL);
+          const cR = Math.min(r.right, effVisR);
+          const cT = Math.max(r.top, effVisT);
+          const cB = Math.min(r.bottom, effVisB);
+          if (cR <= cL || cB <= cT) continue;
+          const hitX = selR > selL ? cR > selL && cL < selR : cR >= selL && cL <= selR;
+          const hitY = selB > selT ? cB > selT && cT < selB : cB >= selT && cT <= selB;
+          if (hitX && hitY) {
+            nextSet.add(id);
+          }
         }
       }
       state.selectedIds = nextSet;
@@ -1568,10 +1716,16 @@ function bindEvents() {
       autoScrollRaf = 0;
       if (!mDrag || !mDrag.active) return;
       const wRect = wrap.getBoundingClientRect();
+      const { visT, visB } = getWrapViewport(wRect);
       const edge = 36;
       let delta = 0;
-      if (mDrag.lastClientY < wRect.top + edge) delta = -Math.ceil(((wRect.top + edge - mDrag.lastClientY) / edge) * 14);
-      else if (mDrag.lastClientY > wRect.bottom - edge) delta = Math.ceil(((mDrag.lastClientY - (wRect.bottom - edge)) / edge) * 14);
+      if (mDrag.lastClientY < visT + edge) {
+        if (mDrag.enteredWrap) {
+          delta = -Math.ceil(((visT + edge - mDrag.lastClientY) / edge) * 14);
+        }
+      } else if (mDrag.lastClientY > visB - edge) {
+        delta = Math.ceil(((mDrag.lastClientY - (visB - edge)) / edge) * 14);
+      }
       if (delta !== 0) {
         const prev = wrap.scrollTop;
         wrap.scrollTop = prev + delta;
@@ -1584,6 +1738,10 @@ function bindEvents() {
       if (!mDrag) return;
       mDrag.lastClientX = e.clientX;
       mDrag.lastClientY = e.clientY;
+      if (!mDrag.enteredWrap) {
+        const wRect = wrap.getBoundingClientRect();
+        if (e.clientY >= wRect.top) mDrag.enteredWrap = true;
+      }
       if (!mDrag.active) {
         if (Math.hypot(e.clientX - mDrag.startClientX, e.clientY - mDrag.startClientY) < 6) return;
         mDrag.active = true;
@@ -1622,6 +1780,7 @@ function bindEvents() {
     // OR from blank whitespace in .filters / .toolbar above the first row of stickers!
     document.addEventListener('mousedown', (e) => {
       if (e.button !== 0 || anyModalOpen()) return;
+      if (!$('themePopover').classList.contains('hidden') || !$('packPopover').classList.contains('hidden')) return;
       if (
         e.target.closest?.(
           'button, input, select, textarea, a, label, .menu-popover, .topbar, .tag-banner, .pinned-shelf, .empty-state, #ctxCard, #bulkBar',
@@ -1635,8 +1794,9 @@ function bindEvents() {
       if (state.renderedItems.length === 0) return;
 
       const wRect = wrap.getBoundingClientRect();
+      const { visL, visR, visT, visB } = getWrapViewport(wRect);
       // Ignore native vertical scrollbar strip on the right edge of #gridWrap
-      if (inWrap && e.clientX >= wRect.left + wrap.clientWidth) return;
+      if (inWrap && e.clientX >= visR) return;
 
       // Prevent browser text-selection highlight & native image drag while keeping click/dblclick 100% intact
       e.preventDefault();
@@ -1645,11 +1805,14 @@ function bindEvents() {
       if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) ae.blur?.();
 
       const additive = e.ctrlKey || e.metaKey || e.shiftKey;
-      const startX = Math.max(0, Math.min(wrap.scrollWidth, e.clientX - wRect.left + wrap.scrollLeft));
-      const startY = Math.max(0, Math.min(wrap.scrollHeight, e.clientY - wRect.top + wrap.scrollTop));
+      const clampedStartX = Math.max(visL, Math.min(visR, e.clientX));
+      const clampedStartY = Math.max(visT, Math.min(visB, e.clientY));
+      const startX = Math.max(0, Math.min(wrap.scrollWidth, clampedStartX - visL + wrap.scrollLeft));
+      const startY = Math.max(0, Math.min(wrap.scrollHeight, clampedStartY - visT + wrap.scrollTop));
       mDrag = {
         active: false,
         additive,
+        enteredWrap: inWrap,
         startedOnEmptySpace: !e.target.closest?.('.card'),
         startClientX: e.clientX,
         startClientY: e.clientY,
@@ -1657,6 +1820,10 @@ function bindEvents() {
         lastClientY: e.clientY,
         startX,
         startY,
+        minScrollLeft: wrap.scrollLeft,
+        maxScrollLeft: wrap.scrollLeft,
+        minScrollTop: wrap.scrollTop,
+        maxScrollTop: wrap.scrollTop,
         baseSelected: additive ? new Set(state.selectedIds) : new Set(),
       };
       window.addEventListener('mousemove', onMove);
@@ -1796,12 +1963,21 @@ function bindEvents() {
     if (
       state.selectedIds.size > 0 &&
       e.key === 'Delete' &&
+      !e.repeat &&
+      !e.isComposing &&
+      e.keyCode !== 229 &&
+      !bulkDeleteBusy &&
       !e.ctrlKey &&
       !e.metaKey &&
       !e.altKey &&
-      !e.target?.closest?.('input, textarea, select')
+      $('themePopover').classList.contains('hidden') &&
+      $('packPopover').classList.contains('hidden') &&
+      (!state.ctxStickerId || state.ctxStickerId === '__bulk__') &&
+      !e.target?.isContentEditable &&
+      !e.target?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
     ) {
       e.preventDefault();
+      if (state.ctxStickerId === '__bulk__') closeContextCard();
       runBulkDelete(false);
     }
   });

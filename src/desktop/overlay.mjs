@@ -485,6 +485,20 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       try { document.execCommand('insertText', false, text); } catch {}
     }
 
+    function countBackwardSelectionUnits(triggerStr, fallbackLen) {
+      if (typeof triggerStr === 'string' && triggerStr.length > 0) {
+        try {
+          if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+            let count = 0;
+            for (const _ of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(triggerStr)) count++;
+            return count;
+          }
+        } catch {}
+        return Array.from(triggerStr).length;
+      }
+      return Math.max(0, Number(fallbackLen) || 0);
+    }
+
     function applySuggestedSticker(sticker, { replacePhrase = false } = {}) {
       const editor = findComposerEditor(suggestEditor);
       const token = ':' + sticker.name + ':';
@@ -498,7 +512,12 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         try {
           const sel = window.getSelection();
           if (sel && sel.rangeCount > 0 && typeof sel.modify === 'function') {
-            for (let i = 0; i < curResult.replaceLen; i++) sel.modify('extend', 'backward', 'character');
+            const targetText =
+              typeof curResult.trigger === 'string' && curResult.trigger.length > 0
+                ? curResult.trigger
+                : String(readEditorText(editor) || '').slice(-curResult.replaceLen);
+            const steps = countBackwardSelectionUnits(targetText, curResult.replaceLen);
+            for (let i = 0; i < steps; i++) sel.modify('extend', 'backward', 'character');
           }
         } catch {}
       } else if (replacePhrase && curResult && curResult.replaceLen > 0) {
@@ -994,26 +1013,29 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
 
     function findCodeSpanRanges(text) {
       const ranges = [];
-      if (!text || text.indexOf(BACKTICK_CH) === -1) return ranges;
+      if (!text || (text.indexOf(BACKTICK_CH) === -1 && text.indexOf('~') === -1)) return ranges;
       const n = text.length;
       let i = 0;
       while (i < n) {
-        // CommonMark fenced code block at line start (0-3 leading spaces + >=3 backticks; info string may not contain backticks; unclosed consumes to end)
+        // CommonMark fenced code block at line start (0-3 leading spaces + >=3 backticks or tildes; backtick info string may not contain backticks; unclosed consumes to end)
         const atLineStart = i === 0 || text.charCodeAt(i - 1) === 10;
         if (atLineStart) {
           let sp = i;
           while (sp < n && sp - i < 3 && text.charCodeAt(sp) === 32) sp++;
-          if (sp < n && text.charCodeAt(sp) === 96) {
+          const fenceCh = sp < n ? text.charCodeAt(sp) : -1;
+          if (fenceCh === 96 || fenceCh === 126) {
             let fTicks = 0;
-            while (sp + fTicks < n && text.charCodeAt(sp + fTicks) === 96) fTicks++;
+            while (sp + fTicks < n && text.charCodeAt(sp + fTicks) === fenceCh) fTicks++;
             if (fTicks >= 3) {
               const firstNl = text.indexOf('\\n', sp + fTicks);
               const infoEnd = firstNl === -1 ? n : firstNl;
               let validFenceOpen = true;
-              for (let k = sp + fTicks; k < infoEnd; k++) {
-                if (text.charCodeAt(k) === 96) {
-                  validFenceOpen = false;
-                  break;
+              if (fenceCh === 96) {
+                for (let k = sp + fTicks; k < infoEnd; k++) {
+                  if (text.charCodeAt(k) === 96) {
+                    validFenceOpen = false;
+                    break;
+                  }
                 }
               }
               if (validFenceOpen) {
@@ -1025,7 +1047,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
                   let cs = pos;
                   while (cs < endLine && cs - pos < 3 && text.charCodeAt(cs) === 32) cs++;
                   let ct = 0;
-                  while (cs + ct < endLine && text.charCodeAt(cs + ct) === 96) ct++;
+                  while (cs + ct < endLine && text.charCodeAt(cs + ct) === fenceCh) ct++;
                   let tail = cs + ct;
                   while (tail < endLine && (text.charCodeAt(tail) === 32 || text.charCodeAt(tail) === 9 || text.charCodeAt(tail) === 13)) tail++;
                   if (ct >= fTicks && tail === endLine) {
@@ -1112,7 +1134,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         }
       };
       walkNodes(bubble);
-      if (joined.indexOf(BACKTICK_CH) === -1) return masks;
+      if (joined.indexOf(BACKTICK_CH) === -1 && joined.indexOf('~') === -1) return masks;
       const ranges = findCodeSpanRanges(joined);
       if (ranges.length === 0) return masks;
       for (const item of entries) {

@@ -93,7 +93,7 @@ function getSearchIndex(stickers) {
   const bigramPostings = new Map();
   const asciiWordPostings = new Map();
   const termDf = new Map();
-  const categories = {};
+  const categories = Object.create(null);
   let pendingCount = 0;
   let taggedCount = 0;
   let eligibleCount = 0;
@@ -114,7 +114,11 @@ function getSearchIndex(stickers) {
       pendingCount++;
     } else {
       taggedCount++;
-      categories[s.category] = (categories[s.category] || 0) + 1;
+      const safeCat =
+        !s.category || s.category === '__proto__' || s.category === 'constructor' || s.category === 'prototype'
+          ? '日常反应'
+          : s.category;
+      categories[safeCat] = (categories[safeCat] || 0) + 1;
       const docTerms = new Set(splitTokens(loreL ? `${kwL} ${loreL}` : kwL));
       for (const dt of docTerms) termDf.set(dt, (termDf.get(dt) || 0) + 1);
     }

@@ -153,6 +153,64 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
     strippedCodeText = cleanOut;
   }
 
+  // Self-contained known sticker name lookup & backtrack colon scanner (zero external closure deps!)
+  // Only genuine `:knownName:` tokens (preceded by valid cue boundary) are treated as completed sticker cues
+  // so timestamps (`12:30 哈哈 1:00`, `现在12:30了:开心`) and plain colon prefixes (`注: 笑死:`) stay intact.
+  const knownNames = new Set();
+  for (let i = 0; i < stickers.length; i++) {
+    const nm = stickers[i]?._nameL ?? String(stickers[i]?.name || '').toLowerCase();
+    if (nm) knownNames.add(nm);
+  }
+  const isValidColonPrev = (str, idx) => {
+    if (idx <= 0) return true;
+    const ch = str[idx - 1];
+    return /\s/.test(ch) || ch.charCodeAt(0) > 0x7f;
+  };
+  const stripKnownCues = (src, rep) => {
+    if (!src || src.indexOf(':') === -1 || knownNames.size === 0) return src;
+    const len = src.length;
+    let out = '';
+    let pos = 0;
+    while (pos < len) {
+      if (src.charCodeAt(pos) !== 58) {
+        const nextColon = src.indexOf(':', pos);
+        if (nextColon === -1) {
+          out += src.slice(pos);
+          break;
+        }
+        out += src.slice(pos, nextColon);
+        pos = nextColon;
+        continue;
+      }
+      let closePos = -1;
+      const maxEnd = Math.min(len, pos + 66);
+      for (let k = pos + 1; k < maxEnd; k++) {
+        const code = src.charCodeAt(k);
+        if (code === 10 || code === 13) break;
+        if (code === 58) {
+          closePos = k;
+          break;
+        }
+      }
+      if (closePos > pos + 1 && isValidColonPrev(src, pos)) {
+        const inner = src.slice(pos + 1, closePos);
+        if (Array.from(inner).length <= 32 && knownNames.has(inner.toLowerCase())) {
+          out += rep;
+          pos = closePos + 1;
+          continue;
+        }
+      }
+      if (closePos > pos) {
+        out += src.slice(pos, closePos);
+        pos = closePos;
+        continue;
+      }
+      out += ':';
+      pos++;
+    }
+    return out;
+  };
+
   // Mode 1: Explicit `:query` colon autocomplete at the end of composer text
   const colonMatch = text.match(/:([^:\s\r\n`]{1,36})$/);
   if (colonMatch && Array.from(colonMatch[1]).length <= 18) {
@@ -161,16 +219,26 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
     const lineStart = text.lastIndexOf('\n', colonIdx - 1) + 1;
     const linePrefix = text.slice(lineStart, colonIdx);
     // Whitelist boundary before `:`: start of input, whitespace, or non-ASCII (e.g. CJK) — blocks URLs, IPv6 [::1]:8080, JSON {"a":1}, TS f():type, paths, timestamps
-    const validPrevBoundary = colonIdx === 0 || /\s/.test(prevChar) || prevChar.charCodeAt(0) > 0x7f;
+    const validPrevBoundary = isValidColonPrev(text, colonIdx);
     // Query must start with a cue-like alphanumeric/underscore/non-ASCII char (blocks :=, :), :/, :\)
     const validQueryStart = /^[A-Za-z0-9_\u0080-\uFFFF]|^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(colonMatch[1]);
-    // Do not hijack the closing `:` of an already-completed `:cue:` followed immediately by non-ASCII text (e.g. `hello :cue:为什么`)
-    const strippedPrefix = linePrefix.replace(/:([^:\r\n]{1,64}):/g, (full, inner) => (Array.from(inner).length <= 32 ? '' : full));
-    const openCueMatch = strippedPrefix.match(/:([^:\s\r\n][^:\r\n]{0,63})$/);
-    const isClosingColonOfCue =
-      colonIdx > 0 &&
-      !/\s/.test(prevChar) &&
-      Boolean(openCueMatch && Array.from(openCueMatch[1]).length <= 32);
+    // Do not hijack the closing `:` of an already-completed `:knownCue:` followed immediately by non-ASCII text (e.g. `hello :knownCue:为什么`)
+    const strippedPrefix = stripKnownCues(linePrefix, '');
+    let hasValidOpenCue = false;
+    const lastOpenIdx = strippedPrefix.lastIndexOf(':');
+    if (lastOpenIdx >= 0 && isValidColonPrev(strippedPrefix, lastOpenIdx)) {
+      const openInner = strippedPrefix.slice(lastOpenIdx + 1);
+      if (
+        openInner.length > 0 &&
+        openInner.length <= 64 &&
+        !/^\s/.test(openInner) &&
+        Array.from(openInner).length <= 32 &&
+        knownNames.has(openInner.toLowerCase())
+      ) {
+        hasValidOpenCue = true;
+      }
+    }
+    const isClosingColonOfCue = colonIdx > 0 && !/\s/.test(prevChar) && hasValidOpenCue;
 
     if (validPrevBoundary && validQueryStart && !isClosingColonOfCue) {
       const q = colonMatch[1].toLowerCase();
@@ -216,8 +284,16 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
   ) {
     return null;
   }
-  const trailingCue = phraseTrimmed.match(/:([^:\r\n]{1,64}):\s*$/);
-  if (trailingCue && Array.from(trailingCue[1]).length <= 32) return null;
+  const rTrimmed = phraseTrimmed.replace(/\s+$/, '');
+  if (rTrimmed.endsWith(':') && knownNames.size > 0) {
+    const prevColon = rTrimmed.lastIndexOf(':', rTrimmed.length - 2);
+    if (prevColon >= 0 && rTrimmed.length - 2 - prevColon <= 64 && isValidColonPrev(rTrimmed, prevColon)) {
+      const cand = rTrimmed.slice(prevColon + 1, -1);
+      if (cand && !/[\r\n]/.test(cand) && Array.from(cand).length <= 32 && knownNames.has(cand.toLowerCase())) {
+        return null;
+      }
+    }
+  }
 
   // Self-contained ASCII word-boundary & space/hyphen phrase matcher (zero external closure deps)
   const isAsciiWordCh = (c) => (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || c === 95;
@@ -312,16 +388,14 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
     '妈妈', '爸爸', '哥哥', '姐姐', '弟弟', '妹妹', '爷爷', '奶奶', '叔叔', '阿姨',
   ]);
 
-  // Strip already-completed `:cue:` tokens before clause parsing so `hello :cue:为什么` evaluates `为什么` cleanly
-  const textForPhrase = phraseTrimmed
-    .replace(/:([^:\r\n]{1,64}):/g, (full, inner) => (Array.from(inner).length <= 32 ? ' ' : full))
-    .trim();
+  // Strip already-completed `:knownCue:` tokens before clause parsing so `hello :knownCue:为什么` evaluates `为什么` cleanly
+  const textForPhrase = stripKnownCues(phraseTrimmed, ' ').trim();
   if (!textForPhrase) return null;
 
   // Split ONLY on sentence/clause punctuation (preserve spaces so English phrases like "no way" / "let him cook" stay intact!)
   const clauses = textForPhrase.split(/[\r\n，,。.!！;；、]+/).map((c) => c.trim()).filter(Boolean);
   const rawClause = clauses[clauses.length - 1] || textForPhrase;
-  const cleanClause = rawClause.replace(/^[\s"'“”‘’()（）\[\]【】~～]+|[?!？！"'“”‘’()（）\[\]【】~～\s]+$/g, '');
+  const cleanClause = rawClause.replace(/^[\s:："'“”‘’()（）\[\]【】~～]+|[:：?!？！"'“”‘’()（）\[\]【】~～\s]+$/g, '');
   const clauseL = cleanClause.toLowerCase();
   if (!clauseL) return null;
 
@@ -629,6 +703,7 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
   const minThreshold = 24;
   for (let i = 0; i < stickers.length; i++) {
     const s = stickers[i];
+    if (s.pendingTag) continue;
     const nameL = s._nameL ?? (s.name || '').toLowerCase();
     const kwL = s._kwL ?? (s.keywords || '').toLowerCase();
     const loreL = s._loreL ?? (s.lore || '').toLowerCase();
@@ -658,7 +733,7 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
         if (w > directLore) directLore = w;
       }
       if (containsTerm(catL, p)) {
-        if (24 > directCat) directCat = 24;
+        if (18 > directCat) directCat = 18;
       }
     }
     const directHit = directName > 0 || directKw > 0 || directLore > 0;
@@ -703,7 +778,7 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
       if (containsTerm(nameL, term)) synScore += 28;
       if (containsTerm(kwL, term)) synScore += 24;
       if (loreL && containsTerm(loreL, term)) synScore += 24;
-      if (containsTerm(catL, term)) synScore += 12;
+      if (containsTerm(catL, term) && !(directCat > 0 && directPhrases.has(term))) synScore += 12;
     }
     if (synScore > 120) synScore = 120;
 
@@ -734,6 +809,7 @@ export function matchInlineSuggestionsCore(rawText, stickers, rules, limit = 5, 
   if (scored.length === 0 && aaFallbackChar) {
     for (let i = 0; i < stickers.length; i++) {
       const s = stickers[i];
+      if (s.pendingTag) continue;
       const nameL = s._nameL ?? (s.name || '').toLowerCase();
       const idx = nameL.indexOf(aaFallbackChar);
       if (idx < 0) continue;
