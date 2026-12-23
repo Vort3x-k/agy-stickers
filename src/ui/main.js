@@ -301,7 +301,7 @@ function renderPinnedShelf() {
   strip.innerHTML = '';
   const L = t();
   for (const s of pinned.slice(0, 14)) {
-    const img = el('img', { alt: s.name, dataset: { id: s.id } });
+    const img = el('img', { alt: s.name, draggable: false, dataset: { id: s.id } });
     const isSel = state.selectedIds.has(s.id);
     const btn = el(
       'button',
@@ -513,7 +513,7 @@ function renderContextCardContent(s) {
   const L = t();
   pop.innerHTML = '';
 
-  const thumbImg = el('img', { alt: s.name });
+  const thumbImg = el('img', { alt: s.name, draggable: false });
   if (state.mediaCache.has(s.id)) thumbImg.src = state.mediaCache.get(s.id);
   else mediaLoader.enqueueMedia(s.id, thumbImg);
 
@@ -843,7 +843,7 @@ function renderAll() {
   items.forEach((s, idx) => {
     const isSelected = state.selectedIds.has(s.id);
     const isCtxOpen = state.ctxStickerId === s.id;
-    const img = el('img', { alt: s.name, dataset: { id: s.id } });
+    const img = el('img', { alt: s.name, draggable: false, dataset: { id: s.id } });
     const chk = el('span', { className: 'card-check', innerHTML: isSelected ? SVG_CHECK : '' });
     const pinBtn = el('button', {
       className: `card-mini-btn${s.pinned ? ' pinned' : ''}`,
@@ -1356,7 +1356,7 @@ function bindEvents() {
   $('btnBulkClearAll').onclick = () => runBulkDelete(true);
   $('btnBulkDone').onclick = () => clearSelection();
 
-  // Desktop-style Left-Mouse Drag Box (Marquee) Selection inside #gridWrap
+  // Desktop-style Left-Mouse Drag Box (Marquee) Selection + Click-Empty-Space Deselect
   (() => {
     const wrap = $('gridWrap');
     const box = $('marqueeBox');
@@ -1368,6 +1368,12 @@ function bindEvents() {
       !$('drawer').classList.contains('hidden') ||
       !$('apiDrawer').classList.contains('hidden') ||
       splitModal.isOpen();
+
+    // Prevent native HTML5 image/element drag inside Studio so dragging from the middle of a sticker
+    // NEVER drags the image away or triggers the external file-drop overlay!
+    document.addEventListener('dragstart', (e) => {
+      if (!e.target?.closest?.('input, textarea')) e.preventDefault();
+    });
 
     const updateMarquee = () => {
       if (!mDrag || !mDrag.active) return;
@@ -1437,7 +1443,7 @@ function bindEvents() {
 
     const stopMarquee = () => {
       if (!mDrag) return;
-      const wasActive = mDrag.active;
+      const finished = mDrag;
       mDrag = null;
       if (autoScrollRaf) {
         cancelAnimationFrame(autoScrollRaf);
@@ -1448,25 +1454,54 @@ function bindEvents() {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', stopMarquee);
       window.removeEventListener('blur', stopMarquee);
-      if (wasActive) suppressNextClickUntil = Date.now() + 200;
+      if (finished.active) {
+        suppressNextClickUntil = Date.now() + 220;
+      } else if (finished.startedOnEmptySpace && !finished.additive) {
+        // Plain click on empty canvas next to cards clears current selection (like desktop Finder/Explorer)
+        if (state.ctxStickerId) closeContextCard();
+        else if (state.selectedIds.size > 0 || state.clearAllPrompt) clearSelection();
+      }
     };
 
-    wrap.addEventListener('mousedown', (e) => {
+    // Allow starting marquee anywhere inside #gridWrap (even right on top of a sticker card!)
+    // OR from blank whitespace in .filters / .toolbar above the first row of stickers!
+    document.addEventListener('mousedown', (e) => {
       if (e.button !== 0 || anyModalOpen()) return;
-      if (e.target.closest?.('button, input, select, textarea, a, .pinned-shelf, .empty-state, #ctxCard')) return;
+      if (
+        e.target.closest?.(
+          'button, input, select, textarea, a, label, .menu-popover, .topbar, .tag-banner, .pinned-shelf, .empty-state, #ctxCard, #bulkBar',
+        )
+      ) {
+        return;
+      }
+      const inWrap = Boolean(e.target.closest?.('#gridWrap'));
+      const inTopBlank = !inWrap && Boolean(e.target.closest?.('.filters, .toolbar'));
+      if (!inWrap && !inTopBlank) return;
       if (state.renderedItems.length === 0) return;
+
       const wRect = wrap.getBoundingClientRect();
-      // Ignore clicks on the native vertical scrollbar strip
-      if (e.clientX >= wRect.left + wrap.clientWidth) return;
+      // Ignore native vertical scrollbar strip on the right edge of #gridWrap
+      if (inWrap && e.clientX >= wRect.left + wrap.clientWidth) return;
+
+      // Prevent browser text-selection highlight & native image drag while keeping click/dblclick 100% intact
+      e.preventDefault();
+      window.getSelection?.()?.removeAllRanges?.();
+      const ae = document.activeElement;
+      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) ae.blur?.();
+
       const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+      const startX = Math.max(0, Math.min(wrap.scrollWidth, e.clientX - wRect.left + wrap.scrollLeft));
+      const startY = Math.max(0, Math.min(wrap.scrollHeight, e.clientY - wRect.top + wrap.scrollTop));
       mDrag = {
         active: false,
+        additive,
+        startedOnEmptySpace: !e.target.closest?.('.card'),
         startClientX: e.clientX,
         startClientY: e.clientY,
         lastClientX: e.clientX,
         lastClientY: e.clientY,
-        startX: e.clientX - wRect.left + wrap.scrollLeft,
-        startY: e.clientY - wRect.top + wrap.scrollTop,
+        startX,
+        startY,
         baseSelected: additive ? new Set(state.selectedIds) : new Set(),
       };
       window.addEventListener('mousemove', onMove);
@@ -1602,21 +1637,35 @@ function bindEvents() {
     if ((state.selectedIds.size > 0 || state.clearAllPrompt) && e.key === 'Escape') clearSelection();
   });
 
+  const isExternalFileDrag = (e) => {
+    const types = e?.dataTransfer?.types;
+    return Boolean(types && Array.from(types).includes('Files'));
+  };
+
   let dragDepth = 0;
   window.addEventListener('dragenter', (e) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepth++;
     $('dropOverlay').classList.remove('hidden');
   });
-  window.addEventListener('dragover', (e) => e.preventDefault());
-  window.addEventListener('dragleave', () => {
+  window.addEventListener('dragover', (e) => {
+    if (!isExternalFileDrag(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (dragDepth <= 0) return;
+    if (!isExternalFileDrag(e)) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) $('dropOverlay').classList.add('hidden');
   });
   window.addEventListener('drop', async (e) => {
-    e.preventDefault();
+    const isFiles = isExternalFileDrag(e);
     dragDepth = 0;
     $('dropOverlay').classList.add('hidden');
+    if (!isFiles) return;
+    e.preventDefault();
     const snapshot = snapshotDropSources(e.dataTransfer);
     const L = t();
     if (snapshot.hasDir || snapshot.dropItems.some((it) => it.handlePromise)) showToast(L.toastScanningDrop, 10000);

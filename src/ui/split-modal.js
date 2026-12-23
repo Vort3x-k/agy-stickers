@@ -435,6 +435,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         const img = document.createElement('img');
         img.src = it.previewDataUrl;
         img.alt = it.filename;
+        img.draggable = false;
         const ov = makeSvgEl('svg', { class: 'split-bcard-ov' });
         renderMiniOverlaySvg(ov, it);
         inner.appendChild(img);

@@ -775,6 +775,12 @@ test('Studio v1.3 UX upgrades: ui_split_sheet excludedCells, sortBy pref & monot
     assert.match(htmlSrc, /id="sortSelect"/);
     assert.match(htmlSrc, /id="marqueeBox"/);
     assert.match(htmlSrc, /id="btnSplitResetCustom"/);
+    const mainSrc = fs.readFileSync(path.resolve('src', 'ui', 'main.js'), 'utf8');
+    assert.match(mainSrc, /isExternalFileDrag/);
+    assert.match(mainSrc, /startedOnEmptySpace/);
+    assert.match(mainSrc, /dragstart/);
+    const cssSrc = fs.readFileSync(path.resolve('src', 'ui', 'styles.css'), 'utf8');
+    assert.match(cssSrc, /-webkit-user-drag:\s*none/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
