@@ -10,7 +10,7 @@
   <p>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=Download%20Latest" alt="Download Latest Release" /></a>
     <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=5-way%20CI" alt="5-way Cross-Platform CI Status" /></a>
-    <img src="https://img.shields.io/badge/Tests-62%20passing-10B981?style=flat-square" alt="62 Automated Tests" />
+    <img src="https://img.shields.io/badge/Tests-127%20suite-10B981?style=flat-square" alt="127 Automated Tests" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Node.js-20%2B-38BDF8?style=flat-square" alt="Node.js 20+" />
     <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="Local Only" />
@@ -27,9 +27,9 @@
 
 # AGY Stickers
 
-**AGY Stickers** brings **bidirectional meme & GIF chat** to **Google Antigravity** using your own local collection (MIT, pure Node.js `20+`, 100% local). **AI replies with your personal memes automatically** via a silent hook at **0 image tokens and 0 tool cards**, while **you fire back full-speed animated GIFs** through an optional `Alt+E` popup picker or WeChat-style EN/ZH semantic type-to-suggest.
+**AGY Stickers** brings **bidirectional meme & GIF chat** to **Google Antigravity** using your own local collection (MIT, pure Node.js `20+`, 100% local). **AI replies with your personal memes automatically** via a silent hook at **0 image tokens and 0 tool cards** (with dynamic anti-repeat cooldowns, 4 AI frequency levels, and optional `lore` context cues), while **you fire back full-speed animated GIFs** through an optional `Alt+E` popup picker or revived EN/ZH semantic type-to-suggest.
 
-Drop in a local meme folder for **4-stage pixel dedup** and **16-in-1 no-key vision tagging** (16 images packed into one 4×4 PNG, `~66.5` image / `~118.5` input tokens per sticker; plus BYOK, local Ollama, manual queue, and 4 built-in CC0 demo stickers). Ships with a **zero-modification official core plugin** decoupled from optional desktop bubbles (**zero-patch Sidecar + CDP** or **SHA-256 reversible ASAR**), `doctor --repair`, **62 tests across 5-way Win/Mac/Linux CI**, and live EN/ZH switching.
+Drop in images, folders, ZIP packs, or multi-sticker **sheets/panels** (pure-Node auto-detection with draggable cut lines & click-to-skip cells) for **4-stage pixel dedup**, **Fast / Precision 16-in-1 no-key vision tagging** (`~66.5` image / `~118.5` input tokens per sticker in Fast mode; plus BYOK, local Ollama, manual queue, and 4 built-in CC0 demos), desktop-style **marquee multi-select**, **right-click detail cards**, and **Newest** sorting. Ships with a **zero-modification official core plugin** decoupled from optional desktop bubbles (**zero-patch Sidecar + CDP** or **SHA-256 reversible ASAR**), `doctor --repair`, **127 automated tests across 5-way Win/Mac/Linux CI**, and live EN/ZH switching.
 
 ## 30-Second Quick Start
 
@@ -106,9 +106,9 @@ Drop an entire directory or mixed `PNG / JPG / GIF / WebP / ZIP` packs straight 
   <img src="https://github.com/user-attachments/assets/87f8cf1e-1e35-4580-8ddd-5641ca8ad93a" alt="Multi-format drag-and-drop import with real-time pixel deduplication demo" width="92%" />
 </p>
 
-### Dual-Theme Studio, Bulk Actions & Live Bilingual Switch
+### Dual-Theme Studio, Sheet Splitter, Marquee Select & Live Bilingual Switch
 
-Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps` with 4 themes (including Obsidian Dark and Warm Paper), 3 grid densities, pinned favorites, multi-select bulk cleanup, inline annotation drawer, and a zero-disk External Vision API drawer; auto-detects system locale and switches English / Chinese live via the topbar `🌐` button:
+Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps` with 4 themes (including Obsidian Dark and Warm Paper), 3 grid densities, pinned favorites, **pure-Node sticker-sheet splitting** (light, transparent, and dark-mode panels with draggable cut lines & click-to-skip cells), **default Newest sort** (5 sort modes), **marquee box selection** & centered bulk dock (`Delete` key supported), **right-click tag detail cards**, fused mood spectrum meters inside category chips, inline annotation drawer (with `lore` & 4 AI frequency policies), and a zero-disk External Vision API drawer; auto-detects system locale and switches English / Chinese live via the topbar `🌐` button:
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/d461560c-a0d9-4688-b94d-7b6e7be66675" alt="Dual-theme Studio, bulk multi-select, and live English/Chinese toggle demo" width="92%" />
@@ -128,7 +128,7 @@ Fresh installs seed one starter placeholder (`DROP MEMES!` / `快传你的图!`)
 **Default recommended workflow (zero extra cost, works for most users):**
 
 1. **Drop your folder in**: Drag your local meme folder straight into the sidebar Studio (or tell Antigravity in chat: `Import D:\MyStickers into agy-stickers and batch-tag them using a lightweight vision tier`).
-2. **Click "Built-in (No Key)"**: On Studio's banner, start a **fresh empty chat on a lightweight `Low` vision tier** (~77% fewer thinking tokens and ~3× faster than heavy reasoning). Measured usage for **100 memes (7 contact sheets) is ~20k–25k net tokens** (~7 ordinary Q&A turns) at `$0` extra API cost.
+2. **Click "Built-in (No Key)"**: On Studio's banner, choose **Fast** (1-shot pure vision for pets/daily reactions) or **Precision** (auto-exports full-resolution HD Hero PNG frames for animated GIFs with an optional one-time circle hint for niche faces/fandoms), and start a **fresh empty chat on a lightweight `Low` vision tier** (~77% fewer thinking tokens and ~3× faster than heavy reasoning). Measured usage for **100 memes (7 contact sheets) is ~20k–25k net tokens** (~7 ordinary Q&A turns) at `$0` extra API cost.
 3. **10-second touch-up**: Auto-tagging is not 100% exact on fast-cut GIFs or subjective inside jokes. Skim Studio after a batch, edit any card via `✎` (`Ctrl+Enter` saves and advances), or tell Antigravity in chat what `:that-meme:` means so it calls `update_sticker` and boosts that entry permanently.
 
 <details>
@@ -165,7 +165,7 @@ node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.
 
 - **Local storage & zero-disk secret policy**: All images, `library.json`, and `fingerprints.json` stay under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry (images only go to the vision model you choose when you run AI tagging, or stay fully local with Ollama / manual mode). Optional BYOK APIs strictly read allowlisted environment variables or use memory-only session keys — never scanning arbitrary disk files and never persisting keys into `library.json` or exported packs.
 - **Explicit two-layer boundary**: The core plugin (`dist/server.mjs`, ~160 KB) never touches client files and spawns zero background daemons. Only when you explicitly opt in to the optional Desktop UI enhancement do you choose between the reversible `app.asar` patch (with `mainFrame` loopback IPC validation and SHA-256 block hashes) or the zero-patch `Sidecar + CDP` channel (random loopback port, 24-byte per-launch token, isolated CDP execution world, exact bound `Origin` allowlist).
-- **Tested environment & scope**: The `v1.2` core plugin, `doctor` repair, modular Studio UI, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested end-to-end on **Windows 11 + Antigravity `2.41.3` + Node.js `v22`**. GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering all 62 automated tests and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting is verified via mocked CDP isolated-world tests, and macOS `ElectronAsarIntegrity` handling is verified via `Info.plist` detection unit tests; live multi-OS verification for both is pending.
+- **Tested environment & scope**: The core plugin, `doctor` repair, modular Studio UI, sticker-sheet splitter, marquee selection, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested on **Windows 11 + Antigravity + Node.js `v22`** (including isolated clean-room archive cold-start E2E covering install -> import/split/tag/search -> `doctor` -> export/import -> uninstall). GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering the 127-test suite (`126` passed, `1` POSIX-specific symlink/permission skip on Windows) and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting is verified via mocked CDP isolated-world tests, and macOS `ElectronAsarIntegrity` handling is verified via `Info.plist` detection unit tests; live multi-OS verification for both is pending.
 - **macOS ASAR integrity fuse & client upgrades**: If macOS Antigravity enables `ElectronAsarIntegrity` in `Info.plist`, the installer skips `app.asar` patching so the app stays launchable, and offers the zero-patch `Sidecar + CDP` channel (launched with `--remote-debugging-port=9222`) or pure core mode. If an Antigravity update overwrites `app.asar` while ASAR desktop mode is enabled, re-run `install.bat` or `./install.sh` to re-attach it.
 - **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK mode batches up to 8 WebP images per call so none are skipped.
 
@@ -176,16 +176,16 @@ node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.
 
 | Module | What It Does | Implementation Details |
 | :--- | :--- | :--- |
-| Silent Palette Hook (`hooks.json`) | Injects an 18-sticker multi-mood text mapping with anti-repeat rotation and decodes `:token:` cues before invocation | Everyday replies use 0 tool calls, 0 tool cards, and 0 image tokens; anchors up to 4 pinned favorites while rotating fresh moods; rare lookups fall back to single-step `pick_sticker` |
-| Zero-Key Vision Tagging (`prepare_tag_batch`) | Packs up to 16 untagged memes into a numbered 4×4 contact sheet PNG read in one pass by built-in vision | Static memes render full-frame; animated GIFs scan 100% of frames with dwell-weighted anti-blur sampling into a 2×2 `GIF 1>2>3>4` cinema quad (~2.5× larger frame area, 0 extra tokens) |
-| 4-Stage Pixel Dedup (`dedup.mjs`) | `SHA-256` exact skip -> 128-bit `dHash` filter -> `16×16` RGB chroma & `4×4` local patch peak diff -> lazy 3-keyframe GIF check | Blocks resized or recompressed duplicates while preserving color variants, text-edited templates, and distinct GIF motions; compact `fingerprints.json` storage |
-| Sidebar Studio (`dist/studio.html`) | Built on `@modelcontextprotocol/ext-apps` with 6 modular ES source files bundled into a single HTML asset | `mtime` hot cache + ASCII-boundary, full-width punctuation & soft-IDF inverted index (`< 0.05ms` avg on 1,000 stickers); batched `ui_media_batch` RPC + LRU cache |
-| Optional Desktop UI (`src/desktop/` & `src/sidecar/`) | Shadow-DOM isolated overlay with dual mounting (**ASAR local patch** or **zero-patch Sidecar + CDP**) | Adds EN/ZH inline type-to-suggest, `Alt+E` picker, non-destructive Shadow DOM 3-tier bubbles (`112px` / `88px` / `48px`, skipping code spans), and caption-free `136px` AI stickers |
+| Silent Palette Hook (`hooks.json`) | Injects an 18-sticker multi-mood text mapping with dynamic weighting, dual-scale cooldowns, and `lore` / caution cues | Everyday replies use 0 tool calls, 0 tool cards, and 0 image tokens; tracks real sends incrementally via `transcript_full.jsonl` into `usage-state.json`, rotates with Gumbel-Top-k stratification, isolates subagents, and falls back to `pick_sticker` only for rare lookups |
+| Fast / Precision Vision Tagging (`prepare_tag_batch`) | Packs up to 16 untagged memes into a numbered 4×4 contact sheet PNG (`mode="fast"` or `mode="precision"`) | Static memes render full-frame; GIFs sample dwell-weighted anti-blur keyframes; Precision mode exports HD Hero PNGs (`zoom_path`) with a capped 2-round verification budget and strips format filler words (`gif`/`animated`) |
+| 4-Stage Pixel Dedup & Sheet Splitter (`dedup.mjs`, `splitter.mjs`) | `SHA-256` -> 128-bit `dHash` -> RGB chroma & local patch diff -> GIF keyframe check; pure-Node `8×8` sheet detector | Self-heals missing/0-byte media entries on hash match, trims clipped edge half-rows on light/transparent/dark panels, and skips ordinary single memes and comics |
+| Sidebar Studio (`dist/studio.html`) | Built on `@modelcontextprotocol/ext-apps` with modular ES sources bundled into a single HTML asset | Marquee box select, right-click detail card, default Newest sort, fused mood spectrum chips, `ui_media_batch` LRU cache, and `prefs.customAliases` EN/ZH inline semantic recall |
+| Optional Desktop UI (`src/desktop/` & `src/sidecar/`) | Shadow-DOM isolated overlay with dual mounting (**ASAR local patch** or **zero-patch Sidecar + CDP**) | Adds EN/ZH inline type-to-suggest (with negation/comfort guards & colon-safe timestamp parsing), `Alt+E` picker, non-destructive Shadow DOM 3-tier bubbles (`112px` / `88px` / `48px`, skipping code spans & `~~~` fences), and caption-free `136px` AI stickers |
 
 </details>
 
 <details>
-<summary>Expand: All 12 Model-Visible MCP Tools &amp; Parameters (+ 15 Internal ui_* RPC Tools)</summary>
+<summary>Expand: All 12 Model-Visible MCP Tools &amp; Parameters (+ 18 Internal ui_* RPC Tools)</summary>
 
 | Tool | Purpose | Key Arguments |
 | :--- | :--- | :--- |
@@ -193,11 +193,11 @@ node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.
 | `pick_sticker` | Single-step lookup returning candidates and ready-to-paste `reply` (rare lookups only) | `query`*, `category?`, `limit?` |
 | `search_stickers` | Zero-image-token metadata search (up to 15 matches) | `query?`, `category?`, `limit?`, `include_pending?` |
 | `get_sticker` | Look up meaning, local path, and captionless Markdown by name, `:token:`, or ID | `name`* |
-| `update_sticker` | Rename, recategorize, or refine meaning (marks human-annotated with priority boost) | `name`*, `new_name?`, `category?`, `keywords?` |
+| `update_sticker` | Rename, recategorize, refine meaning/`lore`, or adjust AI frequency policy (human-annotated boost) | `name`*, `new_name?`, `category?`, `keywords?`, `lore?`, `ai_policy?` |
 | `collect_sticker` | Add a single local image file into your library | `path`*, `name?`, `category?`, `keywords?` |
 | `delete_sticker` | Delete a sticker by name or ID and clean up orphaned media files | `name`* |
 | `import_folder` | Recursively scan a folder, run 4-stage dedup, and queue untagged items | `path`*, `recursive?`, `dedupe_perceptual?`, `limit?` |
-| `prepare_tag_batch` | Build a 4×4 numbered filmstrip contact sheet PNG (up to 16 items) | `batch_size?` (1–16), `lang?` (`en`/`zh`) |
+| `prepare_tag_batch` | Build a 4×4 numbered filmstrip contact sheet PNG (up to 16 items) in Fast or Precision mode | `batch_size?` (1–16), `lang?` (`en`/`zh`), `mode?` (`fast`/`precision`), `context_hint?` |
 | `apply_tag_batch` | Save batch tagging results and remove the temporary contact sheet | `items`*, `cleanup_sheet_path?` |
 | `export_pack` | Export your library as a portable `agy-stickers/1` ZIP pack | `out_path?` |
 | `import_pack` | Import an `agy-stickers/1` pack or plain image ZIP (streaming ZIP-bomb guard) | `path`*, `dedupe_perceptual?` |
@@ -222,13 +222,13 @@ agy-stickers/
 │   ├── sidecar/                               # Optional zero-patch loopback Sidecar + pure-JS RFC 6455 CDP channel
 │   └── cli.mjs                                # Unified install/uninstall wizard, doctor diagnostics & CLI
 ├── scripts/                                   # esbuild bundler and Release .zip / .tar.gz packager
-└── test/                                      # Node built-in test runner suite (62 unit, retrieval benchmark & cross-platform E2E tests)
+└── test/                                      # Node built-in test runner suite (127 unit, retrieval, splitter & cross-platform E2E tests)
 ```
 
 ```bash
 npm install
 npm run build        # Build dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # Run all 62 unit & cross-platform E2E tests
+npm test             # Run all 127 unit & cross-platform E2E tests
 npm run release      # Package dependency-free Release .zip, .tar.gz & SHA256SUMS.txt into release/
 ```
 

@@ -10,7 +10,7 @@
   <p>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=%E4%B8%8B%E8%BD%BD%E6%9C%80%E6%96%B0%E7%89%88" alt="下载最新版 Release" /></a>
     <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=5-way%20CI" alt="5 路跨平台 CI 状态" /></a>
-    <img src="https://img.shields.io/badge/Tests-62%20passing-10B981?style=flat-square" alt="62 项自动化测试" />
+    <img src="https://img.shields.io/badge/Tests-127%20suite-10B981?style=flat-square" alt="127 项自动化测试" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Node.js-20%2B-38BDF8?style=flat-square" alt="Node.js 20+" />
     <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="纯本地存储" />
@@ -27,9 +27,9 @@
 
 # AGY Stickers
 
-**AGY Stickers** 是专为 **Google Antigravity** 打造的纯本地**双向斗图与个人表情包 MCP App**（MIT 开源，纯 Node.js `20+`）。**AI 会按语境自动用你的私藏表情回复你**（静默 Hook 直出，**0 图片 Token、0 工具调用卡**），**你也可以用 `Alt+E` 弹窗或微信风中英打字语义联想发原速 GIF 回怼**。
+**AGY Stickers** 是专为 **Google Antigravity** 打造的纯本地**双向斗图与个人表情包 MCP App**（MIT 开源，纯 Node.js `20+`）。**AI 会按语境自动用你的私藏表情回复你**（静默 Hook 直出，**0 图片 Token、0 工具调用卡**，支持双尺度冷却防复读、4 档 AI 出镜频率与可选 `lore` 梗注释），**你也可以用 `Alt+E` 弹窗或重构后的中英语义打字联想发原速 GIF 回怼**。
 
-直接拖入本地表情包文件夹，自动完成**四级像素去重**与 **16 图合一 4×4 PNG 免 Key 识图**（每图约 `66.5` 图片 / `118.5` 输入 Token，另支持 BYOK / 本地 Ollama / 纯手工，内置 4 张原创 CC0 示例开箱即试）。采用**纯官方零改客户端核心**与可选桌面增强解耦设计（支持**零改包 Sidecar + CDP** 或 **SHA-256 可逆 ASAR**），配备 `doctor --repair` 图库自愈、**62 项测试 5 路 Win/Mac/Linux CI** 与中英双语实时切换。
+支持拖入单图、整文件夹、ZIP 图包或**多图表情合集/深色微信面板**（纯 Node 自动探测、鼠标自由拖线对齐、点格跳过），自动完成**四级像素去重**与 **⚡快速 / 🎯精准双档 16 合 1 免 Key 识图**（快速档每图约 `66.5` 图片 / `118.5` 输入 Token；另支持 BYOK / 本地 Ollama / 纯手工，内置 4 张原创 CC0 示例），并提供桌面式**左键拉框多选**、**右键原地看标浮卡**与默认**最新导入**排序。采用**纯官方零改客户端核心**与可选桌面增强解耦设计（**零改包 Sidecar + CDP** 或 **SHA-256 可逆 ASAR**），配备 `doctor --repair` 图库自愈、**127 项测试 5 路 Win/Mac/Linux CI** 与中英双语实时切换。
 
 ## 30 秒快速安装
 
@@ -106,9 +106,9 @@ node dist/cli.mjs doctor [--repair]                                      # 图�
   <img src="https://github.com/user-attachments/assets/4d0dfa2a-a212-4b93-a077-0e195c927598" alt="整文件夹与多格式拖入及实时去重演示" width="92%" />
 </p>
 
-### 双主题侧边栏工作台、批量管理与中英瞬切
+### 双主题工作台、合集切图、拉框多选与中英瞬切
 
-侧边栏工作台内置 4 套皮肤（含深空黑曜与暖白手账）、3 档网格密度、常用置顶、批量多选清理、卡片批注抽屉与外部 API 面板，自动识别系统语言并支持顶栏 `🌐 EN / 中文` 一键切换：
+侧边栏工作台内置 4 套皮肤（含深空黑曜与暖白手账）、3 档网格密度、常用置顶、**纯本地合集大图切图**（支持白底/透明底/深色低分面板、鼠标自由拖切线与外框、点格排除）、**默认「最新导入」与 5 档排序**、**桌面式左键拉框多选**与居中高对比批量浮岛（支持 `Delete` 快捷键）、**右键原地打标详情浮卡**、融进分类胶囊的情绪光谱与占比条、批注抽屉（含 `lore` 与 4 档 AI 频率）与零落盘外部 API 面板，并支持顶栏 `🌐 EN / 中文` 一键切换：
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/4bba1920-1d54-4e4b-90df-c236e50bb9f7" alt="双主题工作台、批量多选与中英双语瞬切演示" width="92%" />
@@ -128,7 +128,7 @@ https://github.com/user-attachments/assets/82551db6-1f91-4540-999f-c3793e23be89
 **绝大多数用户直接走这一条默认路线就够了（免 Key、0 额外费用）：**
 
 1. **整包拖入**：把你的微信/QQ 表情包文件夹直接拖进侧边栏工作台（或在聊天里直接说 `帮我把 D:\MyStickers 导入 agy-stickers 并用轻量档批量打标`）。
-2. **一键免 Key 轻量打标**：点工作台顶部横幅的 **「免 Key 轻量打标」**，建议**新开空白对话 + 切到轻量 `Low` 视觉档**（思考 Token 比默认直省约 77%、速度快 3×）；实测整理 **100 张表情包（7 张 4×4 接触表）净增仅约 `20k–25k` Token**，大致相当于 7 次普通问答。
+2. **一键免 Key 轻量打标**：在工作台顶部横幅选 **⚡ 快速模式**（宠物/日常情绪 1 轮直出）或 **🎯 精准模式**（动图自动导出高清 Hero 主帧 PNG，支持一次性圈子提示辅助认人），建议**新开空白对话 + 切到轻量 `Low` 视觉档**（思考 Token 比默认直省约 77%、速度快 3×）；实测整理 **100 张表情包（7 张 4×4 接触表）净增仅约 `20k–25k` Token**，大致相当于 7 次普通问答。
 3. **10 秒人工微调**：自动识图对动作突变复杂的 GIF 或私密群聊梗图不可能 100% 精准。跑完后在工作台快速扫一眼，不对的图点右上角 `✎` 改名改词（`Ctrl+Enter` 保存并切下一张），或在聊天里直接说「`:某梗图:` 是某某意思」，AI 会立刻写回并在以后永久优先加权。
 
 <details>
@@ -165,7 +165,7 @@ node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.
 
 所有表情原图、`library.json` 与 `fingerprints.json` 保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测（仅启用 AI 识图时发往你选定的视觉模型，亦可走本地 Ollama 或纯手工零 AI）。外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描磁盘配置文件，也不写入硬盘或导出包。核心插件（`dist/server.mjs` 约 160 KB）零客户端修改、零常驻后台进程；只有当你明确选择开启可选「桌面 UI 增强」时，才会按需启用 ASAR 隔离补丁（含 `mainFrame` 回环 IPC 校验与 SHA-256 块校验，卸载按字节还原）或零改包 Sidecar + CDP 通道（随机回环端口 + 24 字节随机 Token + 隔离执行世界 + 精确 Origin 绑定）。
 
-- **实测环境与覆盖边界**：核心插件、`doctor` 图库自愈、模块化 Studio、ASAR 主框架 IPC 校验与 `v1.2` 无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity `2.41.3` + Node.js `v22`** 完成实机验证；GitHub Actions 5 路矩阵（Ubuntu / Windows 覆盖 Node 20 与 22，macOS 覆盖 Node 22）运行全部 62 项自动化测试并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道目前通过模拟 CDP 隔离世界测试验证，macOS 签名场景目前仅覆盖 `Info.plist` `ElectronAsarIntegrity` 标志检测单测，二者均待多端实机补充确认。
+- **实测环境与覆盖边界**：核心插件、`doctor` 图库自愈、模块化 Studio、合集切图、拉框多选、ASAR 主框架 IPC 校验与无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity + Node.js `v22`** 完成实测验证（含打包产物隔离空目录冷启动全链路 E2E：安装 → 导图/切图/打标/检索 → `doctor` → 导出/导入 → 卸载零残留）；GitHub Actions 5 路矩阵（Ubuntu / Windows 覆盖 Node 20 与 22，macOS 覆盖 Node 22）运行 127 项自动化测试套件（Windows 下 `126` 项通过、`1` 项 POSIX 权限/符号链接专属用例跳过）并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道目前通过模拟 CDP 隔离世界测试验证，macOS 签名场景目前仅覆盖 `Info.plist` `ElectronAsarIntegrity` 标志检测单测，二者均待多端实机补充确认。
 - **macOS 签名校验与客户端升级**：若 macOS 版 Antigravity 启用了 `ElectronAsarIntegrity`，安装向导会自动跳过 `app.asar` 修改防闪退，并提示使用零改包 `Sidecar + CDP`（需附带 `--remote-debugging-port=9222` 启动）或纯核心插件；启用 ASAR 轨道时若客户端大版本更新覆盖了 `app.asar`，重新双击 `install.bat` 或运行 `./install.sh` 即可恢复。
 - **WebP 接触表回退**：纯 JS 图像解码器原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；`WebP` 表情可正常入库与发图，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK 模式自动每 8 张合批发送，不会漏标。
 
@@ -176,16 +176,16 @@ node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.
 
 | 模块 | 做了什么 | 实测细节 |
 | :--- | :--- | :--- |
-| 静默瞬发 Hook (`hooks.json`) | 会话启动时预注 18 张多情绪文本映射表、跨轮防复读轮换，并在输入含 `:暗号:` 时提前解码 | 日常配图 0 工具调用、0 工具卡片、0 图片 Token；保留最多 4 张常用置顶，其余槽位轮换新图；冷门图由 `pick_sticker` 单步补查 |
-| 免 Key 视觉打标 (`prepare_tag_batch`) | 纯 JS 将最多 16 张未打标图拼成 4×4 编号接触表 PNG，交由内置视觉一次读完 | 静态图满格渲染；真动图全帧扫描驻留时长防运动模糊，排成 2×2 `GIF 1>2>3>4` 电影胶片（0 额外 Token、单帧面积大 ~2.5×） |
-| 四级像素交叉去重 (`dedup.mjs`) | `SHA-256` 秒跳 → 128 位 `dHash` 初筛 → `16×16` RGB 色度与 `4×4` 局部块峰值差 → 动图三关键帧懒校验 | 拦住重压缩或缩放后的重复副本，保留换色、改字与不同动作 GIF；紧凑持久化 `fingerprints.json` |
-| 侧边栏工作台 (`dist/studio.html`) | 基于 `@modelcontextprotocol/ext-apps` 构建，6 个模块化源码打包为单文件产物 | `mtime` 热缓存 + ASCII 词边界 / 全角标点清洗 / 软 IDF 倒排检索（千图均值 `< 0.05ms`），缩略图走 `ui_media_batch` 与 LRU 缓存 |
-| 可选桌面 UI 增强 (`src/desktop/` & `src/sidecar/`) | 独立 Shadow DOM 浮窗，支持 **ASAR 本地补丁** 与 **零改包 Sidecar + CDP** 双轨挂载 | 解锁中英文打字联想、`Alt+E` 入口、无损 Shadow DOM 三档气泡（单图 112px / 多图 88px / 混排 48px，自动跳过代码块）与 AI 136px 贴图 |
+| 静默瞬发 Hook (`hooks.json`) | 预注 18 张多情绪文本映射表，叠加动态权重、双尺度冷却与 `lore` / 谨慎提示 | 日常配图 0 工具调用、0 工具卡、0 图片 Token；增量尾追 `transcript_full.jsonl` 写独立 `usage-state.json` 防复读、Gumbel-Top-k 分层轮换、子代理硬隔离 |
+| 双档免 Key 打标 (`prepare_tag_batch`) | 纯 JS 将最多 16 张图拼成 4×4 编号接触表 PNG（`mode="fast"` / `"precision"`） | 静态图满格渲染；真动图按驻留时长抽清晰帧；精准模式导出高清 Hero PNG（`zoom_path`）并限两轮核验，自动剥离 `动图`/`gif` 格式废词 |
+| 四级去重与合集切图 (`dedup.mjs`, `splitter.mjs`) | `SHA-256` → `dHash` → 色度与局部峰值差 → 动图三帧校验；纯 Node `8×8` 合集探测 | 命中同哈希断链条目原地原子补写媒体不丢批注；白底/透明底/深色低分面板自动剥残半行，避免误切普通单图与漫画 |
+| 侧边栏工作台 (`dist/studio.html`) | 基于 `@modelcontextprotocol/ext-apps` 构建，模块化打包为单文件产物 | 左键拉框多选、右键详情浮卡、默认最新排序、融合情绪光谱分类条、`ui_media_batch` LRU 缓存与 `prefs.customAliases` |
+| 可选桌面 UI 增强 (`src/desktop/` & `src/sidecar/`) | 独立 Shadow DOM 浮窗，支持 **ASAR 本地补丁** 与 **零改包 Sidecar + CDP** 双轨 | 中英文打字联想（含否定/共情守卫与时间戳防误吞）、`Alt+E` 入口、无损 Shadow DOM 三档气泡（跳过 `` ` `` 与 `~~~` 围栏代码块）与 AI 136px 贴图 |
 
 </details>
 
 <details>
-<summary>展开查看：全部 12 个模型可见 MCP 工具与参数说明（另含 15 个内部 ui_* RPC 工具）</summary>
+<summary>展开查看：全部 12 个模型可见 MCP 工具与参数说明（另含 18 个内部 ui_* RPC 工具）</summary>
 
 | 工具名 | 作用 | 主要参数 |
 | :--- | :--- | :--- |
@@ -193,11 +193,11 @@ node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.
 | `pick_sticker` | 按关键词单步直出候选与 `reply`（仅用于冷门检索） | `query`*, `category?`, `limit?` |
 | `search_stickers` | 按关键词或分类检索最多 15 条文本元数据 | `query?`, `category?`, `limit?`, `include_pending?` |
 | `get_sticker` | 按名称、`:暗号:` 或 ID 查释义、本地路径与无字幕 Markdown | `name`* |
-| `update_sticker` | 改名、改分类或写入人工纠偏批注（自动加权优先） | `name`*, `new_name?`, `category?`, `keywords?` |
+| `update_sticker` | 改名、改分类、补充 `lore` 或调整 AI 出镜频率（人工批注自动加权） | `name`*, `new_name?`, `category?`, `keywords?`, `lore?`, `ai_policy?` |
 | `collect_sticker` | 收藏单张本地图片入库 | `path`*, `name?`, `category?`, `keywords?` |
 | `delete_sticker` | 按名称或 ID 删除单张梗图并清理孤立媒体文件 | `name`* |
 | `import_folder` | 递归扫描目录、四级去重入库并排入待打标队列 | `path`*, `recursive?`, `dedupe_perceptual?`, `limit?` |
-| `prepare_tag_batch` | 生成 4×4 编号胶片条接触表 PNG（最多 16 张） | `batch_size?` (1–16), `lang?` (`en`/`zh`) |
+| `prepare_tag_batch` | 生成 4×4 编号胶片条接触表 PNG（最多 16 张），支持快速/精准双档 | `batch_size?` (1–16), `lang?` (`en`/`zh`), `mode?` (`fast`/`precision`), `context_hint?` |
 | `apply_tag_batch` | 批量写回打标结果并删除临时接触表 | `items`*, `cleanup_sheet_path?` |
 | `export_pack` | 导出 `agy-stickers/1` 便携 ZIP 图包 | `out_path?` |
 | `import_pack` | 导入 `agy-stickers/1` 图包或纯图片 ZIP（流式防炸弹校验） | `path`*, `dedupe_perceptual?` |
@@ -222,13 +222,13 @@ agy-stickers/
 │   ├── sidecar/                               # 可选零改包回环 Sidecar + 纯 JS RFC 6455 CDP 挂载通道
 │   └── cli.mjs                                # 一体化安装/卸载向导、doctor 体检修复与命令行工具
 ├── scripts/                                   # esbuild 打包脚本与 Release .zip / .tar.gz 生成器
-└── test/                                      # Node 内置测试套件（62 项单元、检索黄金集与跨平台端到端测试）
+└── test/                                      # Node 内置测试套件（127 项单元、检索黄金集、切图与跨平台端到端测试）
 ```
 
 ```bash
 npm install
 npm run build        # 构建 dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # 运行全部 62 项单元与跨平台端到端测试
+npm test             # 运行全部 127 项单元与跨平台端到端测试
 npm run release      # 打包免依赖 Release .zip、.tar.gz 与 SHA256SUMS.txt 至 release/
 ```
 
