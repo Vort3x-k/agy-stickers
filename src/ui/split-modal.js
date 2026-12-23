@@ -34,7 +34,15 @@ function getAutoProposal(analysis) {
 
 function computeItemCuts(item) {
   if (!item) return { colCuts: [0, 100], rowCuts: [0, 100] };
-  const { width, height, rows, cols, marginPct, useAutoCuts, analysis } = item;
+  const { width, height, rows, cols, marginPct, useAutoCuts, analysis, customColCuts, customRowCuts } = item;
+  if (
+    Array.isArray(customColCuts) &&
+    customColCuts.length === cols + 1 &&
+    Array.isArray(customRowCuts) &&
+    customRowCuts.length === rows + 1
+  ) {
+    return { colCuts: customColCuts, rowCuts: customRowCuts };
+  }
   const prop = getAutoProposal(analysis);
   if (
     useAutoCuts &&
@@ -53,11 +61,17 @@ function computeItemCuts(item) {
   };
 }
 
+function getExcludedSet(item) {
+  return item?.excludedCells instanceof Set ? item.excludedCells : new Set();
+}
+
 function estimateItemTiles(item) {
   if (!item) return 0;
   const cells = item.rows * item.cols;
+  const excluded = getExcludedSet(item).size;
+  if (excluded > 0) return Math.max(0, cells - excluded);
   const prop = getAutoProposal(item.analysis);
-  if (item.useAutoCuts && prop && item.rows === prop.rows && item.cols === prop.cols && item.skipEmpty) {
+  if (!item.customColCuts && item.useAutoCuts && prop && item.rows === prop.rows && item.cols === prop.cols && item.skipEmpty) {
     return prop.nonEmptyCount || cells;
   }
   return cells;
@@ -96,6 +110,22 @@ function renderMiniOverlaySvg(svg, item) {
     svg.appendChild(makeSvgEl('line', { x1: x0, y1: y, x2: x1, y2: y, stroke: 'rgba(0,0,0,0.6)', 'stroke-width': casingW }));
     svg.appendChild(makeSvgEl('line', { x1: x0, y1: y, x2: x1, y2: y, stroke: lineColor, 'stroke-width': strokeW, 'stroke-dasharray': `${strokeW * 3} ${strokeW * 2}` }));
   }
+
+  const excluded = getExcludedSet(item);
+  if (excluded.size > 0) {
+    for (const key of excluded) {
+      const [rr, cc] = key.split(',').map(Number);
+      if (rr >= 0 && rr < item.rows && cc >= 0 && cc < item.cols) {
+        const cx0 = colCuts[cc];
+        const cx1 = colCuts[cc + 1];
+        const cy0 = rowCuts[rr];
+        const cy1 = rowCuts[rr + 1];
+        svg.appendChild(makeSvgEl('rect', { x: cx0, y: cy0, width: Math.max(1, cx1 - cx0), height: Math.max(1, cy1 - cy0), fill: 'rgba(15,18,24,0.68)' }));
+        svg.appendChild(makeSvgEl('line', { x1: cx0, y1: cy0, x2: cx1, y2: cy1, stroke: '#ef4444', 'stroke-width': strokeW }));
+        svg.appendChild(makeSvgEl('line', { x1: cx1, y1: cy0, x2: cx0, y2: cy1, stroke: '#ef4444', 'stroke-width': strokeW }));
+      }
+    }
+  }
 }
 
 export function createSplitModal({ callTool, refreshLibrary, uploadSingleOriginal }) {
@@ -108,6 +138,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
   let busyText = '';
   let queuedUploads = [];
   let analyzeSeq = 0;
+  let dragState = null; // { axis: 'col'|'row', index: number, pointerId: number }
 
   function isOpen() {
     return !$('splitDrawer').classList.contains('hidden');
@@ -130,6 +161,9 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       cols: prop ? prop.cols : 2,
       marginPct: 0,
       useAutoCuts: Boolean(prop),
+      customColCuts: null,
+      customRowCuts: null,
+      excludedCells: new Set(),
       trimMargins: true,
       skipEmpty: true,
       deleteOriginal: false,
@@ -141,85 +175,198 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     const svg = $('splitOverlaySvg');
     const { width: w, height: h, rows, cols } = active;
     const { colCuts, rowCuts } = computeItemCuts(active);
+    const excluded = getExcludedSet(active);
 
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     svg.innerHTML = '';
 
-    // Scale stroke width & cell badge radius in real CSS pixels so 3x7 / 4K sheets stay crisp and readable!
+    // Scale stroke width, drag hit-zones & cell badge radius in real CSS pixels so 320px WeChat & 4K sheets both feel crisp!
     const rect = svg.getBoundingClientRect?.() || { width: 0, height: 0 };
     const dispW = rect.width > 40 ? rect.width : 340;
     const dispH = rect.height > 40 ? rect.height : Math.min(248, (dispW * h) / Math.max(1, w));
     const cssScale = Math.min(dispW / Math.max(1, w), dispH / Math.max(1, h));
     const pxToVb = cssScale > 0 ? 1 / cssScale : Math.max(w, h) / 340;
 
-    const strokeW = clamp(1.5 * pxToVb, 1.5, Math.min(w, h) * 0.012);
+    const strokeW = clamp(1.5 * pxToVb, 1.2, Math.min(w, h) * 0.012);
     const casingW = strokeW * 2.1;
+    const hitW = clamp(14 * pxToVb, 10, Math.min(w, h) * 0.08);
     const x0 = colCuts[0];
     const x1 = colCuts[colCuts.length - 1];
     const y0 = rowCuts[0];
     const y1 = rowCuts[rowCuts.length - 1];
 
+    // 1. Dark outer crop mask when outer border lines are dragged inward or auto-trimmed (e.g. clipped half-rows!)
     if (x0 > 0 || y0 > 0 || x1 < w || y1 < h) {
       const maskPath = `M0,0 H${w} V${h} H0 Z M${x0},${y0} V${y1} H${x1} V${y0} Z`;
-      svg.appendChild(makeSvgEl('path', { d: maskPath, fill: 'rgba(10,12,18,0.44)', 'fill-rule': 'evenodd' }));
+      svg.appendChild(makeSvgEl('path', { d: maskPath, fill: 'rgba(10,12,18,0.56)', 'fill-rule': 'evenodd', 'pointer-events': 'none' }));
     }
 
-    svg.appendChild(
-      makeSvgEl('rect', {
-        x: x0,
-        y: y0,
-        width: Math.max(1, x1 - x0),
-        height: Math.max(1, y1 - y0),
-        fill: 'none',
-        stroke: 'rgba(0,0,0,0.55)',
-        'stroke-width': casingW,
-      }),
-    );
-    svg.appendChild(
-      makeSvgEl('rect', {
-        x: x0,
-        y: y0,
-        width: Math.max(1, x1 - x0),
-        height: Math.max(1, y1 - y0),
-        fill: 'none',
-        stroke: '#ff7a45',
-        'stroke-width': strokeW,
-      }),
-    );
-
-    for (let c = 1; c < colCuts.length - 1; c++) {
-      const x = colCuts[c];
-      svg.appendChild(makeSvgEl('line', { x1: x, y1: y0, x2: x, y2: y1, stroke: 'rgba(0,0,0,0.6)', 'stroke-width': casingW }));
-      svg.appendChild(makeSvgEl('line', { x1: x, y1: y0, x2: x, y2: y1, stroke: '#ff6b35', 'stroke-width': strokeW, 'stroke-dasharray': `${strokeW * 3.5} ${strokeW * 2}` }));
-    }
-    for (let r = 1; r < rowCuts.length - 1; r++) {
-      const y = rowCuts[r];
-      svg.appendChild(makeSvgEl('line', { x1: x0, y1: y, x2: x1, y2: y, stroke: 'rgba(0,0,0,0.6)', 'stroke-width': casingW }));
-      svg.appendChild(makeSvgEl('line', { x1: x0, y1: y, x2: x1, y2: y, stroke: '#ff6b35', 'stroke-width': strokeW, 'stroke-dasharray': `${strokeW * 3.5} ${strokeW * 2}` }));
-    }
-
+    // 2. Clickable cells (click any cell to toggle exclude / restore!)
     const minCell = Math.min((x1 - x0) / cols, (y1 - y0) / rows);
-    const badgeR = clamp(7.2 * pxToVb, 5 * pxToVb, minCell * 0.19);
+    const badgeR = clamp(7.2 * pxToVb, 4.5 * pxToVb, minCell * 0.21);
     const fontSize = Math.round(badgeR * 1.18);
     let idx = 0;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        idx++;
-        const bx = colCuts[c] + badgeR + strokeW * 1.5;
-        const by = rowCuts[r] + badgeR + strokeW * 1.5;
-        svg.appendChild(makeSvgEl('circle', { cx: bx, cy: by, r: badgeR, fill: 'rgba(24,24,27,0.78)', stroke: 'rgba(255,255,255,0.8)', 'stroke-width': Math.max(1, strokeW * 0.55) }));
-        const txt = makeSvgEl('text', {
-          x: bx,
-          y: by + fontSize * 0.36,
-          'text-anchor': 'middle',
-          fill: '#fffdf9',
-          'font-size': fontSize,
-          'font-weight': 700,
-          'font-family': 'system-ui, -apple-system, sans-serif',
-        });
-        txt.textContent = String(idx);
-        svg.appendChild(txt);
+        const key = `${r},${c}`;
+        const isExcl = excluded.has(key);
+        const cx0 = colCuts[c];
+        const cx1 = colCuts[c + 1];
+        const cy0 = rowCuts[r];
+        const cy1 = rowCuts[r + 1];
+        const cw = Math.max(1, cx1 - cx0);
+        const ch = Math.max(1, cy1 - cy0);
+
+        svg.appendChild(
+          makeSvgEl('rect', {
+            class: `split-cell-hit${isExcl ? ' is-excluded' : ''}`,
+            'data-cell': key,
+            x: cx0,
+            y: cy0,
+            width: cw,
+            height: ch,
+            fill: isExcl ? 'rgba(15,18,24,0.68)' : 'transparent',
+          }),
+        );
+
+        const bx = cx0 + badgeR + strokeW * 1.4;
+        const by = cy0 + badgeR + strokeW * 1.4;
+        if (isExcl) {
+          const pad = Math.min(cw, ch) * 0.16;
+          svg.appendChild(makeSvgEl('line', { x1: cx0 + pad, y1: cy0 + pad, x2: cx1 - pad, y2: cy1 - pad, stroke: 'rgba(239,68,68,0.85)', 'stroke-width': strokeW * 1.1, 'pointer-events': 'none' }));
+          svg.appendChild(makeSvgEl('line', { x1: cx1 - pad, y1: cy0 + pad, x2: cx0 + pad, y2: cy1 - pad, stroke: 'rgba(239,68,68,0.85)', 'stroke-width': strokeW * 1.1, 'pointer-events': 'none' }));
+          svg.appendChild(makeSvgEl('circle', { cx: bx, cy: by, r: badgeR, fill: 'rgba(220,38,38,0.9)', stroke: 'rgba(255,255,255,0.85)', 'stroke-width': Math.max(0.8, strokeW * 0.5), 'pointer-events': 'none' }));
+          const xTxt = makeSvgEl('text', { x: bx, y: by + fontSize * 0.36, 'text-anchor': 'middle', fill: '#fffdf9', 'font-size': fontSize, 'font-weight': 800, 'font-family': 'system-ui, -apple-system, sans-serif', 'pointer-events': 'none' });
+          xTxt.textContent = '×';
+          svg.appendChild(xTxt);
+        } else {
+          idx++;
+          svg.appendChild(makeSvgEl('circle', { cx: bx, cy: by, r: badgeR, fill: 'rgba(24,24,27,0.78)', stroke: 'rgba(255,255,255,0.8)', 'stroke-width': Math.max(0.8, strokeW * 0.55), 'pointer-events': 'none' }));
+          const txt = makeSvgEl('text', {
+            x: bx,
+            y: by + fontSize * 0.36,
+            'text-anchor': 'middle',
+            fill: '#fffdf9',
+            'font-size': fontSize,
+            'font-weight': 700,
+            'font-family': 'system-ui, -apple-system, sans-serif',
+            'pointer-events': 'none',
+          });
+          txt.textContent = String(idx);
+          svg.appendChild(txt);
+        }
       }
+    }
+
+    // 3. Visual grid outer border + inner cut lines (highlight dragged line in bright cyan!)
+    const isLineActive = (axis, i) => Boolean(dragState && dragState.axis === axis && dragState.index === i);
+    const drawLine = (xA, yA, xB, yB, axis, i, dashed) => {
+      const act = isLineActive(axis, i);
+      const col = act ? '#38bdf8' : '#ff6b35';
+      const sw = act ? strokeW * 1.45 : strokeW;
+      svg.appendChild(makeSvgEl('line', { x1: xA, y1: yA, x2: xB, y2: yB, stroke: 'rgba(0,0,0,0.65)', 'stroke-width': sw * 2, 'pointer-events': 'none' }));
+      const attrs = { x1: xA, y1: yA, x2: xB, y2: yB, stroke: col, 'stroke-width': sw, 'pointer-events': 'none' };
+      if (dashed && !act) attrs['stroke-dasharray'] = `${strokeW * 3.5} ${strokeW * 2}`;
+      svg.appendChild(makeSvgEl('line', attrs));
+    };
+
+    for (let c = 0; c < colCuts.length; c++) {
+      const x = colCuts[c];
+      const isOuter = c === 0 || c === colCuts.length - 1;
+      drawLine(x, y0, x, y1, 'col', c, !isOuter);
+    }
+    for (let r = 0; r < rowCuts.length; r++) {
+      const y = rowCuts[r];
+      const isOuter = r === 0 || r === rowCuts.length - 1;
+      drawLine(x0, y, x1, y, 'row', r, !isOuter);
+    }
+
+    // 4. Wide interactive drag hit zones (painted first) + visible grip pills (painted on top, centered in an interior row/col so grips NEVER collide with orthogonal cut lines!)
+    const gripThick = clamp(4.2 * pxToVb, 2.6, Math.min(w, h) * 0.03);
+    const gripLong = clamp(16 * pxToVb, 10, Math.min(w, h) * 0.14);
+    const midRowIdx = Math.floor((rows - 1) / 2);
+    const midColIdx = Math.floor((cols - 1) / 2);
+    const gripY = (rowCuts[midRowIdx] + rowCuts[midRowIdx + 1]) / 2;
+    const gripX = (colCuts[midColIdx] + colCuts[midColIdx + 1]) / 2;
+    const gripRowSpan = Math.max(6, rowCuts[midRowIdx + 1] - rowCuts[midRowIdx]);
+    const gripColSpan = Math.max(6, colCuts[midColIdx + 1] - colCuts[midColIdx]);
+
+    for (let c = 0; c < colCuts.length; c++) {
+      const x = colCuts[c];
+      svg.appendChild(
+        makeSvgEl('line', {
+          class: 'split-drag-line split-drag-col',
+          'data-axis': 'col',
+          'data-index': c,
+          x1: x,
+          y1: c === 0 || c === colCuts.length - 1 ? 0 : y0,
+          x2: x,
+          y2: c === 0 || c === colCuts.length - 1 ? h : y1,
+          stroke: 'transparent',
+          'stroke-width': hitW,
+        }),
+      );
+    }
+
+    for (let r = 0; r < rowCuts.length; r++) {
+      const y = rowCuts[r];
+      svg.appendChild(
+        makeSvgEl('line', {
+          class: 'split-drag-line split-drag-row',
+          'data-axis': 'row',
+          'data-index': r,
+          x1: r === 0 || r === rowCuts.length - 1 ? 0 : x0,
+          y1: y,
+          x2: r === 0 || r === rowCuts.length - 1 ? w : x1,
+          y2: y,
+          stroke: 'transparent',
+          'stroke-width': hitW,
+        }),
+      );
+    }
+
+    const vGripH = Math.min(gripLong, gripRowSpan * 0.52);
+    for (let c = 0; c < colCuts.length; c++) {
+      const x = colCuts[c];
+      const act = isLineActive('col', c);
+      const gx = clamp(x - gripThick / 2, 0, Math.max(0, w - gripThick));
+      svg.appendChild(
+        makeSvgEl('rect', {
+          class: `split-grip split-drag-col${act ? ' is-dragging' : ''}`,
+          'data-axis': 'col',
+          'data-index': c,
+          x: gx,
+          y: clamp(gripY - vGripH / 2, 0, Math.max(0, h - vGripH)),
+          width: gripThick,
+          height: vGripH,
+          rx: gripThick / 2,
+          fill: act ? '#38bdf8' : '#fffdf9',
+          stroke: act ? '#0369a1' : '#ff6b35',
+          'stroke-width': Math.max(0.9, strokeW * 0.7),
+        }),
+      );
+    }
+
+    const hGripW = Math.min(gripLong, gripColSpan * 0.52);
+    for (let r = 0; r < rowCuts.length; r++) {
+      const y = rowCuts[r];
+      const act = isLineActive('row', r);
+      const gy = clamp(y - gripThick / 2, 0, Math.max(0, h - gripThick));
+      svg.appendChild(
+        makeSvgEl('rect', {
+          class: `split-grip split-drag-row${act ? ' is-dragging' : ''}`,
+          'data-axis': 'row',
+          'data-index': r,
+          x: clamp(gripX - hGripW / 2, 0, Math.max(0, w - hGripW)),
+          y: gy,
+          width: hGripW,
+          height: gripThick,
+          rx: gripThick / 2,
+          fill: act ? '#38bdf8' : '#fffdf9',
+          stroke: act ? '#0369a1' : '#ff6b35',
+          'stroke-width': Math.max(0.9, strokeW * 0.7),
+        }),
+      );
     }
   }
 
@@ -374,7 +521,11 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     $('txtSplitTitle').textContent = mode === 'batch_tweak' ? active.filename : L.splitTitle;
 
     const pill = $('splitDetectPill');
-    if (analysis?.detected) {
+    const hasCustom = Boolean(active.customColCuts || active.customRowCuts || getExcludedSet(active).size > 0);
+    if (hasCustom) {
+      pill.textContent = L.splitCustomBadge(rows, cols, estCount);
+      pill.className = 'status-pill ok';
+    } else if (analysis?.detected) {
       pill.textContent = L.splitDetectedBadge(analysis.rows, analysis.cols, analysis.nonEmptyCount || analysis.totalCells);
       pill.className = 'status-pill ok';
     } else if (prop) {
@@ -392,12 +543,18 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
     const autoChip = $('btnSplitPresetAuto');
     autoChip.classList.toggle('hidden', !prop);
-    autoChip.classList.toggle('active', Boolean(useAutoCuts && prop));
+    autoChip.classList.toggle('active', Boolean(useAutoCuts && prop && !hasCustom));
     autoChip.textContent = prop ? `${L.splitPresetAuto} (${prop.rows}×${prop.cols})` : L.splitPresetAuto;
+
+    const resetChip = $('btnSplitResetCustom');
+    if (resetChip) {
+      resetChip.classList.toggle('hidden', !hasCustom);
+      resetChip.textContent = L.splitResetCustom;
+    }
 
     for (const btn of $('splitPresetRow').querySelectorAll('[data-grid]')) {
       const [pr, pc] = btn.dataset.grid.split('x').map(Number);
-      const isAct = (!useAutoCuts || !prop) && rows === pr && cols === pc && marginPct === 0;
+      const isAct = (!useAutoCuts || !prop) && !hasCustom && rows === pr && cols === pc && marginPct === 0;
       btn.classList.toggle('active', isAct);
     }
 
@@ -418,6 +575,9 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
     for (const ctrl of $('splitDrawer').querySelectorAll('button, input')) {
       ctrl.disabled = busy;
+    }
+    if (!busy && mode === 'single' && estCount <= 0) {
+      $('btnSplitConfirm').disabled = true;
     }
 
     renderPreviewOverlay();
@@ -446,8 +606,13 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     const orig = batchItems[idx];
     if (!orig) return;
     tweakIndex = idx;
-    // Clone editable fields so "Back to List" discards uncommitted edits cleanly
-    const draft = { ...orig };
+    // Clone editable fields deeply so "Back to List" discards uncommitted edits cleanly
+    const draft = {
+      ...orig,
+      customColCuts: Array.isArray(orig.customColCuts) ? [...orig.customColCuts] : null,
+      customRowCuts: Array.isArray(orig.customRowCuts) ? [...orig.customRowCuts] : null,
+      excludedCells: new Set(getExcludedSet(orig)),
+    };
     showSingleItem(draft, 'batch_tweak', { preserveToast: true });
   }
 
@@ -587,6 +752,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
 
   function closeAll() {
     if (busy) return;
+    dragState = null;
     analyzeSeq++;
     mode = 'closed';
     active = null;
@@ -632,6 +798,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         renderModal();
         try {
           const cuts = computeItemCuts(it);
+          const exclArr = Array.from(getExcludedSet(it));
           const sc = await callTool('ui_split_sheet', {
             rows: it.rows,
             cols: it.cols,
@@ -640,6 +807,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
             skipEmpty: it.skipEmpty,
             colCuts: cuts.colCuts,
             rowCuts: cuts.rowCuts,
+            ...(exclArr.length > 0 ? { excludedCells: exclArr } : {}),
             data: it.previewDataUrl,
             filename: it.filename,
           });
@@ -713,6 +881,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
     try {
       // Always pass the exact previewed `colCuts / rowCuts` so confirmed cuts are 100% WYSIWYG!
       const cuts = computeItemCuts(active);
+      const exclArr = Array.from(getExcludedSet(active));
       const payload = {
         rows: active.rows,
         cols: active.cols,
@@ -721,6 +890,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         skipEmpty: active.skipEmpty,
         colCuts: cuts.colCuts,
         rowCuts: cuts.rowCuts,
+        ...(exclArr.length > 0 ? { excludedCells: exclArr } : {}),
         ...(active.sourceKind === 'existing'
           ? { id: active.id, deleteOriginal: active.deleteOriginal }
           : { data: active.previewDataUrl, filename: active.filename }),
@@ -807,6 +977,12 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       renderModal();
     };
 
+    const clearCustom = (item) => {
+      item.customColCuts = null;
+      item.customRowCuts = null;
+      item.excludedCells = new Set();
+    };
+
     $('btnSplitPresetAuto').onclick = () => {
       const prop = getAutoProposal(active?.analysis);
       if (!active || !prop || busy) return;
@@ -814,8 +990,21 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       active.cols = prop.cols;
       active.marginPct = 0;
       active.useAutoCuts = true;
+      clearCustom(active);
       renderModal();
     };
+    const resetBtn = $('btnSplitResetCustom');
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        if (!active || busy) return;
+        const prop = getAutoProposal(active.analysis);
+        clearCustom(active);
+        if (prop && active.rows === prop.rows && active.cols === prop.cols && active.marginPct === 0) {
+          active.useAutoCuts = true;
+        }
+        renderModal();
+      };
+    }
     for (const btn of $('splitPresetRow').querySelectorAll('[data-grid]')) {
       btn.onclick = () => {
         if (!active || busy) return;
@@ -824,6 +1013,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         active.cols = c;
         active.marginPct = 0;
         active.useAutoCuts = false;
+        clearCustom(active);
         renderModal();
       };
     }
@@ -835,6 +1025,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       if (next * other < 2) return;
       active[field] = next;
       active.useAutoCuts = false;
+      clearCustom(active);
       renderModal();
     };
     $('btnSplitRowsDec').onclick = () => step('rows', -1);
@@ -846,8 +1037,91 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
       if (!active || busy) return;
       active.marginPct = clamp(Number(e.target.value) || 0, 0, 12);
       active.useAutoCuts = false;
+      clearCustom(active);
       renderModal();
     });
+
+    // Interactive SVG cut-line dragging (outer borders + inner dividers) and cell click-to-exclude
+    const svg = $('splitOverlaySvg');
+    const updateDraggedCut = (clientX, clientY) => {
+      if (!dragState || !active) return;
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      if (dragState.axis === 'col') {
+        const cuts = active.customColCuts;
+        const i = dragState.index;
+        const rawPx = Math.round(((clientX - rect.left) / rect.width) * active.width);
+        const minGap = Math.max(8, Math.min(14, Math.floor(active.width / (active.cols * 2))));
+        const lo = i === 0 ? 0 : cuts[i - 1] + minGap;
+        const hi = i === cuts.length - 1 ? active.width : cuts[i + 1] - minGap;
+        cuts[i] = clamp(rawPx, lo, Math.max(lo, hi));
+      } else {
+        const cuts = active.customRowCuts;
+        const i = dragState.index;
+        const rawPx = Math.round(((clientY - rect.top) / rect.height) * active.height);
+        const minGap = Math.max(8, Math.min(14, Math.floor(active.height / (active.rows * 2))));
+        const lo = i === 0 ? 0 : cuts[i - 1] + minGap;
+        const hi = i === cuts.length - 1 ? active.height : cuts[i + 1] - minGap;
+        cuts[i] = clamp(rawPx, lo, Math.max(lo, hi));
+      }
+      renderPreviewOverlay();
+      const pill = $('splitDetectPill');
+      if (pill) {
+        pill.textContent = t().splitCustomBadge(active.rows, active.cols, estimateItemTiles(active));
+        pill.className = 'status-pill ok';
+      }
+    };
+    const onDragMove = (e) => {
+      if (!dragState || (dragState.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== dragState.pointerId)) return;
+      e.preventDefault();
+      updateDraggedCut(e.clientX, e.clientY);
+    };
+    const finishDrag = () => {
+      if (!dragState) return;
+      const pid = dragState.pointerId;
+      dragState = null;
+      try { if (pid !== undefined) svg.releasePointerCapture?.(pid); } catch {}
+      window.removeEventListener('pointermove', onDragMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+      renderModal();
+    };
+    if (svg && typeof svg.addEventListener === 'function') {
+      svg.addEventListener('pointerdown', (e) => {
+        if (busy || !active || (mode !== 'single' && mode !== 'batch_tweak')) return;
+        if (e.button !== undefined && e.button !== 0) return;
+        const lineEl = e.target?.closest?.('.split-drag-line, .split-grip');
+        if (lineEl) {
+          e.preventDefault();
+          e.stopPropagation();
+          const cur = computeItemCuts(active);
+          active.customColCuts = [...cur.colCuts];
+          active.customRowCuts = [...cur.rowCuts];
+          active.useAutoCuts = false;
+          dragState = {
+            axis: lineEl.dataset.axis === 'row' ? 'row' : 'col',
+            index: Number(lineEl.dataset.index) || 0,
+            pointerId: e.pointerId,
+          };
+          try { if (e.pointerId !== undefined) svg.setPointerCapture?.(e.pointerId); } catch {}
+          window.addEventListener('pointermove', onDragMove);
+          window.addEventListener('pointerup', finishDrag);
+          window.addEventListener('pointercancel', finishDrag);
+          renderPreviewOverlay();
+          return;
+        }
+        const cellEl = e.target?.closest?.('.split-cell-hit');
+        if (cellEl && cellEl.dataset.cell) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!(active.excludedCells instanceof Set)) active.excludedCells = new Set();
+          const key = cellEl.dataset.cell;
+          if (active.excludedCells.has(key)) active.excludedCells.delete(key);
+          else active.excludedCells.add(key);
+          renderModal();
+        }
+      });
+    }
     $('chkSplitTrim').addEventListener('change', (e) => {
       if (!active) return;
       active.trimMargins = e.target.checked;

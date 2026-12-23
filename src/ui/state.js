@@ -9,7 +9,7 @@ export const state = {
   categories: [],
   categoryLabels: { ...DEFAULT_CAT_EN },
   stats: { total: 0, animated: 0, annotated: 0, pendingTag: 0, pinned: 0, categories: {} },
-  prefs: { surface: 'auto', density: 'cozy', clickMode: 'attach', lang: 'auto', autoTagGuided: false, aiCooldownLevel: 'balanced' },
+  prefs: { surface: 'auto', density: 'cozy', clickMode: 'attach', lang: 'auto', sortBy: 'newest', autoTagGuided: false, aiCooldownLevel: 'balanced' },
   usageSummary: { coolingCount: 0, mutedCount: 0, globalTau: 0, coolingSig: '' },
   systemLang: readNavigatorLang().toLowerCase().startsWith('zh') ? 'zh' : 'en',
   byokEnv: { detectedEnvKeys: [] },

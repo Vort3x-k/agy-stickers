@@ -51,6 +51,9 @@
         <button id="btnPackMenu" class="icon-pill" title="Packs">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
         </button>
+        <button id="btnQuickSplit" class="icon-pill" title="Split Sticker Sheet">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88"/><path d="M14.47 14.48 20 20"/><path d="M8.12 8.12 12 12"/></svg>
+        </button>
         <button id="btnAddFiles" class="btn btn-primary" title="Import">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           <span id="txtBtnImport">Import</span>
@@ -161,6 +164,13 @@
         <svg class="search-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input id="searchInput" class="search-input" type="search" />
       </div>
+      <select id="sortSelect" class="sort-select" aria-label="Sort order">
+        <option value="newest">Newest</option>
+        <option value="popular">Pinned &amp; Used</option>
+        <option value="pending">Untagged First</option>
+        <option value="oldest">Oldest</option>
+        <option value="name">Name A–Z</option>
+      </select>
     </section>
 
     <nav class="filters">
@@ -180,6 +190,7 @@
         <button id="btnBulkSelectAll" class="btn btn-soft" type="button"></button>
       </div>
       <div class="bulk-right">
+        <button id="btnBulkSplit" class="btn btn-soft hidden" type="button"></button>
         <button id="btnBulkDelete" class="btn btn-danger" type="button"></button>
         <button id="btnBulkClearAll" class="btn btn-danger hidden" type="button"></button>
         <button id="btnBulkDone" class="btn btn-soft" type="button"></button>
@@ -211,6 +222,7 @@
       </div>
 
       <div id="grid" class="grid"></div>
+      <div id="marqueeBox" class="marquee-box hidden" aria-hidden="true"></div>
     </main>
 
     <!-- Inline Annotation & Manual Queue Drawer -->
@@ -422,8 +434,10 @@
               <button type="button" class="chip" data-grid="2x2">2×2</button>
               <button type="button" class="chip" data-grid="3x3">3×3</button>
               <button type="button" class="chip" data-grid="4x4">4×4</button>
+              <button type="button" class="chip" data-grid="4x5">4×5</button>
               <button type="button" class="chip" data-grid="3x4">3×4</button>
               <button type="button" class="chip" data-grid="4x3">4×3</button>
+              <button type="button" class="chip hidden" id="btnSplitResetCustom"></button>
             </div>
 
             <div class="split-controls">

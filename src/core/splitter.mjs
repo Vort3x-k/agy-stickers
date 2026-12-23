@@ -2,10 +2,10 @@ import { PNG } from 'pngjs';
 import { decodeImageRGBA } from './media.mjs';
 
 const MAX_SHEET_PIXELS = 36_000_000; // 36 MP safety cap
-const MIN_AUTO_DIM_2D = 260;
+const MIN_AUTO_DIM_2D = 180;
 const MIN_STRIP_W = 340;
 const MIN_STRIP_H = 110;
-const MIN_AUTO_CELL_PX = 64;
+const MIN_AUTO_CELL_PX = 36;
 const MAX_AUTO_GRID = 8; // Supports up to 3x7 (21), 4x7, 6x4 (24), 8x8 sheets!
 const MAX_MANUAL_GRID = 10;
 
@@ -874,16 +874,6 @@ function evaluateGutterCandidate2D(frame, work, bg, occX, occY, colCuts, rowCuts
   const brightCardFrac = geomCnt > 0 ? brightCardCnt / geomCnt : 0;
   const bgLum = bg.kind === 'transparent' ? 255 : 0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b;
 
-  // Distinguish genuine sticker sheets (floating cutouts OR bright UI card grids like Bilibili/WeChat)
-  // from drawn dark-frame comic strips & black-canvas rectangular photo alignment charts!
-  const isDrawnComicFrame = avgDarkFrame >= 0.22;
-  const isDarkCanvasRectChart = bgLum < 45 && avgSides78 >= 2.8 && avgCornerBg < 0.32 && brightCardFrac < 0.5;
-  const isPhotoBoxGrid = isDarkCanvasRectChart || (photoBoxFrac >= 0.45 && brightCardFrac < 0.5);
-  const isStrict2x2Risk =
-    rows === 2 &&
-    cols === 2 &&
-    (photoBoxCnt > 0 || avgDarkFrame >= 0.16 || (brightCardFrac < 0.5 && avgCornerBg < 0.55) || Math.max(regW, regH) > 1.22);
-
   const cleanScore = clamp(1 - maxCutOcc / 0.035, 0, 1) * 0.6 + clamp(1 - meanCutOcc / 0.016, 0, 1) * 0.4;
   const regScore = clamp(1 - (Math.max(regW, regH) - 1) / 0.4, 0, 1);
   const aspectDist = Math.abs(Math.log(estAspect));
@@ -895,6 +885,24 @@ function evaluateGutterCandidate2D(frame, work, bg, occX, occY, colCuts, rowCuts
     0.99,
   );
   if (confidence < 0.72) return null;
+
+  // Distinguish genuine sticker sheets (floating cutouts, bright UI card grids, OR large dark-mode UI drawers
+  // like WeChat/QQ 4x5 panels) from drawn dark-frame comic strips & 2x2/3x3 black-canvas alignment charts!
+  const isDrawnComicFrame = avgDarkFrame >= 0.22;
+  const isLargeDarkUiGrid =
+    bgLum < 45 &&
+    totalCells >= 12 &&
+    Math.max(regW, regH) <= 1.25 &&
+    estAspect >= 0.75 &&
+    estAspect <= 1.33 &&
+    avgDarkFrame < 0.12 &&
+    confidence >= 0.76;
+  const isDarkCanvasRectChart = !isLargeDarkUiGrid && bgLum < 45 && avgSides78 >= 2.8 && avgCornerBg < 0.32 && brightCardFrac < 0.5;
+  const isPhotoBoxGrid = isDarkCanvasRectChart || (!isLargeDarkUiGrid && photoBoxFrac >= 0.45 && brightCardFrac < 0.5);
+  const isStrict2x2Risk =
+    rows === 2 &&
+    cols === 2 &&
+    (photoBoxCnt > 0 || avgDarkFrame >= 0.16 || (brightCardFrac < 0.5 && avgCornerBg < 0.55) || Math.max(regW, regH) > 1.22);
 
   const autoEligible = !isDrawnComicFrame && !isPhotoBoxGrid && !isStrict2x2Risk && (rows * cols > 4 || confidence >= 0.78);
   const selectionScore = confidence + Math.min(0.22, Math.log2(totalCells) * 0.05) + (minValleyW >= 3 ? 0.02 : 0);
@@ -1128,7 +1136,7 @@ function runGutterProjectionInRange(frame, work, bg, xStart, xEnd, yStart, yEnd)
   const origContentW = cw * sx;
   const origContentH = ch * sy;
 
-  if (cw / sliceW >= 0.38 && ch / sliceH >= 0.38 && origContentW >= 220 && origContentH >= 200) {
+  if (cw / sliceW >= 0.38 && ch / sliceH >= 0.38 && origContentW >= 160 && origContentH >= 150) {
     const padX = Math.min(Math.floor(cw * 0.025), x0 - xStart, xEnd - 1 - x1);
     const padY = Math.min(Math.floor(ch * 0.025), y0 - yStart, yEnd - 1 - y1);
     const bx0 = Math.max(xStart, x0 - padX);
@@ -1929,7 +1937,7 @@ function trimCellRect(frame, x0, x1, y0, y1, bg) {
  */
 export function splitStickerSheetBuffer(
   buf,
-  { rows = 2, cols = 2, colCuts = null, rowCuts = null, marginPct = 0, trimMargins = true, skipEmpty = true } = {},
+  { rows = 2, cols = 2, colCuts = null, rowCuts = null, marginPct = 0, trimMargins = true, skipEmpty = true, excludedCells = null } = {},
 ) {
   const decoded = decodeImageRGBA(buf, { maxGifSamples: 2 });
   if (decoded.animated) throw new Error('Animated GIFs cannot be split into static tiles');
@@ -1952,15 +1960,34 @@ export function splitStickerSheetBuffer(
   const xCuts = normalizeCutArray(colCuts, c, frame.width) || computed.colCuts;
   const yCuts = normalizeCutArray(rowCuts, r, frame.height) || computed.rowCuts;
 
+  const excludedSet = new Set();
+  if (Array.isArray(excludedCells)) {
+    for (const item of excludedCells) {
+      if (typeof item === 'string') {
+        const m = item.trim().match(/^(\d+)\s*,\s*(\d+)$/);
+        if (m) excludedSet.add(`${Number(m[1])},${Number(m[2])}`);
+      } else if (Array.isArray(item) && item.length >= 2) {
+        const er = Math.floor(Number(item[0]));
+        const ec = Math.floor(Number(item[1]));
+        if (Number.isInteger(er) && Number.isInteger(ec) && er >= 0 && ec >= 0) excludedSet.add(`${er},${ec}`);
+      }
+    }
+  }
+
   const work = downsampleRGBA(frame, 360);
   const bg = analyzeBackground(work);
 
   const cells = [];
   let skippedEmpty = 0;
+  let skippedExcluded = 0;
   let index = 0;
 
   for (let row = 0; row < r; row++) {
     for (let col = 0; col < c; col++) {
+      if (excludedSet.has(`${row},${col}`)) {
+        skippedExcluded++;
+        continue;
+      }
       let cx0 = xCuts[col];
       let cx1 = xCuts[col + 1];
       let cy0 = yCuts[row];
@@ -2023,5 +2050,6 @@ export function splitStickerSheetBuffer(
     rowCuts: yCuts,
     cells,
     skippedEmpty,
+    skippedExcluded,
   };
 }

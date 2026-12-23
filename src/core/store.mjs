@@ -34,11 +34,19 @@ export const DEFAULT_CATEGORIES = [
   '日常反应',
 ];
 
+const VALID_SORT_BY = new Set(['newest', 'popular', 'pending', 'oldest', 'name']);
+
+function normalizeSortBy(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  return VALID_SORT_BY.has(s) ? s : 'newest';
+}
+
 const DEFAULT_PREFS = Object.freeze({
   surface: 'auto',
   density: 'cozy',
   clickMode: 'attach',
   lang: 'auto',
+  sortBy: 'newest',
   autoTagGuided: false,
   aiCooldownLevel: 'balanced',
   customAliases: Object.freeze({}),
@@ -266,6 +274,7 @@ export class StickerStore {
     return {
       ...DEFAULT_PREFS,
       ...rawPrefs,
+      sortBy: normalizeSortBy(rawPrefs.sortBy),
       customAliases: sanitizeCustomAliases(rawPrefs.customAliases),
     };
   }
@@ -276,6 +285,8 @@ export class StickerStore {
       const prevAliases = sanitizeCustomAliases(doc.prefs?.customAliases);
       const next = { ...DEFAULT_PREFS, ...(doc.prefs || {}), ...partial };
       if (partial.lang !== undefined) next.lang = normalizeLang(partial.lang);
+      if (partial.sortBy !== undefined) next.sortBy = normalizeSortBy(partial.sortBy);
+      else next.sortBy = normalizeSortBy(next.sortBy);
       if (partial.autoTagGuided !== undefined) next.autoTagGuided = Boolean(partial.autoTagGuided);
       if (partial.aiCooldownLevel !== undefined) next.aiCooldownLevel = normalizeCooldownLevel(partial.aiCooldownLevel);
       next.customAliases = partial.customAliases !== undefined ? sanitizeCustomAliases(partial.customAliases) : prevAliases;
@@ -515,6 +526,8 @@ export class StickerStore {
       pinned: Boolean(sticker.pinned),
       aiPolicy: normalizeAiPolicy(sticker.aiPolicy),
       useCount: Number(sticker.useCount || 0),
+      createdAt: sticker.createdAt || '',
+      updatedAt: sticker.updatedAt || '',
       token: `:${sticker.name}:`,
       original: uri,
       reply: `![](${uri})`,
@@ -556,7 +569,8 @@ export class StickerStore {
       const added = [];
       const duplicates = [];
       const errors = [];
-      const now = new Date().toISOString();
+      const baseMs = Date.now();
+      let seq = 0;
 
       for (const item of items) {
         try {
@@ -626,9 +640,10 @@ export class StickerStore {
             pendingTag: Boolean(pendingTag),
             pinned: false,
             useCount: 0,
-            createdAt: now,
-            updatedAt: now,
+            createdAt: new Date(baseMs + seq).toISOString(),
+            updatedAt: new Date(baseMs + seq).toISOString(),
           };
+          seq++;
 
           doc.stickers.push(record);
           existingByName.set(finalName.toLowerCase(), record);

@@ -618,3 +618,164 @@ test('Manual cuts stay strictly clamped in-bounds, tiny height strips stay safe,
   }
   assert.ok(darkTopCount >= 4, `Expected ahoge tip preserved on row 0, got ${darkTopCount} dark pixels`);
 });
+
+test('Dark-mode low-res 320px 4x5 sticker drawers (with clipped half-rows & pure black square tiles) auto-detect while small 4-char text stays rejected', () => {
+  function drawTile(png, x0, y0, size, seed, fullSquare = false) {
+    const w = png.width;
+    const h = png.height;
+    const r0 = (seed * 67 + 90) % 210 + 40;
+    const g0 = (seed * 113 + 60) % 210 + 40;
+    const b0 = (seed * 151 + 120) % 210 + 40;
+    const cx = x0 + size / 2;
+    const cy = y0 + size / 2;
+    const rad = size * 0.44;
+    for (let y = Math.max(0, y0); y < Math.min(h, y0 + size); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(w, x0 + size); x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        if (!fullSquare && dx * dx + dy * dy > rad * rad) continue;
+        const p = (y * w + x) << 2;
+        const stripe = ((x + y + seed * 5) % 9) < 3 ? 28 : 0;
+        const eye = Math.abs(dy + size * 0.1) < 4 && (Math.abs(dx - size * 0.16) < 4 || Math.abs(dx + size * 0.16) < 4);
+        png.data[p] = eye ? 20 : Math.min(255, r0 + stripe);
+        png.data[p + 1] = eye ? 20 : Math.min(255, g0 + ((x - x0) % 7) * 5);
+        png.data[p + 2] = eye ? 20 : Math.min(255, b0 + ((y - y0) % 7) * 5);
+        png.data[p + 3] = 255;
+      }
+    }
+  }
+
+  // 1. 320x254 dark WeChat drawer (#1f1f1f), 4x5 stickers (~52px tiles + 10px dark gutters)
+  const drawer1 = makeCanvas(320, 254, [31, 31, 31, 255]);
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 5; c++) {
+      drawTile(drawer1, 6 + c * 62, 6 + r * 62, 52, r * 5 + c + 1, (r + c) % 2 === 0);
+    }
+  }
+  const d1 = analyzeStickerSheetBuffer(PNG.sync.write(drawer1));
+  assert.equal(d1.detected, true, `Expected 320x254 dark drawer detected, got ${JSON.stringify(d1)}`);
+  assert.equal(d1.rows, 4);
+  assert.equal(d1.cols, 5);
+
+  // 2. 320x297 dark drawer with clipped bottom half-row (4 full rows + 35px clipped 5th row)
+  const drawer2 = makeCanvas(320, 297, [31, 31, 31, 255]);
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      drawTile(drawer2, 6 + c * 62, 14 + r * 62, 52, r * 5 + c + 11, (r + c) % 2 === 1);
+    }
+  }
+  const d2 = analyzeStickerSheetBuffer(PNG.sync.write(drawer2));
+  assert.equal(d2.detected, true, `Expected 320x297 bottom-clipped dark drawer detected, got ${JSON.stringify(d2)}`);
+  assert.equal(d2.rows, 4);
+  assert.equal(d2.cols, 5);
+  assert.ok(d2.rowCuts[4] <= 264, `Bottom clipped half-row should be trimmed (rowCuts[4]=${d2.rowCuts[4]})`);
+
+  // 3. 320x306 pure black (#000000) full-square 4x5 drawer with clipped top half-row + 2 empty trailing slots
+  const drawer3 = makeCanvas(320, 306, [0, 0, 0, 255]);
+  for (let c = 0; c < 5; c++) drawTile(drawer3, 6 + c * 62, -16, 52, c + 50, true); // clipped top half-row (y=0..36)
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 5; c++) {
+      if (r === 3 && c >= 3) continue; // 2 empty dark slots on last row
+      drawTile(drawer3, 6 + c * 62, 48 + r * 63, 52, r * 5 + c + 60, true);
+    }
+  }
+  const buf3 = PNG.sync.write(drawer3);
+  const d3 = analyzeStickerSheetBuffer(buf3);
+  assert.equal(d3.detected, true, `Expected 320x306 pure-black full-square drawer detected, got ${JSON.stringify(d3)}`);
+  assert.equal(d3.rows, 4);
+  assert.equal(d3.cols, 5);
+  assert.ok(d3.rowCuts[0] >= 36, `Top clipped half-row should be trimmed (rowCuts[0]=${d3.rowCuts[0]})`);
+
+  // Slicing with excludedCells skips user-excluded cells cleanly and reports skippedExcluded
+  const sliced3 = splitStickerSheetBuffer(buf3, {
+    rows: d3.rows,
+    cols: d3.cols,
+    colCuts: d3.colCuts,
+    rowCuts: d3.rowCuts,
+    trimMargins: true,
+    skipEmpty: true,
+    excludedCells: ['0,0', [0, 1]],
+  });
+  assert.equal(sliced3.skippedExcluded, 2);
+  assert.equal(sliced3.skippedEmpty, 2);
+  assert.equal(sliced3.cells.length, 16);
+
+  // 4. Small 200x200 4-character monochrome text block MUST stay rejected (zero false positive!)
+  const text200 = makeCanvas(200, 200, [255, 255, 255, 255]);
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 2; c++) {
+      const bx = 24 + c * 92;
+      const by = 24 + r * 92;
+      // Draw blocky black Chinese-character-like strokes (identical monochrome strokes)
+      for (let y = by; y < by + 60; y++) {
+        for (let x = bx; x < bx + 60; x++) {
+          const stroke = (y - by < 8) || (y - by > 52) || (x - bx < 8) || (x - bx > 52) || Math.abs(x - bx - 30) < 4;
+          if (!stroke) continue;
+          const p = (y * 200 + x) << 2;
+          text200.data[p] = 15; text200.data[p + 1] = 15; text200.data[p + 2] = 15; text200.data[p + 3] = 255;
+        }
+      }
+    }
+  }
+  const tRes = analyzeStickerSheetBuffer(PNG.sync.write(text200));
+  assert.equal(tRes.detected, false, '200x200 4-char monochrome text meme must NOT auto-prompt');
+});
+
+test('Studio v1.3 UX upgrades: ui_split_sheet excludedCells, sortBy pref & monotonic createdAt, and Studio UI entrypoints', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ux-v2-'));
+  try {
+    const { store, invokeTool } = createMcpHandler({ dataDir: tmp, seedStarter: false });
+    // Default sortBy is 'newest' and persists cleanly via ui_save_prefs
+    assert.equal(store.getPrefs().sortBy, 'newest');
+    const saved = invokeTool('ui_save_prefs', { sortBy: 'popular' }).structuredContent;
+    assert.equal(saved.prefs.sortBy, 'popular');
+    assert.equal(store.getPrefs({ fresh: true }).sortBy, 'popular');
+    // Invalid sortBy falls back safely to 'newest'
+    const fallback = invokeTool('ui_save_prefs', { sortBy: 'bogus_sort' }).structuredContent;
+    assert.equal(fallback.prefs.sortBy, 'newest');
+
+    // Batch insert assigns strictly monotonic createdAt exposed via toPublicDetail / ui_list
+    const sheet = makeCanvas(200, 200, [255, 255, 255, 255]);
+    for (let r = 0; r < 2; r++) {
+      for (let c = 0; c < 2; c++) {
+        const rx = 20 + c * 100;
+        const ry = 20 + r * 100;
+        for (let y = ry; y < ry + 60; y++) {
+          for (let x = rx; x < rx + 60; x++) {
+            const p = (y * 200 + x) << 2;
+            sheet.data[p] = (r * 90 + 50) & 255;
+            sheet.data[p + 1] = (c * 100 + 80) & 255;
+            sheet.data[p + 2] = ((r + c) * 60 + 100) & 255;
+            sheet.data[p + 3] = 255;
+          }
+        }
+      }
+    }
+    const splitRes = invokeTool('ui_split_sheet', {
+      data: `data:image/png;base64,${PNG.sync.write(sheet).toString('base64')}`,
+      filename: 'test_grid.png',
+      rows: 2,
+      cols: 2,
+      colCuts: [0, 100, 200],
+      rowCuts: [0, 100, 200],
+      excludedCells: ['1,1'],
+    }).structuredContent;
+    assert.equal(splitRes.added, 3);
+    assert.equal(splitRes.skippedExcluded, 1);
+
+    const listRes = invokeTool('ui_list').structuredContent;
+    assert.equal(listRes.stickers.length, 3);
+    const ts = listRes.stickers.map((s) => Date.parse(s.createdAt));
+    assert.ok(ts[0] < ts[1] && ts[1] < ts[2], `Expected strictly ascending batch createdAt timestamps, got ${JSON.stringify(ts)}`);
+
+    // Built Studio HTML contains all prominent entrypoints, marquee box, sort selector, and interactive split overlay hooks
+    const htmlSrc = fs.readFileSync(path.resolve('src', 'ui', 'index.html'), 'utf8');
+    assert.match(htmlSrc, /id="btnQuickSplit"/);
+    assert.match(htmlSrc, /id="btnBulkSplit"/);
+    assert.match(htmlSrc, /id="sortSelect"/);
+    assert.match(htmlSrc, /id="marqueeBox"/);
+    assert.match(htmlSrc, /id="btnSplitResetCustom"/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

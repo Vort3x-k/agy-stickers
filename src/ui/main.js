@@ -6,6 +6,7 @@ import {
   MOOD_COLORS,
   SVG_CHECK,
   SVG_PEN,
+  SVG_SCISSORS,
   SVG_STAR_FILLED,
   SVG_STAR_OUTLINE,
 } from './strings.js';
@@ -35,6 +36,7 @@ let ctxDeleteTimer = null;
 const deletingIds = new Set();
 let drawerBusy = false;
 let suppressCtxScrollCloseUntil = 0;
+let suppressNextClickUntil = 0;
 let ctxAnchorCoords = { x: 8, y: 8 };
 
 async function callTool(name, args = {}, opts) {
@@ -173,6 +175,14 @@ function applyStaticLocaleText() {
   for (const b of $('densityPicker').querySelectorAll('.menu-opt')) b.textContent = L.densities[b.dataset.density] || b.dataset.density;
   for (const b of $('cooldownLevelPicker').querySelectorAll('.menu-opt')) b.textContent = L.cooldownLevels[b.dataset.cooldown] || b.dataset.cooldown;
   for (const b of $('aiPolicyGroup').querySelectorAll('.policy-btn')) b.textContent = L.aiPolicies[b.dataset.policy] || b.dataset.policy;
+  const sortSel = $('sortSelect');
+  if (sortSel) {
+    sortSel.setAttribute('aria-label', L.sortLabel);
+    sortSel.title = L.sortLabel;
+    for (const opt of sortSel.options) {
+      if (L.sortOptions?.[opt.value]) opt.textContent = L.sortOptions[opt.value];
+    }
+  }
   if (splitModal.isOpen()) splitModal.renderModal();
   if (state.ctxStickerId) {
     const curCtx = state.stickers.find((x) => x.id === state.ctxStickerId);
@@ -196,6 +206,8 @@ function applyStaticLocaleText() {
 function applyPrefsToDom() {
   document.body.dataset.surface = state.prefs.surface || 'auto';
   document.body.dataset.density = state.prefs.density || 'cozy';
+  const sortSel = $('sortSelect');
+  if (sortSel) sortSel.value = state.prefs.sortBy || 'newest';
   for (const [groupId, attr, val] of [
     ['surfacePicker', 'surface', state.prefs.surface],
     ['densityPicker', 'density', state.prefs.density],
@@ -218,6 +230,15 @@ async function persistPrefs(partial) {
 
 function filteredStickers() {
   const q = state.query.trim().toLowerCase();
+  const sortBy = state.prefs.sortBy || 'newest';
+  const indexMap = new Map();
+  state.stickers.forEach((s, i) => indexMap.set(s.id, i));
+  const cmpTimeDesc = (a, b) => {
+    const ta = a.createdAt ? Date.parse(a.createdAt) || 0 : 0;
+    const tb = b.createdAt ? Date.parse(b.createdAt) || 0 : 0;
+    if (tb !== ta) return tb - ta;
+    return (indexMap.get(b.id) || 0) - (indexMap.get(a.id) || 0);
+  };
   return state.stickers
     .filter((s) => {
       if (state.tab === 'pinned' && !s.pinned) return false;
@@ -231,7 +252,21 @@ function filteredStickers() {
       }
       return true;
     })
-    .sort((a, b) => (Boolean(b.pinned) !== Boolean(a.pinned) ? (b.pinned ? 1 : -1) : (b.useCount || 0) - (a.useCount || 0)));
+    .sort((a, b) => {
+      if (sortBy === 'oldest') return -cmpTimeDesc(a, b);
+      if (sortBy === 'name') return String(a.name || '').localeCompare(String(b.name || ''), activeLang() === 'zh' ? 'zh-Hans-CN' : 'en');
+      if (sortBy === 'pending') {
+        if (Boolean(b.pendingTag) !== Boolean(a.pendingTag)) return b.pendingTag ? 1 : -1;
+        return cmpTimeDesc(a, b);
+      }
+      if (sortBy === 'popular') {
+        if (Boolean(b.pinned) !== Boolean(a.pinned)) return b.pinned ? 1 : -1;
+        const uc = (b.useCount || 0) - (a.useCount || 0);
+        return uc !== 0 ? uc : cmpTimeDesc(a, b);
+      }
+      // Default: 'newest' — freshly imported & split stickers ALWAYS surface at the top!
+      return cmpTimeDesc(a, b);
+    });
 }
 
 function renderMoodBar() {
@@ -358,6 +393,19 @@ function renderBulkBar(visibleItems = state.renderedItems) {
   $('btnBulkSelectAll').textContent = allVisible ? L.btnBulkDeselectAll : L.btnBulkSelectAll;
   $('btnBulkSelectAll').disabled = visibleIds.length === 0;
 
+  const bulkSplitBtn = $('btnBulkSplit');
+  if (bulkSplitBtn) {
+    let splittableSingle = null;
+    if (selCount === 1) {
+      const onlyId = state.selectedIds.values().next().value;
+      const rec = state.stickers.find((s) => s.id === onlyId);
+      if (rec && !rec.animated && rec.ext !== 'webp') splittableSingle = rec;
+    }
+    bulkSplitBtn.classList.toggle('hidden', !splittableSingle);
+    bulkSplitBtn.textContent = L.btnBulkSplit;
+    bulkSplitBtn.dataset.stickerId = splittableSingle ? splittableSingle.id : '';
+  }
+
   const delBtn = $('btnBulkDelete');
   const armDel = state.bulkConfirm === 'selected' && selCount > 0;
   delBtn.classList.toggle('hidden', selCount === 0 && state.clearAllPrompt);
@@ -399,6 +447,7 @@ function syncSelectionDom(visibleItems = state.renderedItems) {
 }
 
 function toggleCardSelection(s, idx, e) {
+  if (Date.now() < suppressNextClickUntil) return;
   if (state.ctxStickerId) {
     closeContextCard();
     return;
@@ -816,6 +865,19 @@ function renderAll() {
         openDrawer(s.id);
       },
     });
+    const splitBtn =
+      !s.animated && s.ext !== 'webp'
+        ? el('button', {
+            className: 'card-mini-btn edit-only',
+            title: L.cardSplitTip,
+            innerHTML: SVG_SCISSORS,
+            onclick: (e) => {
+              e.stopPropagation();
+              closeContextCard();
+              splitModal.openForExistingSticker(s.id);
+            },
+          })
+        : null;
 
     const card = el(
       'div',
@@ -835,7 +897,7 @@ function renderAll() {
           : null,
       el('div', { className: 'card-thumb' }, img, s.animated ? el('span', { className: 'badge-gif', textContent: 'GIF' }) : null),
       el('div', { className: 'card-name', textContent: s.name }),
-      el('div', { className: 'card-tools' }, pinBtn, editBtn),
+      el('div', { className: 'card-tools' }, splitBtn, pinBtn, editBtn),
     );
     card.style.setProperty('--tilt', `${idx % 2 === 0 ? -1.1 : 1.1}deg`);
     card.onclick = (e) => toggleCardSelection(s, idx, e);
@@ -1111,6 +1173,10 @@ function bindEvents() {
     state.query = e.target.value;
     renderAll();
   });
+  $('sortSelect')?.addEventListener('change', (e) => {
+    clearBulkConfirm();
+    persistPrefs({ sortBy: e.target.value });
+  });
   for (const btn of $('tabRow').querySelectorAll('.chip')) {
     btn.onclick = () => {
       clearBulkConfirm();
@@ -1186,10 +1252,17 @@ function bindEvents() {
   });
 
   $('btnAddFiles').onclick = $('btnEmptyAdd').onclick = () => $('fileInput').click();
+  $('btnQuickSplit').onclick = () => { closeMenus(); $('splitInput').click(); };
   $('btnEmptyFolder').onclick = () => $('folderInput').click();
   $('btnImportFolder').onclick = () => { closeMenus(); $('folderInput').click(); };
   $('btnImportZip').onclick = () => { closeMenus(); $('zipInput').click(); };
   $('btnMenuSplitSheet').onclick = () => { closeMenus(); $('splitInput').click(); };
+  $('btnBulkSplit').onclick = () => {
+    const id = $('btnBulkSplit')?.dataset?.stickerId;
+    if (!id) return;
+    clearSelection();
+    splitModal.openForExistingSticker(id);
+  };
   $('btnDrawerSplit').onclick = () => {
     if (state.editingId && !drawerBusy) splitModal.openForExistingSticker(state.editingId);
   };
@@ -1282,6 +1355,125 @@ function bindEvents() {
   $('btnBulkDelete').onclick = () => runBulkDelete(false);
   $('btnBulkClearAll').onclick = () => runBulkDelete(true);
   $('btnBulkDone').onclick = () => clearSelection();
+
+  // Desktop-style Left-Mouse Drag Box (Marquee) Selection inside #gridWrap
+  (() => {
+    const wrap = $('gridWrap');
+    const box = $('marqueeBox');
+    if (!wrap || !box) return;
+    let mDrag = null;
+    let autoScrollRaf = 0;
+
+    const anyModalOpen = () =>
+      !$('drawer').classList.contains('hidden') ||
+      !$('apiDrawer').classList.contains('hidden') ||
+      splitModal.isOpen();
+
+    const updateMarquee = () => {
+      if (!mDrag || !mDrag.active) return;
+      const wRect = wrap.getBoundingClientRect();
+      const curX = Math.max(0, Math.min(wrap.scrollWidth, mDrag.lastClientX - wRect.left + wrap.scrollLeft));
+      const curY = Math.max(0, Math.min(wrap.scrollHeight, mDrag.lastClientY - wRect.top + wrap.scrollTop));
+      const left = Math.min(mDrag.startX, curX);
+      const top = Math.min(mDrag.startY, curY);
+      const width = Math.abs(curX - mDrag.startX);
+      const height = Math.abs(curY - mDrag.startY);
+      box.style.left = `${left}px`;
+      box.style.top = `${top}px`;
+      box.style.width = `${width}px`;
+      box.style.height = `${height}px`;
+
+      const selL = wRect.left + left - wrap.scrollLeft;
+      const selR = selL + width;
+      const selT = wRect.top + top - wrap.scrollTop;
+      const selB = selT + height;
+
+      const nextSet = new Set(mDrag.baseSelected);
+      for (const card of $('grid').children) {
+        const id = card.dataset?.id;
+        if (!id) continue;
+        const r = card.getBoundingClientRect();
+        if (r.right >= selL && r.left <= selR && r.bottom >= selT && r.top <= selB) {
+          nextSet.add(id);
+        }
+      }
+      state.selectedIds = nextSet;
+      state.clearAllPrompt = false;
+      clearBulkConfirm();
+      syncSelectionDom();
+    };
+
+    const tickAutoScroll = () => {
+      autoScrollRaf = 0;
+      if (!mDrag || !mDrag.active) return;
+      const wRect = wrap.getBoundingClientRect();
+      const edge = 36;
+      let delta = 0;
+      if (mDrag.lastClientY < wRect.top + edge) delta = -Math.ceil(((wRect.top + edge - mDrag.lastClientY) / edge) * 14);
+      else if (mDrag.lastClientY > wRect.bottom - edge) delta = Math.ceil(((mDrag.lastClientY - (wRect.bottom - edge)) / edge) * 14);
+      if (delta !== 0) {
+        const prev = wrap.scrollTop;
+        wrap.scrollTop = prev + delta;
+        if (wrap.scrollTop !== prev) updateMarquee();
+        autoScrollRaf = requestAnimationFrame(tickAutoScroll);
+      }
+    };
+
+    const onMove = (e) => {
+      if (!mDrag) return;
+      mDrag.lastClientX = e.clientX;
+      mDrag.lastClientY = e.clientY;
+      if (!mDrag.active) {
+        if (Math.hypot(e.clientX - mDrag.startClientX, e.clientY - mDrag.startClientY) < 6) return;
+        mDrag.active = true;
+        closeMenus();
+        document.body.classList.add('is-marquee-dragging');
+        box.classList.remove('hidden');
+      }
+      e.preventDefault();
+      updateMarquee();
+      if (!autoScrollRaf) autoScrollRaf = requestAnimationFrame(tickAutoScroll);
+    };
+
+    const stopMarquee = () => {
+      if (!mDrag) return;
+      const wasActive = mDrag.active;
+      mDrag = null;
+      if (autoScrollRaf) {
+        cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = 0;
+      }
+      box.classList.add('hidden');
+      document.body.classList.remove('is-marquee-dragging');
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', stopMarquee);
+      window.removeEventListener('blur', stopMarquee);
+      if (wasActive) suppressNextClickUntil = Date.now() + 200;
+    };
+
+    wrap.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || anyModalOpen()) return;
+      if (e.target.closest?.('button, input, select, textarea, a, .pinned-shelf, .empty-state, #ctxCard')) return;
+      if (state.renderedItems.length === 0) return;
+      const wRect = wrap.getBoundingClientRect();
+      // Ignore clicks on the native vertical scrollbar strip
+      if (e.clientX >= wRect.left + wrap.clientWidth) return;
+      const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+      mDrag = {
+        active: false,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        lastClientX: e.clientX,
+        lastClientY: e.clientY,
+        startX: e.clientX - wRect.left + wrap.scrollLeft,
+        startY: e.clientY - wRect.top + wrap.scrollTop,
+        baseSelected: additive ? new Set(state.selectedIds) : new Set(),
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', stopMarquee);
+      window.addEventListener('blur', stopMarquee);
+    });
+  })();
 
   for (const b of $('tagModeGroup').querySelectorAll('.tag-mode-btn')) {
     b.onclick = () => {
