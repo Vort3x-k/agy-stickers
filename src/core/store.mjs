@@ -226,6 +226,12 @@ export function sha256Hex(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+function nextMonotonicIso(prevIso, floorMs = Date.now()) {
+  const prevMs = prevIso ? Date.parse(prevIso) : 0;
+  const base = Number.isFinite(prevMs) && prevMs > 0 ? Math.max(floorMs, prevMs + 1) : floorMs;
+  return new Date(base).toISOString();
+}
+
 function allocateUniqueNameFromLookup(hasLower, baseName) {
   const candidate = sanitizeName(baseName);
   if (!hasLower(candidate.toLowerCase())) return candidate;
@@ -366,7 +372,7 @@ export class StickerStore {
 
   _writeIndex(doc) {
     doc.schemaVersion = SCHEMA_VERSION;
-    doc.updatedAt = new Date().toISOString();
+    doc.updatedAt = nextMonotonicIso(doc.updatedAt);
     const json = JSON.stringify(doc, null, 2);
     try {
       atomicWriteFileSync(this.indexPath, json);
@@ -452,6 +458,16 @@ export class StickerStore {
 
   getByHash(hash) {
     return this._loadCache().byHash.get(hash) || null;
+  }
+
+  hasLiveMedia(sticker) {
+    try {
+      const fp = this.mediaPathFor(sticker);
+      const st = fs.statSync(fp);
+      return st.isFile() && st.size > 0;
+    } catch {
+      return false;
+    }
   }
 
   readMediaBytes(sticker) {
@@ -546,8 +562,8 @@ export class StickerStore {
   addSticker(options) {
     const res = this.addStickersBatch([{ autoRename: false, dedupeByHash: true, ...options }]);
     if (res.errors.length > 0) throw new Error(res.errors[0]);
-    if (res.added.length > 0) return { added: true, duplicate: false, sticker: res.added[0] };
-    return { added: false, duplicate: true, sticker: res.duplicates[0] };
+    if (res.added.length > 0) return { added: true, duplicate: false, repaired: false, sticker: res.added[0] };
+    return { added: false, duplicate: true, repaired: res.repaired > 0, sticker: res.duplicates[0] };
   }
 
   /**
@@ -555,7 +571,7 @@ export class StickerStore {
    */
   addStickersBatch(items) {
     if (!Array.isArray(items) || items.length === 0) {
-      return { added: [], duplicates: [], errors: [] };
+      return { added: [], duplicates: [], repaired: 0, errors: [] };
     }
     return withFileLockSync(this.lockPath, () => {
       const doc = this.readIndex({ fresh: true });
@@ -565,16 +581,84 @@ export class StickerStore {
       for (const s of doc.stickers) {
         existingByName.set(s.name.toLowerCase(), s);
         existingIds.add(s.id);
-        if (s.hash && !existingByHash.has(s.hash)) existingByHash.set(s.hash, s);
+        if (s.hash) {
+          if (!existingByHash.has(s.hash) || (!this.hasLiveMedia(existingByHash.get(s.hash)) && this.hasLiveMedia(s))) {
+            existingByHash.set(s.hash, s);
+          }
+        }
       }
 
       const fps = this.readFingerprints();
+      let indexDirty = false;
       let fpsDirty = false;
+      let repaired = 0;
       const added = [];
       const duplicates = [];
       const errors = [];
       const baseMs = Date.now();
       let seq = 0;
+
+      const healOrDedupeExisting = (existingRec, { buffer, ext, hash, meta }) => {
+        if (this.hasLiveMedia(existingRec)) {
+          duplicates.push(existingRec);
+          return;
+        }
+        const oldExt = existingRec.ext;
+        const oldMediaKey = `${existingRec.hash}.${oldExt}`;
+        const targetMediaKey = `${hash}.${ext}`;
+        const targetMediaFile = path.join(this.mediaDir, targetMediaKey);
+
+        atomicWriteFileSync(targetMediaFile, buffer);
+
+        this._evictMediaLru(oldMediaKey);
+        if (targetMediaKey !== oldMediaKey) {
+          this._evictMediaLru(targetMediaKey);
+          if (oldExt && oldExt !== ext) {
+            const oldFile = path.join(this.mediaDir, oldMediaKey);
+            try {
+              const stOld = fs.statSync(oldFile);
+              if (
+                stOld.isFile() &&
+                stOld.size === 0 &&
+                !doc.stickers.some((s) => s !== existingRec && s.hash === existingRec.hash && s.ext === oldExt)
+              ) {
+                fs.unlinkSync(oldFile);
+              }
+            } catch {}
+          }
+        }
+
+        existingRec.hash = hash;
+        if (existingRec.ext !== ext) existingRec.ext = ext;
+        existingRec.bytes = buffer.length;
+        existingRec.width = meta.width ? Number(meta.width) : Number(existingRec.width || 0);
+        existingRec.height = meta.height ? Number(meta.height) : Number(existingRec.height || 0);
+        existingRec.animated = Boolean(meta.animated ?? ext === 'gif');
+        if (meta.dhash) existingRec.dhash = meta.dhash;
+        else if (existingRec.dhash === undefined) existingRec.dhash = null;
+        existingRec.updatedAt = nextMonotonicIso(existingRec.updatedAt, baseMs + seq);
+        seq++;
+
+        for (const other of doc.stickers) {
+          if (other !== existingRec && other.hash === hash && !this.hasLiveMedia(other)) {
+            other.ext = ext;
+            other.bytes = buffer.length;
+            if (meta.width) other.width = Number(meta.width);
+            if (meta.height) other.height = Number(meta.height);
+            other.animated = existingRec.animated;
+            if (meta.dhash) other.dhash = meta.dhash;
+            other.updatedAt = existingRec.updatedAt;
+          }
+        }
+
+        if (meta.fingerprint) {
+          fps[hash] = meta.fingerprint;
+          fpsDirty = true;
+        }
+        indexDirty = true;
+        repaired++;
+        duplicates.push(existingRec);
+      };
 
       for (const item of items) {
         try {
@@ -601,7 +685,7 @@ export class StickerStore {
 
           const hash = item.hash || sha256Hex(buffer);
           if (dedupeByHash && existingByHash.has(hash)) {
-            duplicates.push(existingByHash.get(hash));
+            healOrDedupeExisting(existingByHash.get(hash), { buffer, ext, hash, meta });
             continue;
           }
 
@@ -610,7 +694,7 @@ export class StickerStore {
           if (sameName) {
             if (!autoRename) {
               if (sameName.hash === hash) {
-                duplicates.push(sameName);
+                healOrDedupeExisting(sameName, { buffer, ext, hash, meta });
                 continue;
               }
               throw new Error(`Sticker name "${finalName}" already exists`);
@@ -619,7 +703,15 @@ export class StickerStore {
           }
 
           const mediaFile = path.join(this.mediaDir, `${hash}.${ext}`);
-          if (!fs.existsSync(mediaFile)) atomicWriteFileSync(mediaFile, buffer);
+          let hasValidFile = false;
+          try {
+            const st = fs.statSync(mediaFile);
+            hasValidFile = st.isFile() && st.size > 0;
+          } catch {}
+          if (!hasValidFile) {
+            atomicWriteFileSync(mediaFile, buffer);
+            this._evictMediaLru(`${hash}.${ext}`);
+          }
 
           let uniqueId = `stk_${hash.slice(0, 12)}`;
           if (existingIds.has(uniqueId)) uniqueId = `stk_${hash.slice(0, 8)}_${crypto.randomBytes(2).toString('hex')}`;
@@ -654,6 +746,7 @@ export class StickerStore {
           existingIds.add(uniqueId);
           existingByHash.set(hash, record);
           added.push(record);
+          indexDirty = true;
 
           if (meta.fingerprint) {
             fps[hash] = meta.fingerprint;
@@ -674,11 +767,13 @@ export class StickerStore {
           else kept.push(s);
         }
         if (removedStarters.length > 0) doc.stickers = kept;
+      }
+      if (indexDirty) {
         this._writeIndex(doc);
+      }
+      if (removedStarters.length > 0) {
         if (this._cleanupOrphanMedia(doc.stickers, removedStarters, fps)) fpsDirty = true;
-        if (removedStarters.length > 0) {
-          pruneUsageOrphans(this.dataDir, new Set(doc.stickers.map((s) => s.id)));
-        }
+        pruneUsageOrphans(this.dataDir, new Set(doc.stickers.map((s) => s.id)));
       }
       if (fpsDirty) {
         try {
@@ -687,7 +782,14 @@ export class StickerStore {
           warnings.push(`Failed to persist fingerprints cache: ${err?.message || err}`);
         }
       }
-      return { added, duplicates, errors, ...(warnings.length > 0 ? { warnings } : {}), removedStarter: removedStarters.length };
+      return {
+        added,
+        duplicates,
+        repaired,
+        errors,
+        ...(warnings.length > 0 ? { warnings } : {}),
+        removedStarter: removedStarters.length,
+      };
     });
   }
 
@@ -757,14 +859,14 @@ export class StickerStore {
       if (effectiveAnnotated !== undefined) cur.annotated = effectiveAnnotated;
       if (pendingTag !== undefined) cur.pendingTag = Boolean(pendingTag);
       else if (!keepBlankPending && hasMetaEdit && (targetKw.length > 0 || effectiveAnnotated === true)) cur.pendingTag = false;
-      cur.updatedAt = new Date().toISOString();
+      cur.updatedAt = nextMonotonicIso(cur.updatedAt);
 
       this._writeIndex(doc);
       return { oldName, sticker: cur };
     });
   }
 
-  applyBatchTags(items, { markAnnotated = false, onlyPending = false, expectedUpdatedAt = null } = {}) {
+  applyBatchTags(items, { markAnnotated = false, onlyPending = false, expectedUpdatedAt = null, updatedIds = null } = {}) {
     if (!Array.isArray(items) || items.length === 0) {
       return { updated: 0, errors: [], safetyProtected: { manual_only: [], dampen: [] } };
     }
@@ -839,8 +941,9 @@ export class StickerStore {
 
           rec.pendingTag = false;
           if (markAnnotated) rec.annotated = true;
-          rec.updatedAt = new Date().toISOString();
+          rec.updatedAt = nextMonotonicIso(rec.updatedAt);
           updated++;
+          if (Array.isArray(updatedIds)) updatedIds.push(rec.id);
         } catch (err) {
           errors.push(`${key}: ${err.message}`);
         }
@@ -857,7 +960,7 @@ export class StickerStore {
       const rec = this._findByKey(doc.stickers, key);
       if (!rec) throw new Error(`Sticker not found: "${key}"`);
       rec.pinned = !rec.pinned;
-      rec.updatedAt = new Date().toISOString();
+      rec.updatedAt = nextMonotonicIso(rec.updatedAt);
       this._writeIndex(doc);
       return rec;
     });
@@ -1157,7 +1260,12 @@ export class StickerStore {
         for (const entry of fs.readdirSync(this.batchesDir)) {
           const full = path.join(this.batchesDir, entry);
           try {
-            if (fs.statSync(full).isFile() && (/^(?:tag_batch_|tag_hero_|sheet_).*\.(png|jpg|webp)$/i.test(entry) || entry.endsWith('.tmp'))) {
+            if (
+              fs.statSync(full).isFile() &&
+              (/^(?:tag_batch_|tag_hero_|sheet_).*\.(?:png|jpg|webp)$/i.test(entry) ||
+                /^tag_batch_[a-z0-9_]+\.snap\.json$/i.test(entry) ||
+                entry.endsWith('.tmp'))
+            ) {
               staleBatches.push(entry);
             }
           } catch {}

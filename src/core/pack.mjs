@@ -141,12 +141,13 @@ export function buildDedupIndexFromStore(
   store,
   { includePerceptual = true, thresholds = DEFAULT_DEDUP_THRESHOLDS } = {},
 ) {
-  const existing = store.listAll();
+  const existing = store.listAll({ fresh: true });
   const fps = includePerceptual ? store.readFingerprints() : {};
   let fpsUpgraded = false;
   const idx = new DedupIndex([], thresholds);
 
   for (const s of existing) {
+    if (!store.hasLiveMedia(s)) continue;
     if (!includePerceptual) {
       idx.add(null, s.hash);
       continue;
@@ -188,7 +189,7 @@ export function stageStickerCandidate(dedup, buf, { dedupePerceptual = true, ...
   const ext = detectImageFormat(buf);
   if (!ext || buf.length > MAX_IMAGE_BYTES) return { status: 'unsupported' };
   const hash = sha256Hex(buf);
-  if (dedup.hasExactHash(hash)) return { status: 'exact_dup' };
+  if (dedup.hasExactHash(hash)) return { status: 'exact_dup', hash };
   const meta = inspectImage(buf, { includeFingerprint: true, fullGifKeyframes: false });
   if (!meta.width || !meta.height) return { status: 'unsupported' };
   if (dedupePerceptual && meta.fingerprint) {
@@ -278,19 +279,26 @@ export function exportStickerPack(store, { outPath } = {}) {
   return { path: targetPath, count: manifestEntries.length, bytes: zipped.length };
 }
 
-export function safeUnzipLimited(zipBuffer, { maxEntries = MAX_PACK_COUNT + 5, maxTotalBytes = MAX_PACK_BYTES * 2, maxEntryBytes = MAX_IMAGE_BYTES } = {}) {
+export function safeUnzipLimited(
+  zipBuffer,
+  {
+    maxEntries = MAX_PACK_COUNT + 5,
+    maxTotalBytes = MAX_PACK_BYTES * 2,
+    maxEntryBytes = MAX_IMAGE_BYTES,
+    maxRawEntries = Math.max(maxEntries * 8, 4096),
+  } = {},
+) {
   const u8 = new Uint8Array(zipBuffer.buffer, zipBuffer.byteOffset, zipBuffer.byteLength);
   const entries = Object.create(null);
   let entryCount = 0;
   let rawEntryCount = 0;
-  const maxRawEntries = Math.max(maxEntries * 8, 4096);
   let declaredTotal = 0;
   let totalUncompressed = 0;
 
   const unzip = new Unzip((file) => {
+    if (++rawEntryCount > maxRawEntries) throw new Error(`Too many entries in pack (limit ${MAX_PACK_COUNT})`);
     const rawName = String(file.name || '');
     if (rawName.endsWith('/')) return;
-    if (++rawEntryCount > maxRawEntries) throw new Error(`Too many entries in pack (limit ${MAX_PACK_COUNT})`);
     const normName = safeZipRelPath(rawName);
     const isJunk = isZipJunkEntry(normName);
     if (!isJunk && ++entryCount > maxEntries) throw new Error(`Too many entries in pack (limit ${MAX_PACK_COUNT})`);
@@ -409,6 +417,7 @@ export function importStickerPack(store, zipBuffer, { dedupePerceptual = false }
   errors.push(...batchRes.errors);
   return {
     added: batchRes.added.length,
+    ...(batchRes.repaired > 0 ? { repaired: batchRes.repaired } : {}),
     skippedDuplicate: counts.skippedDuplicate,
     skippedExact: counts.skippedExact,
     skippedPerceptual: counts.skippedPerceptual,
@@ -479,6 +488,7 @@ export function importLocalFolder(
     folderHint: path.basename(absDir),
     scanned,
     added: batchRes.added.length,
+    ...(batchRes.repaired > 0 ? { repaired: batchRes.repaired } : {}),
     skippedDuplicate: counts.skippedDuplicate,
     skippedExact: counts.skippedExact,
     skippedPerceptual: counts.skippedPerceptual,

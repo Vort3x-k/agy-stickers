@@ -15,10 +15,12 @@ import {
   MAX_IMAGE_BYTES,
   MAX_PACK_BYTES,
   StickerStore,
+  atomicWriteFileSync,
   resolveDataDir,
   sanitizeKeywords,
   sanitizeLore,
   sanitizeName,
+  sha256Hex,
 } from '../core/store.mjs';
 import { searchStickers } from '../core/search.mjs';
 import {
@@ -54,9 +56,13 @@ import {
 import { APP_VERSION } from '../core/version.mjs';
 import { isMainEntry, samePath } from '../core/runtime.mjs';
 
-const BATCH_TEMP_FILE_RE = /^tag_(?:batch|hero)_[a-z0-9_]+\.png$/i;
+const BATCH_TEMP_FILE_RE = /^(?:tag_(?:batch|hero)_[a-z0-9_]+\.png|tag_batch_[a-z0-9_]+\.snap\.json)$/i;
 const BATCH_SHEET_FILE_RE = /^tag_batch_[a-z0-9_]+\.png$/i;
+const BATCH_SNAP_FILE_RE = /^tag_batch_[a-z0-9_]+\.snap\.json$/i;
 const BATCH_SHEET_STAMP_RE = /^tag_batch_(\d+_[a-f0-9]{6})\.png$/i;
+const MAX_TRACKED_BATCHES = 64;
+const MAX_CONSUMED_BATCH_KEYS = 256;
+const CONSUMED_BATCH_SENTINEL = '\0__CONSUMED_BATCH__';
 
 export const APP_URI = 'ui://agy-stickers/studio.html';
 export const APP_MIME = 'text/html;profile=mcp-app';
@@ -335,6 +341,136 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
     try { store.ensureStarterSeeded(root); } catch {}
   }
 
+  const activeControllers = new Map();
+  const preparedBatchSnapshots = new Map();
+  const consumedBatchKeys = new Set();
+  const batchHeroArtifacts = new Map();
+  let lastBatchTs = 0;
+
+  function nextBatchStamp() {
+    const now = Date.now();
+    lastBatchTs = now > lastBatchTs ? now : lastBatchTs + 1;
+    let stamp = `${lastBatchTs}_${crypto.randomBytes(3).toString('hex')}`;
+    while (
+      fs.existsSync(path.join(store.batchesDir, `tag_batch_${stamp}.png`)) ||
+      fs.existsSync(path.join(store.batchesDir, `tag_batch_${stamp}.snap.json`)) ||
+      preparedBatchSnapshots.has(`direct_${stamp}`)
+    ) {
+      stamp = `${++lastBatchTs}_${crypto.randomBytes(3).toString('hex')}`;
+    }
+    return stamp;
+  }
+
+  function setBoundedMap(map, key, value, maxSize) {
+    if (map.has(key)) map.delete(key);
+    while (map.size >= maxSize) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+    map.set(key, value);
+  }
+
+  function rememberConsumedBatchKey(key) {
+    if (!key) return;
+    if (consumedBatchKeys.has(key)) consumedBatchKeys.delete(key);
+    while (consumedBatchKeys.size >= MAX_CONSUMED_BATCH_KEYS) {
+      const oldest = consumedBatchKeys.values().next().value;
+      if (oldest === undefined) break;
+      consumedBatchKeys.delete(oldest);
+    }
+    consumedBatchKeys.add(key);
+  }
+
+  function readCompanionBatchSnapshot(absSheetPath) {
+    const baseName = path.basename(absSheetPath);
+    if (!BATCH_SHEET_FILE_RE.test(baseName)) return { status: 'missing', snapshot: null };
+    const snapName = baseName.replace(/\.png$/i, '.snap.json');
+    const snapPath = path.join(store.batchesDir, snapName);
+    if (!isDirectBatchTempFile(snapPath, BATCH_SNAP_FILE_RE)) return { status: 'missing', snapshot: null };
+    try {
+      const parsed = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { status: 'corrupt', snapshot: null };
+      }
+      const clean = Object.create(null);
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        if (typeof v === 'string') clean[k] = v;
+      }
+      return { status: 'ok', snapshot: clean };
+    } catch {
+      return { status: 'corrupt', snapshot: null };
+    }
+  }
+
+  function buildConsumedSentinelSnapshot() {
+    const sentinel = Object.create(null);
+    for (const s of store.listAll({ fresh: true })) sentinel[s.id] = CONSUMED_BATCH_SENTINEL;
+    return sentinel;
+  }
+
+  function parseBatchStampMs(key) {
+    const m = String(key || '').match(/^(?:tag_batch|direct)_(\d+)_/i);
+    return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+  }
+
+  function buildConservativeAggregatedSnapshot() {
+    const sources = [];
+    const seenKeys = new Set();
+    let seq = 0;
+
+    for (const [bKey, snap] of preparedBatchSnapshots.entries()) {
+      if (consumedBatchKeys.has(bKey)) continue;
+      seenKeys.add(bKey);
+      sources.push({ ts: parseBatchStampMs(bKey), order: seq++, snap });
+    }
+
+    // Always merge uncleaned disk .snap.json files as well so a post-restart batch cannot shadow an earlier pre-restart batch
+    if (fs.existsSync(store.batchesDir)) {
+      try {
+        for (const entry of fs.readdirSync(store.batchesDir)) {
+          if (!BATCH_SNAP_FILE_RE.test(entry)) continue;
+          const bKey = entry.replace(/\.snap\.json$/i, '.png').toLowerCase();
+          if (seenKeys.has(bKey) || consumedBatchKeys.has(bKey)) continue;
+          const sheetEquiv = path.join(store.batchesDir, entry.replace(/\.snap\.json$/i, '.png'));
+          const st = readCompanionBatchSnapshot(sheetEquiv);
+          if (st.status === 'ok' && st.snapshot) {
+            seenKeys.add(bKey);
+            sources.push({ ts: parseBatchStampMs(entry), order: seq++, snap: st.snapshot });
+          }
+        }
+      } catch {}
+    }
+
+    sources.sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.order - b.order));
+    const merged = Object.create(null);
+    for (const { snap } of sources) {
+      for (const [id, updatedAt] of Object.entries(snap)) {
+        if (!Object.prototype.hasOwnProperty.call(merged, id)) {
+          merged[id] = updatedAt;
+        }
+      }
+    }
+    return merged;
+  }
+
+  function pruneUpdatedIdsFromActiveSnapshots(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    const doneSet = new Set(ids);
+    for (const [bKey, snap] of Array.from(preparedBatchSnapshots.entries())) {
+      for (const uid of doneSet) {
+        if (Object.prototype.hasOwnProperty.call(snap, uid)) {
+          delete snap[uid];
+        }
+      }
+      if (Object.keys(snap).length === 0) {
+        preparedBatchSnapshots.delete(bKey);
+        rememberConsumedBatchKey(bKey);
+      }
+    }
+  }
+
   function cleanupOldBatches() {
     try {
       const now = Date.now();
@@ -604,7 +740,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           return jsonRes({ done: true, mode: tagMode, pending_total: 0, message: 'All stickers are already tagged.' }, true);
         }
         const batch = pending.slice(0, size);
-        for (const s of batch) preparedSnapshots[s.id] = s.updatedAt || '';
+        const batchSnapshot = Object.create(null);
+        for (const s of batch) batchSnapshot[s.id] = s.updatedAt || '';
         const entries = batch.map((s) => ({
           id: s.id,
           name: s.name,
@@ -613,12 +750,19 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           buffer: store.readMediaBytes(s),
         }));
         const { pngBuffer, sheetItems, directItems } = buildContactSheet(entries, { cellSize: 400, cols: 4 });
-        const batchStamp = `${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+        const batchStamp = nextBatchStamp();
         let sheetPath = null;
         if (pngBuffer) {
           sheetPath = path.join(store.batchesDir, `tag_batch_${batchStamp}.png`);
           fs.writeFileSync(sheetPath, pngBuffer);
+          const snapPath = path.join(store.batchesDir, `tag_batch_${batchStamp}.snap.json`);
+          try {
+            atomicWriteFileSync(snapPath, JSON.stringify(batchSnapshot));
+          } catch {}
         }
+        const batchKey = sheetPath ? path.basename(sheetPath).toLowerCase() : `direct_${batchStamp}`;
+        consumedBatchKeys.delete(batchKey);
+        setBoundedMap(preparedBatchSnapshots, batchKey, batchSnapshot, MAX_TRACKED_BATCHES);
 
         const heroPaths = [];
         if (isPrecision) {
@@ -644,12 +788,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
             it.zoomPath = it.mediaPath;
           }
           if (sheetPath && heroPaths.length > 0) {
-            const artifactKey = path.basename(sheetPath).toLowerCase();
-            if (batchHeroArtifacts.size >= 64 && !batchHeroArtifacts.has(artifactKey)) {
-              const firstKey = batchHeroArtifacts.keys().next().value;
-              if (firstKey !== undefined) batchHeroArtifacts.delete(firstKey);
-            }
-            batchHeroArtifacts.set(artifactKey, heroPaths);
+            setBoundedMap(batchHeroArtifacts, batchKey, heroPaths, MAX_TRACKED_BATCHES);
           }
         }
 
@@ -719,39 +858,82 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
       }
 
       case 'apply_tag_batch': {
-        const res = store.applyBatchTags(args.items, {
-          markAnnotated: false,
-          onlyPending: true,
-          expectedUpdatedAt: preparedSnapshots,
-        });
+        let validSheetAbs = null;
+        let validSheetBase = '';
+        let validBatchKey = '';
         if (args.cleanup_sheet_path) {
           const abs = path.resolve(String(args.cleanup_sheet_path));
           const baseName = path.basename(abs);
           // Only act on direct children of store.batchesDir matching tag_batch_*.png (blocks traversal, junctions, and external-path spoofing)
           if (samePath(path.dirname(abs), store.batchesDir) && BATCH_SHEET_FILE_RE.test(baseName)) {
-            safeUnlinkInBatches(abs, BATCH_SHEET_FILE_RE);
-            const artifactKey = baseName.toLowerCase();
-            const linkedHeroes = batchHeroArtifacts.get(artifactKey);
-            if (linkedHeroes) {
-              for (const hp of linkedHeroes) safeUnlinkInBatches(hp, BATCH_TEMP_FILE_RE);
-              batchHeroArtifacts.delete(artifactKey);
-            }
-            // Process-restart fallback: require the full timestamp+6hex batch stamp so short prefixes cannot delete sibling batches
-            const stampMatch = baseName.match(BATCH_SHEET_STAMP_RE);
-            if (stampMatch && fs.existsSync(store.batchesDir)) {
-              const heroPrefix = `tag_hero_${stampMatch[1]}_`;
-              try {
-                for (const f of fs.readdirSync(store.batchesDir)) {
-                  if (f.startsWith(heroPrefix) && f.endsWith('.png')) {
-                    safeUnlinkInBatches(path.join(store.batchesDir, f), BATCH_TEMP_FILE_RE);
-                  }
-                }
-              } catch {}
-            }
+            validSheetAbs = abs;
+            validSheetBase = baseName;
+            validBatchKey = baseName.toLowerCase();
           }
         }
+
+        const hasItems = Array.isArray(args.items) && args.items.length > 0;
+        let expectedUpdatedAt = null;
+        if (hasItems) {
+          if (validBatchKey) {
+            if (consumedBatchKeys.has(validBatchKey)) {
+              expectedUpdatedAt = buildConsumedSentinelSnapshot();
+            } else if (preparedBatchSnapshots.has(validBatchKey)) {
+              expectedUpdatedAt = preparedBatchSnapshots.get(validBatchKey);
+            } else {
+              const snapState = readCompanionBatchSnapshot(validSheetAbs);
+              if (snapState.status === 'ok') {
+                expectedUpdatedAt = snapState.snapshot;
+              } else if (snapState.status === 'corrupt' || !isDirectBatchTempFile(validSheetAbs, BATCH_SHEET_FILE_RE)) {
+                expectedUpdatedAt = buildConsumedSentinelSnapshot();
+              }
+            }
+          } else {
+            expectedUpdatedAt = buildConservativeAggregatedSnapshot();
+          }
+        }
+
+        const updatedIds = [];
+        const res = store.applyBatchTags(args.items, {
+          markAnnotated: false,
+          onlyPending: true,
+          expectedUpdatedAt,
+          updatedIds,
+        });
+
+        if (validSheetAbs) {
+          safeUnlinkInBatches(validSheetAbs, BATCH_SHEET_FILE_RE);
+          const snapName = validSheetBase.replace(/\.png$/i, '.snap.json');
+          safeUnlinkInBatches(path.join(store.batchesDir, snapName), BATCH_SNAP_FILE_RE);
+          const linkedHeroes = batchHeroArtifacts.get(validBatchKey);
+          if (linkedHeroes) {
+            for (const hp of linkedHeroes) safeUnlinkInBatches(hp, BATCH_TEMP_FILE_RE);
+            batchHeroArtifacts.delete(validBatchKey);
+          }
+          // Process-restart fallback: require the full timestamp+6hex batch stamp so short prefixes cannot delete sibling batches
+          const stampMatch = validSheetBase.match(BATCH_SHEET_STAMP_RE);
+          if (stampMatch && fs.existsSync(store.batchesDir)) {
+            const heroPrefix = `tag_hero_${stampMatch[1]}_`;
+            try {
+              for (const f of fs.readdirSync(store.batchesDir)) {
+                if (f.startsWith(heroPrefix) && f.endsWith('.png')) {
+                  safeUnlinkInBatches(path.join(store.batchesDir, f), BATCH_TEMP_FILE_RE);
+                }
+              }
+            } catch {}
+          }
+          preparedBatchSnapshots.delete(validBatchKey);
+          rememberConsumedBatchKey(validBatchKey);
+        }
+
+        if (updatedIds.length > 0) {
+          pruneUpdatedIdsFromActiveSnapshots(updatedIds);
+        }
+
         const remaining = store.stats().pendingTag;
         if (remaining === 0 && fs.existsSync(store.batchesDir)) {
+          for (const k of preparedBatchSnapshots.keys()) rememberConsumedBatchKey(k);
+          preparedBatchSnapshots.clear();
           batchHeroArtifacts.clear();
           try {
             for (const f of fs.readdirSync(store.batchesDir)) {
@@ -917,6 +1099,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         const batchRes = store.addStickersBatch(staged);
         return jsonRes({
           added: batchRes.added.length,
+          ...(batchRes.repaired > 0 ? { repaired: batchRes.repaired } : {}),
           duplicates: duplicates + batchRes.duplicates.length,
           errors: [...errors, ...batchRes.errors],
           stats: store.stats(),
@@ -978,6 +1161,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
         const dedup = buildDedupIndexFromStore(store, { includePerceptual: true });
         const staged = [];
+        const cellHashes = [];
         let exactDups = 0;
         let perceptualDups = 0;
         const errors = [];
@@ -992,25 +1176,45 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
               annotated: false,
               pendingTag: true,
             });
-            if (res.status === 'ok') staged.push(res.entry);
-            else if (res.status === 'exact_dup') exactDups++;
-            else if (res.status === 'perceptual_dup') perceptualDups++;
-            else errors.push(`${name}: ${res.status}`);
+            if (res.status === 'ok') {
+              staged.push(res.entry);
+              cellHashes.push(res.entry.hash);
+            } else if (res.status === 'exact_dup') {
+              exactDups++;
+              cellHashes.push(res.hash || sha256Hex(cell.buffer));
+            } else if (res.status === 'perceptual_dup') {
+              perceptualDups++;
+            } else {
+              errors.push(`${name}: ${res.status}`);
+            }
           } catch (err) {
             errors.push(`${baseName}_${cell.row + 1}_${cell.col + 1}: ${err.message}`);
           }
         }
         const batchRes = store.addStickersBatch(staged);
         let deletedOriginal = false;
-        const canDeleteOriginal =
+        const hasNewOrRepaired = batchRes.added.length > 0 || (batchRes.repaired || 0) > 0;
+        let canDeleteOriginal =
           args.deleteOriginal === true &&
           Boolean(origRec) &&
-          batchRes.added.length > 0 &&
+          hasNewOrRepaired &&
+          sliced.cells.length > 0 &&
+          cellHashes.length === sliced.cells.length &&
           errors.length === 0 &&
           batchRes.errors.length === 0 &&
           perceptualDups === 0 &&
           batchRes.added.length + exactDups + batchRes.duplicates.length === sliced.cells.length &&
           (sliced.skippedEmpty === 0 || args.skipEmpty !== false);
+        if (canDeleteOriginal) {
+          const freshDoc = store.readIndex({ fresh: true });
+          const liveHashes = new Set();
+          for (const rec of freshDoc.stickers) {
+            if (rec.id !== origRec.id && rec.hash && store.hasLiveMedia(rec)) {
+              liveHashes.add(rec.hash);
+            }
+          }
+          canDeleteOriginal = cellHashes.every((h) => liveHashes.has(h));
+        }
         if (canDeleteOriginal) {
           try {
             store.deleteSticker(origRec.id, { strictId: true });
@@ -1019,6 +1223,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         }
         return jsonRes({
           added: batchRes.added.length,
+          ...(batchRes.repaired > 0 ? { repaired: batchRes.repaired } : {}),
           duplicates: exactDups + perceptualDups + batchRes.duplicates.length,
           exactDuplicates: exactDups + batchRes.duplicates.length,
           perceptualDuplicates: perceptualDups,
@@ -1115,10 +1320,6 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         throw new Error(`Unknown tool: ${toolName}`);
     }
   }
-
-  const activeControllers = new Map();
-  const preparedSnapshots = {};
-  const batchHeroArtifacts = new Map();
 
   function handleMessage(msg) {
     if (!msg || typeof msg !== 'object') return null;
