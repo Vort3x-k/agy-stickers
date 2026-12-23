@@ -269,26 +269,97 @@ function filteredStickers() {
     });
 }
 
-function renderMoodBar() {
-  const bar = $('moodBar');
-  const st = state.stats;
-  if (!st.total) return void bar.classList.add('hidden');
-  bar.classList.remove('hidden');
-  bar.innerHTML = '';
-  const L = t();
-  for (const [cat, cnt] of Object.entries(st.categories || {}).sort((a, b) => b[1] - a[1])) {
-    if (!cnt) continue;
-    const seg = el('div', {
-      className: 'mood-seg',
-      title: L.moodTip(catDisplayName(cat), cnt),
+function formatMoodPct(cnt, total) {
+  if (!(total > 0) || !(cnt > 0)) return '0%';
+  if (cnt >= total) return '100%';
+  const raw = (cnt / total) * 100;
+  if (raw < 1) return '<1%';
+  return `${Math.min(99, Math.round(raw))}%`;
+}
+
+function renderCategoryChips(L, st) {
+  const catRow = $('catRow');
+  catRow.innerHTML = '';
+
+  const catEntries = st.categories || {};
+  const catSum = Object.values(catEntries).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  const totalForMood = Math.max(Number(st.total) || 0, catSum);
+
+  const orderedCats = Array.from(
+    new Set([...state.categories, ...Object.keys(catEntries).filter(Boolean), ...(state.category ? [state.category] : [])]),
+  );
+  const rankIdx = new Map(orderedCats.map((c, i) => [c, i]));
+  const visibleCats = orderedCats
+    .map((cat) => ({ cat, cnt: Number(own(catEntries, cat)) || 0 }))
+    .filter(({ cat, cnt }) => cnt > 0 || state.category === cat)
+    .sort((a, b) => (b.cnt !== a.cnt ? b.cnt - a.cnt : (rankIdx.get(a.cat) || 0) - (rankIdx.get(b.cat) || 0)));
+
+  const nonZeroCats = visibleCats.filter(({ cnt }) => cnt > 0);
+  const topSummary = nonZeroCats
+    .slice(0, 3)
+    .map(({ cat, cnt }) => `${catDisplayName(cat)} ${formatMoodPct(cnt, totalForMood)}`)
+    .join(activeLang() === 'zh' ? '、' : ', ');
+
+  const allActive = state.category === '';
+  const allBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: `chip cat-chip-all${allActive ? ' active' : ''}${nonZeroCats.length > 0 ? ' has-stack' : ''}`,
+      dataset: { cat: '' },
+      'aria-pressed': String(allActive),
+      title: L.allTagsTip(totalForMood, topSummary),
       onclick: () => {
-        state.category = state.category === cat ? '' : cat;
+        clearBulkConfirm();
+        state.category = '';
         renderAll();
       },
-    });
-    seg.style.flex = String(cnt);
-    seg.style.background = own(MOOD_COLORS, cat) || '#94a3b8';
-    bar.appendChild(seg);
+    },
+    el('span', { className: 'cat-label', textContent: L.allTags }),
+  );
+  if (totalForMood > 0 && nonZeroCats.length > 0) {
+    const stackTrack = el('span', { className: 'cat-stack-track', 'aria-hidden': 'true' });
+    for (const { cat, cnt } of nonZeroCats) {
+      const seg = el('span', { className: 'cat-stack-seg' });
+      seg.style.flex = String(cnt);
+      seg.style.background = own(MOOD_COLORS, cat) || '#94a3b8';
+      stackTrack.appendChild(seg);
+    }
+    allBtn.appendChild(stackTrack);
+  }
+  catRow.appendChild(allBtn);
+
+  for (const { cat, cnt } of visibleCats) {
+    const isActive = state.category === cat;
+    const color = own(MOOD_COLORS, cat) || '#94a3b8';
+    const barPct = totalForMood > 0 && cnt > 0 ? Math.min(100, Math.max(0, (cnt / totalForMood) * 100)) : 0;
+    const pctText = formatMoodPct(cnt, totalForMood);
+    const labelText = catDisplayName(cat);
+    const tip = L.moodTip(labelText, cnt, pctText);
+    const chipBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: `chip cat-chip${isActive ? ' active' : ''}${cnt === 0 ? ' is-empty' : ''}`,
+        dataset: { cat },
+        'aria-pressed': String(isActive),
+        'aria-label': tip,
+        title: tip,
+        onclick: () => {
+          clearBulkConfirm();
+          state.category = state.category === cat ? '' : cat;
+          renderAll();
+        },
+      },
+      el('span', { className: 'cat-dot', 'aria-hidden': 'true' }),
+      el('span', { className: 'cat-label', textContent: labelText }),
+      ' ',
+      el('span', { className: 'cat-count', textContent: String(cnt) }),
+      el('span', { className: 'cat-meter', 'aria-hidden': 'true' }, el('span', { className: 'cat-meter-fill' })),
+    );
+    chipBtn.style.setProperty('--cat-color', color);
+    chipBtn.style.setProperty('--cat-pct', `${barPct.toFixed(2)}%`);
+    catRow.appendChild(chipBtn);
   }
 }
 
@@ -856,7 +927,6 @@ function renderAll() {
   $('totalPill').textContent = String(st.total);
   $('statsLine').textContent = L.statsLine(st);
 
-  renderMoodBar();
   renderPinnedShelf();
 
   const banner = $('tagBanner');
@@ -879,34 +949,7 @@ function renderAll() {
     btn.textContent = tab === 'pending' ? L.tabs.pending(st.pendingTag) : tab === 'pinned' ? L.tabs.pinned(st.pinned) : (L.tabs[tab] || tab);
   }
 
-  const catRow = $('catRow');
-  catRow.innerHTML = '';
-  catRow.appendChild(
-    el('button', {
-      className: `chip${state.category === '' ? ' active' : ''}`,
-      textContent: L.allTags,
-      onclick: () => {
-        clearBulkConfirm();
-        state.category = '';
-        renderAll();
-      },
-    }),
-  );
-  for (const cat of state.categories) {
-    const cnt = st.categories?.[cat] || 0;
-    if (cnt === 0 && state.category !== cat) continue;
-    catRow.appendChild(
-      el('button', {
-        className: `chip${state.category === cat ? ' active' : ''}`,
-        textContent: `${catDisplayName(cat)} · ${cnt}`,
-        onclick: () => {
-          clearBulkConfirm();
-          state.category = state.category === cat ? '' : cat;
-          renderAll();
-        },
-      }),
-    );
-  }
+  renderCategoryChips(L, st);
 
   syncCategorySelectOptions();
 
@@ -1246,6 +1289,8 @@ async function runBulkDelete(clearAll) {
     const sc = await callTool('ui_delete_batch', clearAll ? { clearAll: true } : { ids });
     if (clearAll) {
       state.mediaCache.clear();
+      state.category = '';
+      state.tab = 'all';
       clearSelection({ syncDom: false });
     } else {
       for (const id of sc?.deletedIds || ids) {
@@ -1279,6 +1324,20 @@ function bindEvents() {
       state.tab = btn.dataset.tab;
       renderAll();
     };
+  }
+  for (const rowId of ['tabRow', 'catRow']) {
+    $(rowId)?.addEventListener(
+      'wheel',
+      (e) => {
+        const row = e.currentTarget;
+        if (!row || row.scrollWidth <= row.clientWidth) return;
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.deltaY !== 0) {
+          row.scrollLeft += e.deltaY;
+          e.preventDefault();
+        }
+      },
+      { passive: false },
+    );
   }
   for (const [groupId, prefKey, attr] of [
     ['surfacePicker', 'surface', 'surface'],

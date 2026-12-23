@@ -22,7 +22,15 @@
 }
 
 html[data-theme="dark"] body[data-surface="auto"] {
+  --s-bg: var(--color-background-primary, #12141a);
+  --s-elev: var(--color-background-secondary, #1a1d26);
+  --s-muted: var(--color-background-tertiary, #242834);
+  --s-fg: var(--color-text-primary, #f4f4f5);
+  --s-sub: var(--color-text-secondary, #a1a1aa);
+  --s-border: var(--color-border-primary, rgba(255, 255, 255, 0.1));
   --s-warn: #fbbf24;
+  --s-dot: color-mix(in srgb, var(--s-fg) 6%, transparent);
+  --s-shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
 }
 
 /* Curated surface presets */
@@ -375,18 +383,13 @@ body[data-surface="glass"] .bulk-bar {
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 
-/* Mood Distribution Bar */
-.mood-bar { display: flex; height: 5px; width: 100%; gap: 2px; padding: 0 14px; margin-top: 8px; flex: none; }
-.mood-seg { height: 100%; border-radius: 999px; cursor: pointer; opacity: 0.82; transition: opacity 0.12s, transform 0.12s; }
-.mood-seg:hover { opacity: 1; transform: scaleY(1.5); }
-
 /* 3-Mode Tagging Banner (Compact Inline Fast/Precision Toggle) & First-time Copy Guide */
 .tag-banner {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-  margin: 8px 14px 0;
+  margin: 10px 14px 0;
   padding: 8px 11px;
   border-radius: var(--radius);
   background: linear-gradient(135deg, color-mix(in srgb, var(--s-accent) 11%, var(--s-elev)), color-mix(in srgb, #f59e0b 9%, var(--s-elev)));
@@ -524,6 +527,7 @@ body[data-surface="obsidian"] .btn-sparkle.is-precision {
 
 /* Search & Sort Toolbar */
 .toolbar { display: flex; align-items: center; gap: 6px; padding: 10px 14px 6px; flex: none; flex-wrap: nowrap; }
+.tag-banner:not(.hidden) + .toolbar { padding-top: 8px; }
 .search-box { position: relative; flex: 1 1 auto; min-width: 110px; }
 .search-ico { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--s-sub); pointer-events: none; }
 .search-input {
@@ -560,11 +564,11 @@ body[data-surface="glass"] .sort-select,
 body[data-surface="obsidian"] .sort-select { background: var(--s-elev); color: var(--s-fg); }
 .sort-select option { background: var(--s-bg); color: var(--s-fg); }
 
-/* Filter Chips */
-.filters { padding: 2px 14px 8px; display: flex; flex-direction: column; gap: 6px; flex: none; }
+/* Filter Chips & Integrated Mood Distribution Capsules */
+.filters { padding: 2px 14px 8px; display: flex; flex-direction: column; gap: 6px; flex: none; min-width: 0; }
 .chip-row, .pinned-strip { display: flex; overflow-x: auto; scrollbar-width: none; }
 .chip-row::-webkit-scrollbar, .pinned-strip::-webkit-scrollbar { display: none; }
-.chip-row { gap: 5px; padding-bottom: 1px; }
+.chip-row { align-items: center; gap: 5px; padding-bottom: 1px; overflow-y: hidden; }
 .chip {
   flex: none;
   border: 1px solid var(--s-border);
@@ -576,10 +580,184 @@ body[data-surface="obsidian"] .sort-select { background: var(--s-elev); color: v
   padding: 4px 10px;
   border-radius: 999px;
   cursor: pointer;
-  transition: all 0.12s ease;
+  white-space: nowrap;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
 }
 .chip:hover { color: var(--s-fg); border-color: color-mix(in srgb, var(--s-accent) 45%, var(--s-border)); }
+.chip:focus-visible { outline: 2px solid var(--s-accent); outline-offset: -1px; }
 .chip.active { background: var(--s-accent); border-color: var(--s-accent); color: #fffdf9; }
+
+.cat-row { align-items: center; gap: 5.5px; padding: 1px 0; min-height: 30px; scroll-padding-inline: 8px; }
+.cat-chip-all,
+.cat-chip {
+  position: relative;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  white-space: nowrap;
+}
+.cat-chip-all > *,
+.cat-chip > * { pointer-events: none; }
+
+.cat-chip-all {
+  padding: 0 10.5px;
+  font-weight: 650;
+  color: var(--s-sub);
+}
+.cat-chip-all.has-stack {
+  padding-bottom: 4px;
+}
+.cat-chip-all:hover {
+  color: var(--s-fg);
+  background: var(--s-muted);
+  border-color: color-mix(in srgb, var(--s-fg) 26%, var(--s-border));
+}
+.cat-chip-all.active {
+  background: color-mix(in srgb, var(--s-fg) 10%, var(--s-elev));
+  border-color: color-mix(in srgb, var(--s-fg) 42%, var(--s-border));
+  color: var(--s-fg);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--s-fg) 24%, transparent);
+}
+body[data-surface="glass"] .cat-chip-all.active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.38);
+}
+.cat-stack-track {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: 2.5px;
+  height: 2px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  gap: 0.75px;
+  background: color-mix(in srgb, var(--s-fg) 10%, transparent);
+}
+.cat-stack-seg {
+  height: 100%;
+  min-width: 1.5px;
+  border-radius: 999px;
+}
+
+.cat-chip {
+  --cat-color: #64748b;
+  --cat-pct: 0%;
+  gap: 4.5px;
+  padding: 0 9.5px 4px 8.5px;
+  background: var(--s-elev);
+  border-color: var(--s-border);
+  color: color-mix(in srgb, var(--s-fg) 88%, var(--s-sub));
+}
+.cat-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--cat-color);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  transition: transform 0.14s var(--spring), box-shadow 0.14s ease;
+}
+.cat-label { font-weight: 600; }
+.cat-count {
+  font-size: 10.5px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  color: var(--s-sub);
+}
+.cat-meter {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: 2.5px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--s-fg) 9%, transparent);
+  overflow: hidden;
+}
+.cat-meter-fill {
+  display: block;
+  height: 100%;
+  width: var(--cat-pct);
+  min-width: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cat-color) 88%, var(--s-fg));
+  transition: width 0.24s ease;
+}
+.cat-chip.is-empty .cat-meter-fill {
+  width: 0;
+  min-width: 0;
+}
+.cat-chip:hover {
+  background: color-mix(in srgb, var(--cat-color) 9%, var(--s-elev));
+  border-color: color-mix(in srgb, var(--cat-color) 52%, var(--s-border));
+  color: var(--s-fg);
+}
+.cat-chip:hover .cat-count {
+  color: color-mix(in srgb, var(--s-fg) 68%, var(--s-sub));
+}
+.cat-chip:focus-visible { outline-color: var(--cat-color); }
+.cat-chip.active {
+  background: color-mix(in srgb, var(--cat-color) 17%, var(--s-elev));
+  border-color: color-mix(in srgb, var(--cat-color) 72%, var(--s-fg));
+  color: color-mix(in srgb, var(--cat-color) 26%, var(--s-fg));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--cat-color) 48%, transparent);
+}
+.cat-chip.active .cat-label { font-weight: 700; }
+.cat-chip.active .cat-count {
+  color: color-mix(in srgb, var(--cat-color) 32%, var(--s-fg));
+  font-weight: 700;
+}
+.cat-chip.active .cat-dot {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cat-color) 28%, transparent);
+}
+.cat-chip.active .cat-meter {
+  background: color-mix(in srgb, var(--cat-color) 20%, rgba(0, 0, 0, 0.08));
+}
+
+html[data-theme="dark"] body[data-surface="auto"] .cat-dot,
+body[data-surface="glass"] .cat-dot,
+body[data-surface="obsidian"] .cat-dot {
+  box-shadow: 0 0 5px color-mix(in srgb, var(--cat-color) 38%, transparent);
+}
+html[data-theme="dark"] body[data-surface="auto"] .cat-meter,
+body[data-surface="glass"] .cat-meter,
+body[data-surface="obsidian"] .cat-meter,
+html[data-theme="dark"] body[data-surface="auto"] .cat-stack-track,
+body[data-surface="glass"] .cat-stack-track,
+body[data-surface="obsidian"] .cat-stack-track {
+  background: rgba(255, 255, 255, 0.11);
+}
+html[data-theme="dark"] body[data-surface="auto"] .cat-meter-fill,
+body[data-surface="glass"] .cat-meter-fill,
+body[data-surface="obsidian"] .cat-meter-fill {
+  background: var(--cat-color);
+}
+html[data-theme="dark"] body[data-surface="auto"] .cat-chip:hover,
+body[data-surface="obsidian"] .cat-chip:hover {
+  background: color-mix(in srgb, var(--cat-color) 14%, var(--s-elev));
+}
+body[data-surface="glass"] .cat-chip:hover {
+  background: color-mix(in srgb, var(--cat-color) 14%, #141822);
+}
+html[data-theme="dark"] body[data-surface="auto"] .cat-chip.active,
+body[data-surface="obsidian"] .cat-chip.active {
+  background: color-mix(in srgb, var(--cat-color) 22%, var(--s-elev));
+  border-color: color-mix(in srgb, var(--cat-color) 76%, var(--s-fg));
+}
+body[data-surface="glass"] .cat-chip.active {
+  background: color-mix(in srgb, var(--cat-color) 22%, #141822);
+  border-color: color-mix(in srgb, var(--cat-color) 76%, var(--s-fg));
+}
+html[data-theme="dark"] body[data-surface="auto"] .cat-chip.active .cat-meter,
+body[data-surface="glass"] .cat-chip.active .cat-meter,
+body[data-surface="obsidian"] .cat-chip.active .cat-meter {
+  background: rgba(255, 255, 255, 0.15);
+}
 
 /* Dot-Grid Album Canvas & Pinned Shelf */
 .grid-wrap {

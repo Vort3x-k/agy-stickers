@@ -1,7 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveDroppedFiles } from '../src/ui/drop-upload.js';
 import { state } from '../src/ui/state.js';
+import { MOOD_COLORS, UI_STRINGS } from '../src/ui/strings.js';
 import { createByokDrawer } from '../src/ui/byok-drawer.js';
 
 function createMockDom() {
@@ -241,4 +244,39 @@ test('BYOK drawer ignores stale /models response after switching protocol and re
     state.stats.pendingTag = prevPending;
     state.apiRunning = prevRunning;
   }
+});
+
+test('Studio removes standalone #moodBar and fuses mood colors, spectrum stack & proportion meters into #catRow buttons', () => {
+  const htmlSrc = fs.readFileSync(path.resolve('src', 'ui', 'index.html'), 'utf8');
+  const cssSrc = fs.readFileSync(path.resolve('src', 'ui', 'styles.css'), 'utf8');
+  const mainSrc = fs.readFileSync(path.resolve('src', 'ui', 'main.js'), 'utf8');
+  const builtHtml = fs.readFileSync(path.resolve('dist', 'studio.html'), 'utf8');
+
+  for (const src of [htmlSrc, cssSrc, mainSrc, builtHtml]) {
+    assert.doesNotMatch(src, /id="moodBar"/);
+    assert.doesNotMatch(src, /\.mood-bar\b/);
+    assert.doesNotMatch(src, /\.mood-seg\b/);
+    assert.doesNotMatch(src, /renderMoodBar/);
+  }
+
+  assert.equal(Object.keys(MOOD_COLORS).length, 10);
+  const enPctTip = UI_STRINGS.en.moodTip('Laugh', 12, '30%');
+  assert.match(enPctTip, /Laugh: 12 \(30%\)/);
+  assert.doesNotMatch(enPctTip, /%%/, 'English tooltip must never double-format %%');
+  assert.match(UI_STRINGS.en.moodTip('Laugh', 12), /Laugh: 12 · Click to filter/);
+  const zhPctTip = UI_STRINGS.zh.moodTip('开心大笑', 12, '30%');
+  assert.match(zhPctTip, /开心大笑：12 张（30%）/);
+  assert.doesNotMatch(zhPctTip, /%%/, 'Chinese tooltip must never double-format %%');
+  assert.match(UI_STRINGS.zh.moodTip('开心大笑', 12), /开心大笑：12 张 · 点击筛选/);
+  assert.match(UI_STRINGS.zh.allTagsTip(233, '调侃阴阳 15%'), /共 233 张.*调侃阴阳 15%/);
+  assert.match(UI_STRINGS.en.allTagsTip(233, 'Teasing 15%'), /233 total.*Teasing 15%/);
+
+  assert.match(cssSrc, /\.cat-chip\b/);
+  assert.match(cssSrc, /\.cat-dot\b/);
+  assert.match(cssSrc, /\.cat-meter-fill\b/);
+  assert.match(cssSrc, /\.cat-stack-track\b/);
+  assert.match(cssSrc, /\.cat-chip\.is-empty\s+\.cat-meter-fill/);
+  assert.match(mainSrc, /cat-chip-all/);
+  assert.match(mainSrc, /formatMoodPct/);
+  assert.match(mainSrc, /renderCategoryChips/);
 });
