@@ -23,7 +23,7 @@ chcp 65001 >nul 2>nul
 set "EXIT_CODE=%errorlevel%"
 echo.
 if not "%EXIT_CODE%"=="0" (
-  echo [Hint] Please close Antigravity completely and double-click uninstall.bat again.
+  echo [Hint] Close Antigravity completely, or right-click uninstall.bat and select "Run as administrator", then retry.
 )
 pause
 exit /b %EXIT_CODE%

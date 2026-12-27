@@ -75,11 +75,82 @@ export function isAntigravityRunning() {
 
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-function stopAntigravityWindows() {
-  if (process.platform !== 'win32') return;
-  try { execFileSync('taskkill', ['/f', '/im', 'Antigravity.exe'], { stdio: 'ignore', windowsHide: true }); } catch {}
-  for (let i = 0; i < 30 && isAntigravityRunning(); i++) sleepSync(250);
-  sleepSync(450);
+export function resolveSavedTarget(savedState) {
+  const saved = typeof savedState?.target === 'string' ? savedState.target : '';
+  return saved.trim() && fs.existsSync(saved) ? saved : undefined;
+}
+
+function decodeCommandOutput(val) {
+  if (!val) return '';
+  if (typeof val === 'string') return val;
+  if (Buffer.isBuffer(val)) {
+    const utf8 = val.toString('utf8');
+    if (!utf8.includes('\uFFFD')) return utf8;
+    try {
+      return `${utf8}\n${new TextDecoder('gbk').decode(val)}`;
+    } catch {
+      return utf8;
+    }
+  }
+  return String(val);
+}
+
+export function parseTaskkillFailure({ status = 0, stdout = '', stderr = '', code = '' } = {}) {
+  const codeHint = code === 'EPERM' || code === 'EACCES' ? 'Access is denied' : '';
+  const combined = [stdout, stderr, codeHint].map((s) => String(s || '').trim()).filter(Boolean).join('\n');
+  const accessDenied = /access is denied|access denied|拒绝访问/i.test(combined);
+  const notFound =
+    !accessDenied &&
+    (/not found|no running instance|没有找到进程|找不到进程|未找到/i.test(combined) || status === 128);
+  return {
+    accessDenied,
+    notFound,
+    output: combined,
+  };
+}
+
+export function formatStopAntigravityError(killInfo) {
+  if (killInfo?.accessDenied) {
+    return (
+      'Could not close Antigravity.exe because access was denied (Antigravity is running with Administrator privileges). ' +
+      'Please close Antigravity manually, or right-click install.bat / uninstall.bat -> "Run as administrator" and retry.'
+    );
+  }
+  return (
+    'Could not close Antigravity.exe automatically (it may be running elevated). ' +
+    'Please close Antigravity manually, or right-click install.bat / uninstall.bat -> "Run as administrator" and retry.'
+  );
+}
+
+export function stopAntigravityWindows({
+  execFn = execFileSync,
+  isRunningFn = isAntigravityRunning,
+  sleepFn = sleepSync,
+  platform = process.platform,
+} = {}) {
+  if (platform !== 'win32') return { accessDenied: false, notFound: true, output: '' };
+  let killInfo = { accessDenied: false, notFound: false, output: '' };
+  try {
+    const out = execFn('taskkill', ['/f', '/t', '/im', 'Antigravity.exe'], {
+      stdio: 'pipe',
+      windowsHide: true,
+    });
+    killInfo.output = decodeCommandOutput(out).trim();
+  } catch (err) {
+    const stdout = decodeCommandOutput(err?.stdout);
+    const stderr = decodeCommandOutput(err?.stderr);
+    const fallbackErr = !stdout && !stderr ? String(err?.message || '') : '';
+    killInfo = parseTaskkillFailure({
+      status: err?.status ?? 1,
+      stdout,
+      stderr: stderr || fallbackErr,
+      code: err?.code || '',
+    });
+    if (killInfo.notFound) return killInfo;
+  }
+  for (let i = 0; i < 30 && isRunningFn(); i++) sleepFn(250);
+  sleepFn(450);
+  return killInfo;
 }
 
 function relaunchAntigravityWindows(asarPath) {
@@ -117,7 +188,7 @@ export function hasMacAsarIntegrityFuse(asarPath) {
 export function applyDesktopAction(action, { target, dataDir, restart = false } = {}) {
   const resolvedDataDir = resolveDataDir(dataDir);
   const savedState = readDesktopState(resolvedDataDir);
-  const asarPath = findAntigravityAsar(target || (action === 'uninstall' ? savedState?.target : undefined));
+  const asarPath = findAntigravityAsar(target || (action === 'uninstall' ? resolveSavedTarget(savedState) : undefined));
 
   if (action === 'install' && process.platform === 'darwin' && hasMacAsarIntegrityFuse(asarPath)) {
     throw new Error(
@@ -134,14 +205,12 @@ export function applyDesktopAction(action, { target, dataDir, restart = false } 
   }
 
   if (restart && process.platform === 'win32') {
-    stopAntigravityWindows();
+    const killInfo = stopAntigravityWindows();
     if (isAntigravityRunning()) {
-      throw new Error(
-        'Could not close Antigravity.exe automatically (it may be running elevated). Please close Antigravity manually, or right-click install.bat / uninstall.bat -> "Run as administrator" and retry.',
-      );
+      throw new Error(formatStopAntigravityError(killInfo));
     }
-    // Wait up to 5s for Windows file locks on app.asar to release after exit
-    for (let i = 0; i < 20; i++) {
+    // Wait up to 10s for Windows file locks on app.asar to release after exit
+    for (let i = 0; i < 40; i++) {
       try {
         fs.closeSync(fs.openSync(asarPath, 'r+'));
         break;
@@ -184,7 +253,7 @@ export function statusDesktop({ target, dataDir } = {}) {
   const state = readDesktopState(dataDir);
   let asarPath;
   try {
-    asarPath = findAntigravityAsar(target || state?.target);
+    asarPath = findAntigravityAsar(target || resolveSavedTarget(state));
   } catch (err) {
     return { found: false, error: err.message, enabledInState: Boolean(state?.enabled) };
   }
@@ -321,7 +390,7 @@ export function watchUntilUnlocked({
   maxLockAgeMs = Math.max(WATCH_DEFAULT_TIMEOUT_MS + 60_000, Number(timeoutMs) || 0),
 } = {}) {
   const state = readDesktopState(dataDir);
-  const asarPath = findAntigravityAsar(target || state?.target);
+  const asarPath = findAntigravityAsar(target || resolveSavedTarget(state));
   const watchLock = lockPathForTarget(asarPath + ':watch');
   fs.mkdirSync(path.dirname(watchLock), { recursive: true });
   const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
