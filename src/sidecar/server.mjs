@@ -530,7 +530,7 @@ export class SidecarController {
 
           const needsMountState = (st) => {
             if (!st || !st.domReady || !st.isAntigravity || st.origin !== expectedOrigin) return 'skipped';
-            if (st.domTag === 'ipc' || st.domTag.startsWith('ipc:') || st.domTag === `sidecar:${this.instanceId}`) {
+            if (st.domTag === 'ipc' || st.domTag === `sidecar:${this.instanceId}`) {
               return 'already';
             }
             return 'mount';

@@ -100,13 +100,21 @@ const P_STR = (d) => prop('string', d);
 const P_INT = (d) => prop('integer', d);
 const P_BOOL = (d) => prop('boolean', d);
 
-function makeTool(name, description, properties = {}, required = [], meta = undefined) {
+const ANN_RO_LOCAL = Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+const ANN_RO_REMOTE = Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true });
+const ANN_WRITE_IDEM = Object.freeze({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+const ANN_WRITE_NONIDEM = Object.freeze({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+const ANN_WRITE_REMOTE = Object.freeze({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
+const ANN_DESTRUCTIVE = Object.freeze({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
+
+function makeTool(name, description, properties = {}, required = [], meta = undefined, annotations = undefined) {
   const def = {
     name,
     description,
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
   };
   if (meta) def._meta = meta;
+  if (annotations) def.annotations = annotations;
   return def;
 }
 
@@ -136,6 +144,7 @@ export const TOOLS = [
     {},
     [],
     STUDIO_META,
+    ANN_RO_LOCAL,
   ),
   makeTool(
     'pick_sticker',
@@ -146,6 +155,8 @@ export const TOOLS = [
       limit: P_INT('Max candidates to return (1-10, default 5)'),
     },
     ['query'],
+    undefined,
+    ANN_RO_LOCAL,
   ),
   makeTool(
     'search_stickers',
@@ -156,12 +167,17 @@ export const TOOLS = [
       limit: P_INT('Max entries (1-30, default 15)'),
       include_pending: P_BOOL('Include untagged stickers, default false'),
     },
+    [],
+    undefined,
+    ANN_RO_LOCAL,
   ),
   makeTool(
     'get_sticker',
     'Look up meaning, local path, and captionless Markdown reply (![](file:///...)) by exact name, :cue:, or ID.',
     { name: P_STR('Sticker name, :cue:, or ID') },
     ['name'],
+    undefined,
+    ANN_RO_LOCAL,
   ),
   makeTool(
     'update_sticker',
@@ -189,6 +205,8 @@ export const TOOLS = [
       },
     },
     [],
+    undefined,
+    ANN_WRITE_NONIDEM,
   ),
   makeTool(
     'collect_sticker',
@@ -201,12 +219,16 @@ export const TOOLS = [
       lore: P_STR('Optional short meme lore / subtext / usage boundary (<=80 chars)'),
     },
     ['path'],
+    undefined,
+    ANN_WRITE_IDEM,
   ),
   makeTool(
     'delete_sticker',
     'Delete a sticker by exact name or ID and clean up orphaned media files.',
     { name: P_STR('Sticker name or ID to delete') },
     ['name'],
+    undefined,
+    ANN_DESTRUCTIVE,
   ),
   makeTool(
     'import_folder',
@@ -218,6 +240,8 @@ export const TOOLS = [
       limit: P_INT('Max stickers to import in one scan, default 300'),
     },
     ['path'],
+    undefined,
+    ANN_WRITE_IDEM,
   ),
   makeTool(
     'prepare_tag_batch',
@@ -232,6 +256,9 @@ export const TOOLS = [
       },
       context_hint: P_STR('Optional one-time batch context hint (e.g. specific K-pop group, esports team, anime, or streamer; never persisted to library.json)'),
     },
+    [],
+    undefined,
+    ANN_WRITE_NONIDEM,
   ),
   makeTool(
     'apply_tag_batch',
@@ -257,11 +284,16 @@ export const TOOLS = [
       cleanup_sheet_path: P_STR('Optional temporary contact sheet PNG path to delete after saving'),
     },
     ['items'],
+    undefined,
+    ANN_WRITE_IDEM,
   ),
   makeTool(
     'export_pack',
     'Export the personal sticker library as a portable agy-stickers/1 ZIP pack and return its local path.',
     { out_path: P_STR('Optional custom output ZIP path') },
+    [],
+    undefined,
+    ANN_WRITE_NONIDEM,
   ),
   makeTool(
     'import_pack',
@@ -271,12 +303,14 @@ export const TOOLS = [
       dedupe_perceptual: P_BOOL('Enable 4-stage perceptual dedup, default false'),
     },
     ['path'],
+    undefined,
+    ANN_WRITE_IDEM,
   ),
 
   // App-only Studio RPC tools (hidden from LLM context via visibility: ["app"])
-  makeTool('ui_list', 'Fetch sticker metadata, stats, prefs, i18n map, and BYOK env status.', {}, [], APP_ONLY),
-  makeTool('ui_media', 'Fetch a single sticker as Base64 Data URL.', { id: P_STR() }, ['id'], APP_ONLY),
-  makeTool('ui_media_batch', 'Fetch up to 24 sticker thumbnails in one RPC.', { ids: { type: 'array', items: P_STR() } }, ['ids'], APP_ONLY),
+  makeTool('ui_list', 'Fetch sticker metadata, stats, prefs, i18n map, and BYOK env status.', {}, [], APP_ONLY, ANN_RO_LOCAL),
+  makeTool('ui_media', 'Fetch a single sticker as Base64 Data URL.', { id: P_STR() }, ['id'], APP_ONLY, ANN_RO_LOCAL),
+  makeTool('ui_media_batch', 'Fetch up to 24 sticker thumbnails in one RPC.', { ids: { type: 'array', items: P_STR() } }, ['ids'], APP_ONLY, ANN_RO_LOCAL),
   makeTool(
     'ui_upload_files',
     'Upload local sticker files dropped or picked inside Studio.',
@@ -292,20 +326,21 @@ export const TOOLS = [
     },
     ['files'],
     APP_ONLY,
+    ANN_WRITE_NONIDEM,
   ),
-  makeTool('ui_update', 'Save inline annotation edits, lore, and AI frequency policy from Studio.', { id: P_STR(), new_name: P_STR(), category: P_STR(), keywords: P_STR(), lore: P_STR(), ai_policy: P_STR() }, ['id'], APP_ONLY),
-  makeTool('ui_delete', 'Delete a sticker from Studio.', { id: P_STR() }, ['id'], APP_ONLY),
-  makeTool('ui_delete_batch', 'Batch-delete selected stickers or clear the entire library.', { ids: { type: 'array', items: P_STR() }, clearAll: P_BOOL() }, [], APP_ONLY),
-  makeTool('ui_import_zip', 'Import a ZIP pack selected inside Studio.', { data: P_STR() }, ['data'], APP_ONLY),
-  makeTool('ui_export_zip', 'Export a portable ZIP pack from Studio.', {}, [], APP_ONLY),
-  makeTool('ui_toggle_pin', 'Pin or unpin a favorite sticker in Studio.', { id: P_STR() }, ['id'], APP_ONLY),
-  makeTool('ui_save_prefs', 'Persist Studio preferences (never stores API keys).', { surface: P_STR(), density: P_STR(), clickMode: P_STR(), lang: P_STR(), sortBy: P_STR(), autoTagGuided: P_BOOL(), aiCooldownLevel: P_STR(), customAliases: { type: 'object' } }, [], APP_ONLY),
-  makeTool('ui_cooldown_reset', 'Reset runtime cooldown for one sticker or all stickers (usage-state.json only).', { id: P_STR(), clearAll: P_BOOL() }, [], APP_ONLY),
-  makeTool('ui_load_demo_pack', 'Load 4 bundled original CC0 demo stickers.', { lang: P_STR() }, [], APP_ONLY),
-  makeTool('ui_byok_env', 'Inspect allowlisted standard Vision API env vars in memory (names only).', {}, [], APP_ONLY),
-  makeTool('ui_byok_models', 'Fetch live multimodal vision model IDs via GET /models.', BYOK_BASE_PROPS, ['provider'], APP_ONLY),
-  makeTool('ui_byok_tag', 'Run one contact-sheet batch via external vision API (zero-disk keys; fast=16/batch or precision=8/batch HD).', { ...BYOK_BASE_PROPS, model: P_STR(), lang: P_STR(), mode: P_STR(), batchSize: P_INT(), contextHint: P_STR() }, ['provider'], APP_ONLY),
-  makeTool('ui_analyze_sheet', 'Analyze a static image (by sticker id or base64 data) for high-confidence sticker-sheet grid lines.', { id: P_STR(), data: P_STR(), filename: P_STR() }, [], APP_ONLY),
+  makeTool('ui_update', 'Save inline annotation edits, lore, and AI frequency policy from Studio.', { id: P_STR(), new_name: P_STR(), category: P_STR(), keywords: P_STR(), lore: P_STR(), ai_policy: P_STR() }, ['id'], APP_ONLY, ANN_WRITE_NONIDEM),
+  makeTool('ui_delete', 'Delete a sticker from Studio.', { id: P_STR() }, ['id'], APP_ONLY, ANN_DESTRUCTIVE),
+  makeTool('ui_delete_batch', 'Batch-delete selected stickers or clear the entire library.', { ids: { type: 'array', items: P_STR() }, clearAll: P_BOOL() }, [], APP_ONLY, ANN_DESTRUCTIVE),
+  makeTool('ui_import_zip', 'Import a ZIP pack selected inside Studio.', { data: P_STR() }, ['data'], APP_ONLY, ANN_WRITE_NONIDEM),
+  makeTool('ui_export_zip', 'Export a portable ZIP pack from Studio.', {}, [], APP_ONLY, ANN_WRITE_NONIDEM),
+  makeTool('ui_toggle_pin', 'Pin or unpin a favorite sticker in Studio.', { id: P_STR() }, ['id'], APP_ONLY, ANN_WRITE_NONIDEM),
+  makeTool('ui_save_prefs', 'Persist Studio preferences (never stores API keys).', { surface: P_STR(), density: P_STR(), clickMode: P_STR(), lang: P_STR(), sortBy: P_STR(), autoTagGuided: P_BOOL(), aiCooldownLevel: P_STR(), customAliases: { type: 'object' } }, [], APP_ONLY, ANN_WRITE_IDEM),
+  makeTool('ui_cooldown_reset', 'Reset runtime cooldown for one sticker or all stickers (usage-state.json only).', { id: P_STR(), clearAll: P_BOOL() }, [], APP_ONLY, ANN_WRITE_IDEM),
+  makeTool('ui_load_demo_pack', 'Load 4 bundled original CC0 demo stickers.', { lang: P_STR() }, [], APP_ONLY, ANN_WRITE_IDEM),
+  makeTool('ui_byok_env', 'Inspect allowlisted standard Vision API env vars in memory (names only).', {}, [], APP_ONLY, ANN_RO_LOCAL),
+  makeTool('ui_byok_models', 'Fetch live multimodal vision model IDs via GET /models.', BYOK_BASE_PROPS, ['provider'], APP_ONLY, ANN_RO_REMOTE),
+  makeTool('ui_byok_tag', 'Run one contact-sheet batch via external vision API (zero-disk keys; fast=16/batch or precision=8/batch HD).', { ...BYOK_BASE_PROPS, model: P_STR(), lang: P_STR(), mode: P_STR(), batchSize: P_INT(), contextHint: P_STR() }, ['provider'], APP_ONLY, ANN_WRITE_REMOTE),
+  makeTool('ui_analyze_sheet', 'Analyze a static image (by sticker id or base64 data) for high-confidence sticker-sheet grid lines.', { id: P_STR(), data: P_STR(), filename: P_STR() }, [], APP_ONLY, ANN_RO_LOCAL),
   makeTool(
     'ui_split_sheet',
     'Slice a static sticker sheet into individual PNG stickers and import them with 4-stage dedup.',
@@ -325,6 +360,7 @@ export const TOOLS = [
     },
     ['rows', 'cols'],
     APP_ONLY,
+    ANN_DESTRUCTIVE,
   ),
 ];
 
@@ -1348,11 +1384,12 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
       if (method === 'notifications/initialized' || method === 'ping') return ok({});
       if (method === 'tools/list') {
         const uiTitle = detectSystemLang(store.getPrefs().lang) === 'zh' ? '个人表情库' : 'AGY Stickers';
-        const localizedTools = TOOLS.map((tool) =>
-          tool.name !== 'open_studio'
-            ? tool
+        const localizedTools = TOOLS.map((tool) => {
+          const base = tool.annotations ? { ...tool, annotations: { ...tool.annotations } } : { ...tool };
+          return tool.name !== 'open_studio'
+            ? base
             : {
-                ...tool,
+                ...base,
                 _meta: {
                   ...tool._meta,
                   'com.google.antigravity/ui': {
@@ -1362,8 +1399,8 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
                     ],
                   },
                 },
-              },
-        );
+              };
+        });
         return ok({ tools: localizedTools });
       }
       if (method === 'resources/list') {

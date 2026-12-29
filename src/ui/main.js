@@ -27,7 +27,7 @@ import {
 import { createMediaLoader } from './media-loader.js';
 import { createByokDrawer } from './byok-drawer.js';
 import { createSplitModal } from './split-modal.js';
-import { MEDIA_EXT_RE, createDropUploader, resolveDroppedFiles, snapshotDropSources } from './drop-upload.js';
+import { MEDIA_EXT_RE, classifyTransferFiles, createDropUploader, resolveDroppedFiles, snapshotDropSources } from './drop-upload.js';
 
 const app = new App({ name: 'AGY Stickers Studio', version: STUDIO_VERSION }, {});
 let diceSeq = 0;
@@ -2015,11 +2015,75 @@ function bindEvents() {
     const L = t();
     if (snapshot.hasDir || snapshot.dropItems.some((it) => it.handlePromise)) showToast(L.toastScanningDrop, 10000);
     const files = await resolveDroppedFiles(snapshot);
-    const zips = files.filter((f) => /\.zip$/i.test(f.name));
-    const imgs = files.filter((f) => !/\.zip$/i.test(f.name) && (MEDIA_EXT_RE.test(f.name) || (f.type && f.type.startsWith('image/'))));
+    const { zips, images: imgs } = await classifyTransferFiles(files);
     if (zips.length === 0 && imgs.length === 0) return void showToast(L.toastNoDropImages, 3200);
     for (const z of zips) await dropUploader.uploadZipFile(z);
     if (imgs.length > 0) await dropUploader.uploadImageFiles(imgs);
+  });
+
+  const isOverlayShown = (id) => {
+    const node = $(id);
+    return Boolean(node && !node.classList.contains('hidden'));
+  };
+  const isEditableEl = (node) => {
+    const target = node?.nodeType === 3 ? node.parentElement : node;
+    if (!target) return false;
+    const tag = String(target.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (target.isContentEditable) return true;
+    return Boolean(target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]'));
+  };
+  const isDefiniteMediaOrZip = (file) => {
+    const name = String(file?.name || '').trim();
+    const mime = String(file?.type || '').trim().toLowerCase();
+    return (
+      /\.zip$/i.test(name) ||
+      mime === 'application/zip' ||
+      mime === 'application/x-zip-compressed' ||
+      MEDIA_EXT_RE.test(name) ||
+      mime.startsWith('image/')
+    );
+  };
+  const collectClipboardFiles = (cd) => {
+    if (!cd) return [];
+    const fromItems = [];
+    for (const it of Array.from(cd.items || [])) {
+      if (!it || it.kind !== 'file' || typeof it.getAsFile !== 'function') continue;
+      try {
+        const f = it.getAsFile();
+        if (f && f.size > 0) fromItems.push(f);
+      } catch {}
+    }
+    if (fromItems.length > 0) return fromItems;
+    return Array.from(cd.files || []).filter((f) => f && f.size > 0);
+  };
+
+  window.addEventListener('paste', async (e) => {
+    if (
+      isOverlayShown('drawer') ||
+      isOverlayShown('apiDrawer') ||
+      splitModal.isOpen() ||
+      isOverlayShown('themePopover') ||
+      isOverlayShown('packPopover')
+    ) {
+      return;
+    }
+    if (isEditableEl(e?.target) || isEditableEl(document.activeElement)) return;
+    const files = collectClipboardFiles(e?.clipboardData);
+    if (files.length === 0) return;
+    // Cancel default synchronously for definite image/ZIP pastes so Chromium respects preventDefault
+    if (files.some(isDefiniteMediaOrZip)) e.preventDefault?.();
+    let classified;
+    try {
+      classified = await classifyTransferFiles(files);
+    } catch {
+      return;
+    }
+    const { zips, images } = classified;
+    if (zips.length === 0 && images.length === 0) return;
+    if (!e.defaultPrevented) e.preventDefault?.();
+    for (const z of zips) await dropUploader.uploadZipFile(z);
+    if (images.length > 0) await dropUploader.uploadImageFiles(images);
   });
 }
 

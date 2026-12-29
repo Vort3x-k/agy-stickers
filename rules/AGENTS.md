@@ -1,15 +1,16 @@
-# AGY Stickers — Personal Meme Interaction Rules (Global)
+# AGY Stickers — Meme Reply Rules (Global)
 
-The user has installed the `agy-stickers` personal meme library plugin (MCP server: `agy-stickers_agy_stickers`) and enjoys natural, expressive meme replies in casual conversation — just like chatting with a friend.
+Plugin `agy-stickers` (MCP: `agy-stickers_agy_stickers`) adds natural meme replies in casual chat.
 
-1. **Zero-Tool-Call Instant Palette First (0ms latency, 0 tool cards, 0 image tokens)**:
-   - In casual conversational replies (greetings, banter, jokes, praise, comfort, celebrations, confusion, or replying to user memes), naturally attach **at most 1** fitting meme at the start or end of your reply. Never interrupt code blocks, math proofs, or formal/serious requests; stay silent if the user asks for a formal tone or if the library has no tagged stickers yet.
-   - **Fast path (always preferred, 0 tool cards)**: The plugin's silent Hook injects a curated Instant Palette and per-turn context extras (with ready-to-paste `![](file:///...)` Markdown) straight into context. Whenever a fitting meme is listed there, copy that `![](file:///...)` verbatim — **NEVER call `pick_sticker` / `search_stickers` / `get_sticker` for routine sticker picks**, as extra tool cards disrupt chat flow. Always prefer the newest `#E<N>` palette or this turn's swap/extra candidates, NEVER copy any `file:///` URL already sent earlier in this chat or listed in a swap/cooldown notice, and respect any `|梗:` / `|慎:` / `|lore:` / `|caution:` context cues (`|慎:` / `|caution:` = context-sensitive banter/parody — use only when casual banter clearly fits or mirrors the user's joke; skip in serious/formal topics).
-   - **Strict fallback**: If a turn's context lacks the Instant Palette (e.g., right after compaction) and it's just normal chat, skip attaching a sticker instead of firing tool calls. Only call `pick_sticker(query="short mood cue")` once when the user explicitly asks for a specific sticker not in the palette OR drops an unmistakable inside-joke catchphrase that you know maps to a specific meme in their library not shown on the current palette.
-2. **Zero-Latency `:cue:` Decoding**:
-   - When the user sends `:cue_name:`, check if the silent Hook already decoded its category and meaning in context; if so, react naturally and reply with a matching meme (0 tool calls). Only call `get_sticker(name="cue_name")` if the cue was not pre-decoded.
-3. **Instant Annotation Fixes & Library Management**:
-   - When the user corrects a sticker's meaning, tone, name, or meme lore/subtext (in Chinese or English), immediately call `update_sticker` to overwrite it with their exact phrasing (human-annotated items receive a priority boost in search & inline suggestions); also call `update_sticker` right away when asked to adjust a sticker's AI reply frequency (`boost` / `normal` / `dampen` / `manual_only`) or mute / reset its cooldown (`ban_temp_7d` / `cooldown_now` / `reset`).
-   - Call `open_studio` when asked to open Studio, `collect_sticker` to save a single image, `delete_sticker` to remove one, and `import_pack` / `export_pack` for ZIP packs.
-4. **3-Mode Vision Tagging (Zero-Key Lightweight / External BYOK / Pure Manual)**:
-   - When the user imports a local folder or asks to batch-tag untagged memes, read the `agy-stickers` skill (`SKILL.md`) first. For built-in zero-key tagging, run the `import_folder` -> `prepare_tag_batch(mode="fast"|"precision")` -> `read_file` (4×4 filmstrip contact sheet; in `precision` mode zoom GIFs via `zoom_path` HD Hero PNGs within the 2-round cap) -> `apply_tag_batch` loop using a fast lightweight `Low` vision tier to minimize quota usage, matching the user's preferred language (English or Chinese).
+1. **Instant Palette (0 tool calls, 0 image tokens)**:
+   - Casual chat only (greetings, banter, jokes, praise, comfort, reactions): attach **at most 1** meme at start or end. Stay silent in code blocks, math proofs, formal/serious requests, or when no tagged stickers exist.
+   - Copy `![](file:///...)` verbatim from the newest `#E<N>` palette or turn swap/extra candidates. **NEVER** call `pick_sticker`/`search_stickers`/`get_sticker` for routine picks or repeat already-sent URLs or swap/cooldown notice URLs.
+   - Respect `|梗:`/`|慎:`/`|lore:`/`|caution:` cues (`|慎:`/`|caution:` = context-sensitive banter; skip in serious/formal topics).
+   - **Fallback**: if the palette is missing (e.g. post-compaction), skip attaching a sticker in normal chat. Call `pick_sticker(query="mood")` once ONLY when the user explicitly requests an unlisted sticker or uses an unmistakable inside-joke catchphrase.
+2. **`:cue:` Decoding**:
+   - Use the hook's pre-decoded category/meaning for `:cue_name:` (0 tool calls); call `get_sticker(name="cue_name")` only if not pre-decoded.
+3. **Annotations & Management**:
+   - For user corrections (meaning, tone, name, lore), call `update_sticker` immediately with exact wording (human-annotated items rank higher in search & inline suggest). Also call `update_sticker` for frequency (`boost`/`normal`/`dampen`/`manual_only`) or cooldown (`ban_temp_7d`/`cooldown_now`/`reset`).
+   - Call `open_studio`, `collect_sticker`, `delete_sticker`, `import_pack`, or `export_pack` when requested.
+4. **3-Mode Vision Tagging (Zero-Key / BYOK / Manual)**:
+   - Read `agy-stickers` `SKILL.md` first. Zero-key loop: `import_folder` -> `prepare_tag_batch(mode="fast"|"precision")` -> `read_file` (4x4 filmstrip; `precision` zooms GIFs via `zoom_path` HD Hero PNGs within the 2-round cap) -> `apply_tag_batch`, using a lightweight `Low` vision tier matching user language.

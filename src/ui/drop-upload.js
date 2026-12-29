@@ -1,16 +1,148 @@
 import { showToast, t } from './state.js';
 
 export const MEDIA_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
+const ZIP_EXT_RE = /\.zip$/i;
 const STATIC_SHEET_EXT_RE = /\.(png|jpe?g)$/i;
 const MEDIA_OR_ZIP_RE = /\.(png|jpe?g|gif|webp|zip)$/i;
+const ZIP_MIMES = new Set(['application/zip', 'application/x-zip-compressed']);
+const MIME_TO_EXT = Object.freeze({
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+});
 const MAX_AUTO_PROBE_FILES = 30;
 const MIN_AUTO_PROBE_BYTES = 4 * 1024;
+let lastPasteTs = 0;
+
+function nextPasteTimestamp() {
+  const now = Date.now();
+  lastPasteTs = now > lastPasteTs ? now : lastPasteTs + 1;
+  return lastPasteTs;
+}
+
+function isJunkEntryName(name) {
+  const trimmed = String(name || '').trim();
+  return trimmed.startsWith('.') || /^thumbs\.db$/i.test(trimmed) || trimmed === '__MACOSX';
+}
+
+function toByteView(input) {
+  if (!input) return null;
+  if (input instanceof Uint8Array) return input;
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  }
+  if (input instanceof ArrayBuffer || Object.prototype.toString.call(input) === '[object ArrayBuffer]') {
+    return new Uint8Array(input);
+  }
+  return null;
+}
+
+export function detectFileMagicFromBytes(input) {
+  const bytes = toByteView(input);
+  if (!bytes || bytes.byteLength < 3) return null;
+  const b = bytes;
+  const len = b.byteLength;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    len >= 8 &&
+    b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 &&
+    b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a
+  ) {
+    return 'png';
+  }
+  // JPEG: FF D8 FF
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+    return 'jpg';
+  }
+  // GIF: GIF87a or GIF89a
+  if (
+    len >= 6 &&
+    b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38 &&
+    (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61
+  ) {
+    return 'gif';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    len >= 12 &&
+    b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+    b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
+  ) {
+    return 'webp';
+  }
+  // ZIP: 50 4B 03 04
+  if (len >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) {
+    return 'zip';
+  }
+  return null;
+}
+
+export async function sniffFileKind(file) {
+  if (!file || typeof file.slice !== 'function') return null;
+  let head;
+  try {
+    head = file.slice(0, 16);
+  } catch {
+    return null;
+  }
+  if (!head) return null;
+  if (typeof head.arrayBuffer === 'function') {
+    try {
+      const ab = await head.arrayBuffer();
+      return detectFileMagicFromBytes(ab);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof FileReader !== 'function') return null;
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try { resolve(detectFileMagicFromBytes(reader.result)); } catch { resolve(null); }
+      };
+      reader.onerror = () => resolve(null);
+      reader.onabort = () => resolve(null);
+      reader.readAsArrayBuffer(head);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function classifyTransferFiles(fileList) {
+  // Snapshot synchronously so live FileList/DataTransferItemList clears cannot mutate iteration
+  const snapshot = Array.from(fileList || []);
+  const zips = [];
+  const images = [];
+  for (const file of snapshot) {
+    if (!file || !(Number(file.size) > 0)) continue;
+    const rawName = String(file.name || '').trim();
+    const mime = String(file.type || '').trim().toLowerCase();
+    if (ZIP_EXT_RE.test(rawName) || ZIP_MIMES.has(mime)) {
+      zips.push(file);
+      continue;
+    }
+    if (MEDIA_EXT_RE.test(rawName) || mime.startsWith('image/')) {
+      images.push(file);
+      continue;
+    }
+    if (rawName === '' || (!rawName.includes('.') && !isJunkEntryName(rawName))) {
+      const kind = await sniffFileKind(file);
+      if (kind === 'zip') zips.push(file);
+      else if (kind === 'png' || kind === 'jpg' || kind === 'gif' || kind === 'webp') images.push(file);
+    }
+  }
+  return { zips, images };
+}
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+    reader.onerror = () => reject(new Error(`Failed to read ${file?.name || 'clipboard image'}`));
     reader.readAsDataURL(file);
   });
 }
@@ -44,8 +176,9 @@ function readAllDirEntries(dirReader) {
 /** Unified recursive walker supporting both webkitGetAsEntry (with >100 paging) and FileSystemHandle. */
 async function collectDropNode(node, out, depth = 0, limit = 2000, parentPath = '') {
   if (!node || depth > 8 || out.length >= limit) return;
-  const name = node.name || '';
-  if (name.startsWith('.') || name === 'Thumbs.db' || name === '__MACOSX') return;
+  const rawName = String(node.name || '');
+  const name = rawName.trim();
+  if (isJunkEntryName(name)) return;
   const isFile = Boolean(node.isFile || node.kind === 'file');
   const cleanParent = parentPath ? parentPath.replace(/\/+$/, '') : '';
   const nodePath =
@@ -55,7 +188,7 @@ async function collectDropNode(node, out, depth = 0, limit = 2000, parentPath = 
         ? `${cleanParent}/${name}`
         : `/${name}`;
   if (isFile) {
-    if (!MEDIA_OR_ZIP_RE.test(name)) return;
+    if (!MEDIA_OR_ZIP_RE.test(name) && name.includes('.')) return;
     try {
       const f =
         typeof node.getFile === 'function'
@@ -137,11 +270,29 @@ export async function resolveDroppedFiles(snapshot) {
 export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected = null }) {
   let uploadChain = Promise.resolve();
 
+  async function resolveUploadFilename(file, detectedKind = null) {
+    const rawName = String(file?.name || '').trim();
+    if (rawName && MEDIA_EXT_RE.test(rawName)) return rawName;
+    const mime = String(file?.type || '').trim().toLowerCase();
+    let ext = detectedKind;
+    if (!ext && (!rawName || !rawName.includes('.'))) {
+      ext = MIME_TO_EXT[mime] || null;
+      if (!ext) {
+        const sniffed = await sniffFileKind(file);
+        if (sniffed && sniffed !== 'zip') ext = sniffed;
+      }
+    }
+    if (!rawName) return ext ? `pasted_${nextPasteTimestamp()}.${ext}` : `pasted_${nextPasteTimestamp()}`;
+    if (ext && !rawName.includes('.')) return `${rawName}.${ext}`;
+    return rawName;
+  }
+
   async function uploadSingleOriginal(file, cachedDataUrl = '') {
     const L = t();
     try {
+      const filename = await resolveUploadFilename(file);
       const data = cachedDataUrl || (await fileToBase64(file));
-      const sc = await callTool('ui_upload_files', { files: [{ filename: file.name, data }] });
+      const sc = await callTool('ui_upload_files', { files: [{ filename, data }] });
       await refreshLibrary();
       const errs = Array.isArray(sc?.errors) ? sc.errors : [];
       if (errs.length > 0 && (sc?.added || 0) === 0 && (sc?.duplicates || 0) === 0) {
@@ -166,36 +317,53 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
   }
 
   async function runUploadImageFiles(fileList) {
-    const files = Array.from(fileList || []).filter(
-      (f) => f && f.size > 0 && (MEDIA_EXT_RE.test(f.name) || (f.type && f.type.startsWith('image/'))),
-    );
-    if (files.length === 0) return { added: 0, duplicates: 0 };
+    const accepted = [];
+    for (const f of Array.from(fileList || [])) {
+      if (!f || !(Number(f.size) > 0)) continue;
+      const rawName = String(f.name || '').trim();
+      const mime = String(f.type || '').trim().toLowerCase();
+      const isKnownImg = MEDIA_EXT_RE.test(rawName) || mime.startsWith('image/');
+      let detectedKind = null;
+      if (!isKnownImg) {
+        if (rawName !== '' && (rawName.includes('.') || isJunkEntryName(rawName))) continue;
+        const sniffed = await sniffFileKind(f);
+        if (sniffed !== 'png' && sniffed !== 'jpg' && sniffed !== 'gif' && sniffed !== 'webp') continue;
+        detectedKind = sniffed;
+      }
+      const resolvedName = await resolveUploadFilename(f, detectedKind);
+      const isStaticCandidate =
+        f.size >= MIN_AUTO_PROBE_BYTES &&
+        (STATIC_SHEET_EXT_RE.test(rawName) ||
+          mime === 'image/png' ||
+          mime === 'image/jpeg' ||
+          detectedKind === 'png' ||
+          detectedKind === 'jpg' ||
+          (!MEDIA_EXT_RE.test(rawName) && STATIC_SHEET_EXT_RE.test(resolvedName)));
+      accepted.push({ file: f, filename: resolvedName, isStaticCandidate });
+    }
+    if (accepted.length === 0) return { added: 0, duplicates: 0 };
 
     const L = t();
     const detectedSheets = [];
-    const regularFiles = [];
+    const regularItems = [];
     const preReadMap = new Map();
 
     // Batch sticker-sheet / suspected-collage probe (up to 30 static PNG/JPGs; never slows down huge folder dumps).
     // High-confidence sheets AND uncertain suspected grids/comics are collected into ONE unified batch modal
     // instead of annoying one-by-one popups!
-    if (typeof onSheetsDetected === 'function' && files.length <= MAX_AUTO_PROBE_FILES) {
-      const staticFiles = files.filter(
-        (f) => f.size >= MIN_AUTO_PROBE_BYTES && (STATIC_SHEET_EXT_RE.test(f.name) || f.type === 'image/png' || f.type === 'image/jpeg'),
-      );
+    if (typeof onSheetsDetected === 'function' && accepted.length <= MAX_AUTO_PROBE_FILES) {
+      const staticCount = accepted.filter((it) => it.isStaticCandidate).length;
       let probedCount = 0;
-      for (const f of files) {
-        const isStaticCandidate =
-          f.size >= MIN_AUTO_PROBE_BYTES &&
-          (STATIC_SHEET_EXT_RE.test(f.name) || f.type === 'image/png' || f.type === 'image/jpeg');
+      for (const item of accepted) {
+        const { file: f, filename, isStaticCandidate } = item;
         if (!isStaticCandidate) {
-          regularFiles.push(f);
+          regularItems.push(item);
           continue;
         }
         try {
           probedCount++;
           showToast(
-            staticFiles.length > 1 ? L.toastSplitScanningProgress(probedCount, staticFiles.length) : L.toastSplitAnalyzing,
+            staticCount > 1 ? L.toastSplitScanningProgress(probedCount, staticCount) : L.toastSplitAnalyzing,
             6000,
           );
           const dataUrl = await fileToBase64(f);
@@ -205,33 +373,36 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
           const is2dCandidate = dims.width >= 180 && dims.height >= 180 && aspect <= 3.5 && aspect >= 1 / 3.5;
           const isStripCandidate = dims.width >= 340 && dims.height >= 110 && aspect >= 2.2;
           if (is2dCandidate || isStripCandidate) {
-            const analysis = await callTool('ui_analyze_sheet', { data: dataUrl, filename: f.name });
+            const analysis = await callTool('ui_analyze_sheet', { data: dataUrl, filename });
             if (analysis?.detected) {
-              detectedSheets.push({ file: f, dataUrl, analysis, tier: 'high' });
+              detectedSheets.push({ file: f, filename, dataUrl, analysis, tier: 'high' });
               continue;
             }
             if (analysis?.manualSuggestion) {
-              detectedSheets.push({ file: f, dataUrl, analysis, tier: 'uncertain' });
+              detectedSheets.push({ file: f, filename, dataUrl, analysis, tier: 'uncertain' });
               continue;
             }
           }
         } catch {}
-        regularFiles.push(f);
+        regularItems.push(item);
       }
     } else {
-      regularFiles.push(...files);
+      regularItems.push(...accepted);
     }
 
     let totalAdded = 0;
     let totalDup = 0;
     const failMsgs = [];
-    if (regularFiles.length > 0) {
-      showToast(L.toastImporting(regularFiles.length), 15000);
-      for (let i = 0; i < regularFiles.length; i += 8) {
-        const slice = regularFiles.slice(i, i + 8);
+    if (regularItems.length > 0) {
+      showToast(L.toastImporting(regularItems.length), 15000);
+      for (let i = 0; i < regularItems.length; i += 8) {
+        const slice = regularItems.slice(i, i + 8);
         try {
           const payload = await Promise.all(
-            slice.map(async (f) => ({ filename: f.name, data: preReadMap.get(f) || (await fileToBase64(f)) })),
+            slice.map(async (it) => ({
+              filename: it.filename,
+              data: preReadMap.get(it.file) || (await fileToBase64(it.file)),
+            })),
           );
           const sc = await callTool('ui_upload_files', { files: payload });
           if (sc) {
@@ -242,8 +413,8 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
         } catch (err) {
           failMsgs.push(err?.message || String(err));
         }
-        const done = Math.min(regularFiles.length, i + slice.length);
-        if (regularFiles.length > 8 && done < regularFiles.length) showToast(L.toastImportingProgress(done, regularFiles.length, totalAdded), 15000);
+        const done = Math.min(regularItems.length, i + slice.length);
+        if (regularItems.length > 8 && done < regularItems.length) showToast(L.toastImportingProgress(done, regularItems.length, totalAdded), 15000);
       }
       await refreshLibrary();
       if (failMsgs.length > 0 && totalAdded === 0 && totalDup === 0) {
@@ -261,10 +432,16 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
     return { added: totalAdded, duplicates: totalDup, detectedSheets: detectedSheets.length, errors: failMsgs };
   }
 
-  async function uploadZipFile(file) {
-    if (!file) return null;
+  function uploadZipFile(file) {
+    if (!file) return Promise.resolve(null);
+    const task = uploadChain.then(() => runUploadZipFile(file));
+    uploadChain = task.catch(() => {});
+    return task;
+  }
+
+  async function runUploadZipFile(file) {
     const L = t();
-    showToast(L.toastImportZip(file.name), 5000);
+    showToast(L.toastImportZip(file.name || 'pack.zip'), 5000);
     try {
       const sc = await callTool('ui_import_zip', { data: await fileToBase64(file) });
       await refreshLibrary();

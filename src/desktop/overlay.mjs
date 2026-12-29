@@ -31,7 +31,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     if (!HTTP_BASE || !HTTP_TOKEN) return;
     const rootEl = document.documentElement;
     const domTag = rootEl?.getAttribute?.('data-agy-stickers-overlay') || '';
-    if (domTag === 'ipc' || domTag.startsWith('ipc:')) return;
+    if (domTag === 'ipc') return;
     if (domTag === SIDECAR_TAG && globalThis.__agyStickersOverlayReady) return;
     // Claim shared DOM ownership FIRST, then broadcast teardown across ALL isolated worlds
     if (rootEl?.setAttribute) {
@@ -111,7 +111,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     : `
     const { ipcRenderer } = require('electron');
     const domTag = document.documentElement?.getAttribute?.('data-agy-stickers-overlay') || '';
-    if (!ipcRenderer || globalThis.__agyStickersOverlayReady || domTag === 'ipc' || domTag.startsWith('ipc:')) return;
+    if (!ipcRenderer || globalThis.__agyStickersOverlayReady || domTag === 'ipc') return;
     if (document.documentElement?.setAttribute) {
       document.documentElement.setAttribute('data-agy-stickers-overlay', 'ipc');
       if (domTag.startsWith('sidecar:')) {
@@ -990,7 +990,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     const processedBubbles = new WeakMap();
     const dirtyBubbles = new WeakSet();
     const ownedBubbleShadows = new WeakSet();
-    const SHADOW_ALLOWED_TAGS = new Set(['DIV', 'P', 'SPAN', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'ASIDE', 'HEADER', 'FOOTER', 'MAIN', 'NAV']);
+    const SHADOW_ALLOWED_TAGS = new Set(['DIV', 'P', 'SPAN', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'ASIDE', 'HEADER', 'FOOTER', 'MAIN', 'NAV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI']);
     const isSlotable = (n) => Boolean(n && (n.nodeType === 1 || n.nodeType === 3));
     const BUBBLE_SHADOW_CSS = [
       '.agy-stk-img { display: inline-block; object-fit: contain; vertical-align: middle; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.16)); transition: transform .15s ease; }',

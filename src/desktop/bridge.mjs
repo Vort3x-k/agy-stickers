@@ -91,14 +91,20 @@ export function buildMainBridgeSnippet({ dataDir }) {
       return url;
     }
 
+    const LOOPBACK_URL_RE = /^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:\\/|$)/i;
+
     function isTrustedSender(event) {
       try {
         const frame = event?.senderFrame;
         const sender = event?.sender;
         if (!frame || !sender || !sender.mainFrame || frame !== sender.mainFrame) return false;
         if (typeof sender.isDestroyed === 'function' && sender.isDestroyed()) return false;
-        if (electron.BrowserWindow && typeof electron.BrowserWindow.fromWebContents === 'function') {
-          const win = electron.BrowserWindow.fromWebContents(sender);
+        const hasBrowserFromWc = typeof electron.BrowserWindow?.fromWebContents === 'function';
+        const hasBaseFromWc = typeof electron.BaseWindow?.fromWebContents === 'function';
+        if (hasBrowserFromWc || hasBaseFromWc) {
+          const win =
+            (hasBrowserFromWc ? electron.BrowserWindow.fromWebContents(sender) : null) ||
+            (hasBaseFromWc ? electron.BaseWindow.fromWebContents(sender) : null);
           if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) return false;
         }
         const frameUrl = String(frame.url || '');
@@ -106,7 +112,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
           const senderUrl = String(sender.getURL() || '');
           if (senderUrl && senderUrl !== frameUrl) return false;
         }
-        return /^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:\\/|$)/i.test(frameUrl);
+        return LOOPBACK_URL_RE.test(frameUrl);
       } catch {
         return false;
       }
@@ -146,8 +152,25 @@ export function buildMainBridgeSnippet({ dataDir }) {
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => {
           try {
-            for (const w of (electron.BrowserWindow?.getAllWindows?.() || [])) {
-              if (!w.isDestroyed()) w.webContents.send('agy-stickers:changed');
+            if (typeof electron.webContents?.getAllWebContents === 'function') {
+              for (const wc of (electron.webContents.getAllWebContents() || [])) {
+                try {
+                  if (!wc || (typeof wc.isDestroyed === 'function' && wc.isDestroyed())) continue;
+                  if (typeof wc.getURL === 'function') {
+                    const wcUrl = String(wc.getURL() || '');
+                    if (wcUrl && !LOOPBACK_URL_RE.test(wcUrl)) continue;
+                  }
+                  wc.send?.('agy-stickers:changed');
+                } catch {}
+              }
+            } else {
+              for (const w of (electron.BrowserWindow?.getAllWindows?.() || [])) {
+                try {
+                  if (w && !(typeof w.isDestroyed === 'function' && w.isDestroyed())) {
+                    w.webContents?.send('agy-stickers:changed');
+                  }
+                } catch {}
+              }
             }
           } catch {}
         }, 220);
