@@ -1,7 +1,7 @@
 import { MAIN_BEGIN, MAIN_END } from './probe.mjs';
 
 /**
- * Self-contained Electron main-process IPC bridge:
+ * Self-contained read-only Electron main-process IPC bridge:
  * - mtime-cached library.json reads + 48 MiB LRU Base64 media cache + single-IPC media-batch
  * - Self-healing fs.watch + resilient fs.watchFile for cross-window live sync
  */
@@ -16,158 +16,8 @@ export function buildMainBridgeSnippet({ dataDir }) {
     const cfg = ${configJson};
     const dataDir = process.env.AGY_STICKERS_DATA || cfg.dataDir || path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-stickers');
     const indexPath = path.join(dataDir, 'library.json');
-    const lockPath = path.join(dataDir, '.library.lock');
     const mediaDir = path.join(dataDir, 'media');
     const MIME = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
-
-    const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {} };
-    let perfNow = () => Date.now();
-    try {
-      const perfHooks = require('node:perf_hooks');
-      if (typeof perfHooks?.performance?.now === 'function') perfNow = () => perfHooks.performance.now();
-    } catch {}
-    function writeAllSync(fd, str) {
-      const buf = Buffer.from(str, 'utf8');
-      let offset = 0;
-      while (offset < buf.length) {
-        const n = fs.writeSync(fd, buf, offset, buf.length - offset);
-        if (!n || n <= 0) {
-          const err = new Error('Short write on lock file');
-          err.code = 'ESHORTWRITE';
-          throw err;
-        }
-        offset += n;
-      }
-    }
-    const isPidAlive = (pid) => {
-      if (!Number.isInteger(pid) || pid <= 0) return false;
-      try { process.kill(pid, 0); return true; } catch (err) { return err && err.code === 'EPERM'; }
-    };
-
-    function parseOwnerPid(raw) {
-      const nl = raw.indexOf('\\n');
-      const firstLine = (nl >= 0 ? raw.slice(0, nl) : raw).replace(/\\r$/, '');
-      const ownerPid = /^\\d+$/.test(firstLine) ? parseInt(firstLine, 10) : 0;
-      return { ownerPid: ownerPid > 0 ? ownerPid : 0, complete: ownerPid > 0 && raw.split('\\n').length >= 3 };
-    }
-
-    function inspectLockSnapshot() {
-      let st;
-      try { st = fs.statSync(lockPath); } catch { return { stale: false }; }
-      const ageMs = Date.now() - st.mtimeMs;
-      let raw = '';
-      try { raw = fs.readFileSync(lockPath, 'utf8'); } catch { return { stale: false }; }
-      const parsed = parseOwnerPid(raw);
-      const hasValidPid = parsed.ownerPid > 0;
-      const ownerAlive = hasValidPid && isPidAlive(parsed.ownerPid);
-      let stale = false;
-      if (hasValidPid && !ownerAlive && (ageMs > 250 || (parsed.complete && ageMs < -1000))) stale = true;
-      else if (!hasValidPid && (ageMs > 15000 || ageMs < -15000)) stale = true;
-      else if (!ownerAlive && ageMs > 120000) stale = true;
-      return { stale, ino: st.ino, mtimeMs: st.mtimeMs, raw };
-    }
-
-    function tryReclaimStaleGcLock(gcPath) {
-      try {
-        const gcStat = fs.statSync(gcPath);
-        const gcAge = Date.now() - gcStat.mtimeMs;
-        let gcRaw = '';
-        let readOk = false;
-        try { gcRaw = fs.readFileSync(gcPath, 'utf8'); readOk = true; } catch {}
-        if (readOk) {
-          const gcPid = parseOwnerPid(gcRaw).ownerPid;
-          if ((!isPidAlive(gcPid) && gcAge > 5000) || gcAge > 30000 || gcAge < -5000) {
-            const reStat = fs.statSync(gcPath);
-            const reRaw = fs.readFileSync(gcPath, 'utf8');
-            if (reStat.ino === gcStat.ino && reRaw === gcRaw) fs.unlinkSync(gcPath);
-          }
-        } else if (gcAge > 30000 || gcAge < -5000) {
-          fs.unlinkSync(gcPath);
-        }
-      } catch {}
-    }
-
-    function tryCleanupStaleLock(expectedSnap) {
-      const gcPath = lockPath + '.gc';
-      const gcToken = process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
-      let gcFd = null;
-      try {
-        gcFd = fs.openSync(gcPath, 'wx');
-        try {
-          writeAllSync(gcFd, process.pid + '\\n' + Date.now() + '\\n' + gcToken + '\\n');
-        } catch {
-          try { fs.closeSync(gcFd); } catch {}
-          gcFd = null;
-          try { fs.unlinkSync(gcPath); } catch {}
-          return false;
-        }
-        try {
-          const snap = inspectLockSnapshot();
-          if (snap.stale && (!expectedSnap || (snap.ino === expectedSnap.ino && snap.raw === expectedSnap.raw))) {
-            const verifyStat = fs.statSync(lockPath);
-            const verifyRaw = fs.readFileSync(lockPath, 'utf8');
-            if (verifyStat.ino === snap.ino && verifyRaw === snap.raw) {
-              fs.unlinkSync(lockPath);
-              return true;
-            }
-          }
-        } catch {}
-        return false;
-      } catch (err) {
-        if (err && err.code === 'EEXIST') {
-          tryReclaimStaleGcLock(gcPath);
-        }
-        return false;
-      } finally {
-        if (gcFd !== null) {
-          try { fs.closeSync(gcFd); } catch {}
-          gcFd = null;
-          try {
-            if (fs.readFileSync(gcPath, 'utf8').includes(gcToken)) fs.unlinkSync(gcPath);
-          } catch {}
-        }
-      }
-    }
-
-    function withLibraryLockSync(fn) {
-      fs.mkdirSync(dataDir, { recursive: true });
-      const token = process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 10);
-      const deadline = perfNow() + 4000;
-      let fd = null;
-      while (fd === null) {
-        let openedFd = null;
-        try {
-          openedFd = fs.openSync(lockPath, 'wx');
-          try {
-            writeAllSync(openedFd, process.pid + '\\n' + Date.now() + '\\n' + token + '\\n');
-          } catch (writeErr) {
-            try { fs.closeSync(openedFd); } catch {}
-            try { fs.unlinkSync(lockPath); } catch {}
-            throw writeErr;
-          }
-          fd = openedFd;
-        } catch (err) {
-          if (err && err.code === 'EEXIST') {
-            try {
-              const snap = inspectLockSnapshot();
-              if (snap.stale && tryCleanupStaleLock(snap)) continue;
-            } catch {}
-            if (perfNow() > deadline) throw new Error('Library lock timed out');
-            sleepSync(25);
-            continue;
-          }
-          throw err;
-        }
-      }
-      try {
-        return fn();
-      } finally {
-        try { fs.closeSync(fd); } catch {}
-        try {
-          if (fs.readFileSync(lockPath, 'utf8').includes(token)) fs.unlinkSync(lockPath);
-        } catch {}
-      }
-    }
 
     let libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, valid: false };
     const mediaLru = new Map();
@@ -262,22 +112,6 @@ export function buildMainBridgeSnippet({ dataDir }) {
       }
     }
 
-    function atomicReplaceSync(tmpPath, targetPath) {
-      for (let i = 0; i < 8; i++) {
-        try {
-          fs.renameSync(tmpPath, targetPath);
-          return;
-        } catch (err) {
-          if (i < 7 && err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) {
-            sleepSync(20 * (i + 1));
-            continue;
-          }
-          try { fs.unlinkSync(tmpPath); } catch {}
-          throw err;
-        }
-      }
-    }
-
     if (electron.ipcMain && !global.__agyStickersBridgeReady) {
       global.__agyStickersBridgeReady = true;
 
@@ -304,27 +138,6 @@ export function buildMainBridgeSnippet({ dataDir }) {
           if (url) out[hash + '.' + ext] = url;
         }
         return out;
-      });
-      electron.ipcMain.handle('agy-stickers:pin', (e, req) => {
-        if (!isTrustedSender(e)) return false;
-        try {
-          return withLibraryLockSync(() => {
-            if (!fs.existsSync(indexPath)) return false;
-            const doc = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-            const rec = (doc.stickers || []).find((s) => s.id === req?.id || s.name === req?.name);
-            if (!rec) return false;
-            rec.pinned = !rec.pinned;
-            rec.updatedAt = doc.updatedAt = new Date().toISOString();
-            const tmpPath = indexPath + '.' + process.pid + '.' + Date.now() + '.tmp';
-            fs.writeFileSync(tmpPath, JSON.stringify(doc, null, 2));
-            atomicReplaceSync(tmpPath, indexPath);
-            libCache.mtimeMs = -1;
-            broadcastChange();
-            return Boolean(rec.pinned);
-          });
-        } catch {
-          return false;
-        }
       });
 
       let debounceTimer = null;

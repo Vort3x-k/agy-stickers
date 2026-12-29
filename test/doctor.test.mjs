@@ -88,9 +88,10 @@ test('Desktop IPC bridge rejects remote origins, subframes, and missing senders 
     const snippet = buildMainBridgeSnippet({ dataDir: tmpDir });
     vm.runInNewContext(snippet, sandbox);
 
-    for (const ch of ['agy-stickers:list', 'agy-stickers:prefs', 'agy-stickers:media', 'agy-stickers:media-batch', 'agy-stickers:pin']) {
+    for (const ch of ['agy-stickers:list', 'agy-stickers:prefs', 'agy-stickers:media', 'agy-stickers:media-batch']) {
       assert.equal(typeof handlers.get(ch), 'function', `Expected handler registered for ${ch}`);
     }
+    assert.equal(handlers.has('agy-stickers:pin'), false, 'Unused agy-stickers:pin write channel must not be registered');
 
     const mainFrameLocal = { url: 'http://127.0.0.1:42000/chat' };
     const subFrameLocal = { url: 'http://127.0.0.1:42000/iframe' };
@@ -104,7 +105,7 @@ test('Desktop IPC bridge rejects remote origins, subframes, and missing senders 
 
     const toHost = (v) => JSON.parse(JSON.stringify(v));
 
-    // Untrusted callers (including missing sender.mainFrame) must be blocked across all 5 channels
+    // Untrusted callers (including missing sender.mainFrame) must be blocked across all 4 read-only channels
     // agy-stickers:list returns null so untrusted/failed syncs never masquerade as a synced empty library (C9)
     for (const badEvt of [subframeEvt, missingMainFrameEvt, evilEvt, missingEvt]) {
       assert.equal(handlers.get('agy-stickers:list')(badEvt), null);
@@ -114,10 +115,9 @@ test('Desktop IPC bridge rejects remote origins, subframes, and missing senders 
         toHost(handlers.get('agy-stickers:media-batch')(badEvt, { items: [{ hash: sticker.hash, ext: sticker.ext }] })),
         {},
       );
-      assert.equal(handlers.get('agy-stickers:pin')(badEvt, { id: sticker.id }), false);
     }
 
-    // Trusted loopback mainFrame succeeds on all 5 channels
+    // Trusted loopback mainFrame succeeds on all 4 read-only channels
     const list = toHost(handlers.get('agy-stickers:list')(trustedEvt));
     assert.equal(list.length, 1);
     assert.equal(list[0].name, 'red_ok');
@@ -130,10 +130,6 @@ test('Desktop IPC bridge rejects remote origins, subframes, and missing senders 
 
     const batch = toHost(handlers.get('agy-stickers:media-batch')(trustedEvt, { items: [{ hash: sticker.hash, ext: sticker.ext }] }));
     assert.ok(batch[`${sticker.hash}.${sticker.ext}`]?.startsWith('data:image/png;base64,'));
-
-    const pinnedNow = handlers.get('agy-stickers:pin')(trustedEvt, { id: sticker.id });
-    assert.equal(pinnedNow, true);
-    assert.equal(store.readIndex({ fresh: true }).stickers[0].pinned, true);
   } finally {
     for (const w of watchers) {
       try { w.close(); } catch {}
