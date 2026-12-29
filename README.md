@@ -10,7 +10,7 @@
   <p>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=Download%20Latest" alt="Download Latest Release" /></a>
     <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=5-way%20CI" alt="5-way Cross-Platform CI Status" /></a>
-    <img src="https://img.shields.io/badge/Tests-127%20suite-10B981?style=flat-square" alt="127 Automated Tests" />
+    <img src="https://img.shields.io/badge/Tests-145%20suite-10B981?style=flat-square" alt="145 Automated Tests" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Node.js-20%2B-38BDF8?style=flat-square" alt="Node.js 20+" />
     <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="Local Only" />
@@ -29,7 +29,7 @@
 
 **AGY Stickers** brings **bidirectional meme & GIF chat** to **Google Antigravity** using your own local collection (MIT, pure Node.js `20+`, 100% local). **AI replies with your personal memes automatically** via a silent hook at **0 image tokens and 0 tool cards** (with anti-repeat rotation and frequency controls), while **you fire back full-speed animated GIFs** through an optional `Alt+E` popup picker or WeChat-style EN/ZH semantic type-to-suggest.
 
-Drop in folders, ZIP packs, or **multi-sticker sheets** for **built-in sheet splitting**, **4-stage pixel dedup**, and **Fast / Precision 16-in-1 no-key vision tagging** (`~66.5` image / `~118.5` input tokens per sticker; plus BYOK, local Ollama, manual queue, and 4 built-in CC0 demo stickers). Ships with a **zero-modification official core plugin** decoupled from optional desktop bubbles (**zero-patch Sidecar + CDP** or **SHA-256 reversible ASAR**), `doctor --repair`, **127 tests across 5-way Win/Mac/Linux CI**, and live EN/ZH switching.
+Drop in or `Ctrl+V` paste folders, ZIP packs, extensionless image caches, or **multi-sticker sheets** for **built-in sheet splitting**, **4-stage pixel dedup**, and **Fast / Precision 16-in-1 no-key vision tagging** (`~66.5` image / `~118.5` input tokens per sticker; plus BYOK, local Ollama, manual queue, and 4 built-in CC0 demo stickers). Ships with a **zero-modification official core plugin** decoupled from optional desktop bubbles (**zero-patch Sidecar + CDP** or **SHA-256 reversible ASAR**), `doctor --repair`, **145 tests across 5-way Win/Mac/Linux CI**, and live EN/ZH switching.
 
 ## 30-Second Quick Start
 
@@ -165,7 +165,7 @@ node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.
 
 All images, `library.json`, and `fingerprints.json` stay under `~/.gemini/antigravity/plugin_data/agy-stickers/` with no telemetry (images only go to the vision model you choose when you run AI tagging, or stay fully local with Ollama or manual mode). Optional BYOK APIs strictly read allowlisted environment variables or use memory-only session keys — never scanning arbitrary disk files and never persisting keys into `library.json` or exported packs. The core plugin (`dist/server.mjs`, ~250 KB) never modifies client files and spawns zero background daemons; optional Desktop UI features only activate when you explicitly opt in to either the reversible `app.asar` patch (with `mainFrame` loopback IPC validation and SHA-256 block hashes) or the zero-patch `Sidecar + CDP` channel (random loopback port, 24-byte per-launch token, isolated CDP execution world, exact bound `Origin` allowlist).
 
-- **Tested environment & scope**: The core plugin, `doctor --repair`, modular Studio UI, sticker-sheet splitter, marquee selection, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested on **Windows 11 + Antigravity + Node.js `v22`**, including isolated clean-room archive cold-start E2E (install -> import/split/tag/search -> `doctor` -> export/import -> uninstall). GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering the 127-test suite (`126` passed, `1` POSIX-specific symlink/permission skip on Windows) and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting (mocked CDP isolated-world tests) and macOS `ElectronAsarIntegrity` handling (`Info.plist` unit tests) remain pending live multi-OS verification.
+- **Tested environment & scope**: The core plugin, `doctor --repair`, modular Studio UI, sticker-sheet splitter, marquee selection, `Ctrl+V` paste & extensionless magic-byte sniffing, ASAR main-frame loopback IPC validation, and non-destructive Shadow DOM 3-tier bubbles have been live-tested on **Windows 11 + Antigravity + Node.js `v22`**, including isolated clean-room archive cold-start E2E (install -> import/split/tag/search -> `doctor` -> export/import -> uninstall). GitHub Actions runs a 5-way matrix (Ubuntu & Windows on Node 20/22; macOS on Node 22) covering the 145-test suite (`144` passed, `1` POSIX-specific symlink/permission skip on Windows) and `dist/` zero-drift checks. Optional `Sidecar + CDP` mounting (mocked CDP isolated-world tests) and macOS `ElectronAsarIntegrity` handling (`Info.plist` unit tests) remain pending live multi-OS verification.
 - **macOS ASAR integrity fuse & client upgrades**: If macOS Antigravity enables `ElectronAsarIntegrity` in `Info.plist`, the installer skips `app.asar` patching so the app stays launchable, and offers the zero-patch `Sidecar + CDP` channel (launched with `--remote-debugging-port=9222`) or pure core mode. If an Antigravity update overwrites `app.asar` while ASAR desktop mode is enabled, re-run `install.bat` or `./install.sh` to re-attach it.
 - **WebP contact-sheet fallback**: The pure-JS image decoder stitches `PNG`, `JPEG`, and `GIF` directly into 4×4 sheets. `WebP` memes import and render normally; built-in zero-key tagging reads them via `direct_items`, while external BYOK mode batches up to 8 WebP images per call so none are skipped.
 
@@ -222,13 +222,13 @@ agy-stickers/
 │   ├── sidecar/                               # Optional zero-patch loopback Sidecar + pure-JS RFC 6455 CDP channel
 │   └── cli.mjs                                # Unified install/uninstall wizard, doctor diagnostics & CLI
 ├── scripts/                                   # esbuild bundler and Release .zip / .tar.gz packager
-└── test/                                      # Node built-in test runner suite (127 unit, retrieval, splitter & cross-platform E2E tests)
+└── test/                                      # Node built-in test runner suite (145 unit, retrieval, splitter & cross-platform E2E tests)
 ```
 
 ```bash
 npm install
 npm run build        # Build dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # Run all 127 unit & cross-platform E2E tests
+npm test             # Run all 145 unit & cross-platform E2E tests
 npm run release      # Package dependency-free Release .zip, .tar.gz & SHA256SUMS.txt into release/
 ```
 

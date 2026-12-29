@@ -5,6 +5,22 @@ All notable changes to **AGY Stickers** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-29
+
+### Added
+- **Studio Global `Ctrl+V` Paste & Extensionless File Detection**: Paste screenshots, images, or ZIP packs directly into Sticker Studio with `Ctrl+V` (automatically muted inside search inputs, edit drawers, popovers, and open modals). Drag-and-drop and folder walks also sniff PNG/JPEG/GIF/WebP/ZIP binary magic headers on extensionless cache files before quota counting and preserve normalized filenames through sheet splitting.
+- **Standard MCP `ToolAnnotations`**: Added `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint` across all 12 model-visible MCP tools and 18 internal `ui_*` Studio RPC tools (`prepare_tag_batch` stays non-read-only; delete and sheet-split tools carry `destructiveHint: true`).
+- **Responsive Dual-Style Plugin Icon**: Updated `assets/logo.svg` to switch cleanly between a crisp monochrome outline at `<=26px` sidebar icon sizes and a warm coral-orange sticker badge on `>=28px` catalog cards.
+
+### Changed
+- **Read-Only Desktop IPC Bridge & Future Electron Compatibility**: Removed the unused `agy-stickers:pin` write channel from `src/desktop/bridge.mjs` so the ASAR bridge is strictly read-only, added `BaseWindow.fromWebContents` and loopback-filtered `webContents.getAllWebContents()` support for Electron `BaseWindow + WebContentsView` hosts, added `H1`–`H6` to `SHADOW_ALLOWED_TAGS` in `src/desktop/overlay.mjs`, and cleaned up legacy `ipc:` prefix checks.
+- **Leaner Global Rule Footprint**: Trimmed `rules/AGENTS.md` by ~41% (`3,622` → `~2,120` chars) to lower per-turn context overhead while retaining all palette, safety cue, `:cue:` decoding, annotation, and vision-tagging directives.
+
+### Fixed
+- **Re-Zipped Exported Sticker Packs ([#1](https://github.com/Vort3x-k/agy-stickers/pull/1) by [@wanhenger](https://github.com/wanhenger))**: Preserved sticker names, categories, keywords, lore notes, and `manual_only` policies when importing a ZIP pack created by extracting and re-compressing an exported folder (adding a single wrapper directory), while keeping mixed archives and unrelated manifests on the plain-image path.
+- **Cross-Machine `desktop-state.json` Fallback & Windows Process-Close Diagnostics**: Ignored missing, non-file, or corrupted cached `desktop-state.json` paths and fell back to local platform scanning (while keeping explicit `--target` strict); upgraded Windows desktop stop diagnostics to detect elevated `Access is denied` / `拒绝访问` errors (including GBK console output), widened the `app.asar` unlock wait to `10s`, and clarified `install.bat` / `uninstall.bat` hints.
+- **Studio Batch Upload Ordering & Resilience**: Serialized contiguous paste/drop batches so multi-ZIP + image transfers never interleave and drop ZIP metadata; switched chunked file reading to `Promise.allSettled` so one unreadable file never drops healthy siblings; isolated `refreshLibrary()` errors so detected sticker sheets still open in the split modal. Expanded the automated test suite to **145 tests** (`144` passed, `1` POSIX-specific skip on Windows) across 5-way CI.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added

@@ -6,7 +6,7 @@ Local-first **bidirectional meme & GIF chat plugin** for **Google Antigravity** 
 
 | Component | Highlights |
 | :--- | :--- |
-| **Sticker Studio (Sidebar)** | Drag & drop images, entire folders, or ZIP packs (4-stage pixel dedup), default **Newest** sort (+ 4 other sorts), desktop-style marquee box selection, right-click detail card, and double-click inline editing |
+| **Sticker Studio (Sidebar)** | Drag & drop or `Ctrl+V` paste images, entire folders, extensionless caches, or ZIP packs (4-stage pixel dedup), default **Newest** sort (+ 4 other sorts), desktop-style marquee box selection, right-click detail card, and double-click inline editing |
 | **Sticker Sheet Splitter** | Pure-Node auto-detection for light, transparent, and dark-mode sticker panels (with clipped half-row trimming), freely draggable cut lines & crop borders, and click-to-skip individual cells |
 | **0-Token AI Meme Replies** | Silent hook tracks recent sends and rotates across moods to avoid repeats, with 4 AI frequency policies, optional context notes, and balanced safety tiers — zero extra tool cards or image tokens |
 | **Dual-Mode Vision Tagging** | 16-in-1 filmstrip contact sheets for low-quota no-key tagging in **Fast** (1-shot pure vision) or **Precision** mode (optimized for specific people, anime/game characters, VTubers, and film/esports scenes with full-res GIF keyframes, controlled 2-round verification, and an optional one-time topic hint), plus zero-disk BYOK external Vision API and manual queue |
@@ -15,7 +15,7 @@ Local-first **bidirectional meme & GIF chat plugin** for **Google Antigravity** 
 ## Quick Reference
 
 - **Open Studio**: Launch **AGY Stickers** from the Antigravity sidebar `+` menu, or ask *"Open the AGY Stickers studio"*.
-- **Import & Split Sheets**: Drag files, folders, or ZIP packs straight into Studio. Click the topbar **✂** button, single-select bulk bar, or right-click a card to slice sticker sheets — drag any orange line/border freely to align uneven rows, or click cells to skip them.
+- **Import & Split Sheets**: Drag files, folders, or ZIP packs straight into Studio, or press `Ctrl+V` to paste screenshots and clipboard images. Click the topbar **✂** button, single-select bulk bar, or right-click a card to slice sticker sheets — drag any orange line/border freely to align uneven rows, or click cells to skip them.
 - **Organize Fast**: Press and drag inside the gallery (even right over cards or from the top blank area) to **box-select multiple stickers**; click any empty gap or press `Esc` to clear selection; use the centered bulk dock, `Delete` key, or multi-select right-click menu to batch-delete; **right-click** for full tags & quick actions; **double-click** to edit keywords, lore, and AI reply policy.
 - **Fast Send** *(with Desktop Overlay)*: Type mood words to trigger inline suggestions (`↓` pick, `Enter` append, `Shift+Enter` replace & send), press `Alt+E` for the full picker, or type `:cue_name:` for an exact match.
 
