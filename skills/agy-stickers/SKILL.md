@@ -1,6 +1,6 @@
 ---
 name: agy-stickers
-description: "Bidirectional local meme & GIF chat MCP App (EN/ZH) for Google Antigravity (AGY Stickers): AI auto-replies with your memes (0 image tokens, 0 tool cards) while you send full-speed GIFs via Alt+E picker or semantic type-to-suggest; folder drag-drop, 4-stage pixel dedup, 4 CC0 demos, 3-mode vision tagging (16-in-1 4x4 PNG contact sheet, zero-disk BYOK, manual), zero-patch core / Sidecar+CDP / reversible ASAR, and doctor --repair."
+description: "Bidirectional local meme & GIF chat MCP App (EN/ZH) for Google Antigravity (AGY Stickers): AI auto-replies with your memes (0 image tokens, 0 tool cards) while you send full-speed GIFs via Alt+E picker or semantic type-to-suggest; folder drag-drop, 4-stage pixel dedup, 16 pre-installed bilingual animated CC0 ice-cube GIFs with 1-click removal, 3-mode vision tagging (16-in-1 4x4 PNG contact sheet, zero-disk BYOK, manual), chat size presets, zero-patch core / Sidecar+CDP / reversible ASAR, and doctor --repair/--recover."
 metadata:
   display-name: "AGY Stickers — Personal Meme Studio & Vision Tagging"
 ---
@@ -63,5 +63,5 @@ Click **Manual Queue** in Studio's tagging banner to step strictly through untag
 
 ## 3. Studio, Annotations, Packs & Maintenance
 - `open_studio()` | `update_sticker(name, new_name, category, keywords, lore)` | `export_pack()` / `import_pack(path)`
-- Health audit & backup-first repair: `node dist/cli.mjs doctor` or `node dist/cli.mjs doctor --repair` (backs up `library.json`, quarantines orphan media into `orphan_media.bak.*` instead of deleting, never touches media if index is missing/corrupted).
+- Health audit, repair & orphan recovery: `node dist/cli.mjs doctor`, `--repair` (backs up `library.json`, quarantines orphan media into `orphan_media.bak.*` instead of deleting), or `--recover` (re-indexes valid orphan images in `media/` into the untagged queue and backs up + rebuilds a missing/corrupted index).
 - Optional zero-patch desktop channel: `node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status`

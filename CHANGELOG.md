@@ -5,6 +5,17 @@ All notable changes to **AGY Stickers** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-29
+
+### Added
+- **16 Pre-Installed Original Animated CC0 Ice-Cube GIF Starter Stickers + 1-Click Removal**: Replaced the 4 geometric placeholders in `assets/demo-pack/` with 16 hand-drawn watercolor transparent animated GIF stickers (~815 KB total) covering all 10 mood categories. Fresh empty installs now pre-install all 16 GIFs automatically with merged bilingual EN+ZH keywords so AI replies, semantic search, and Studio animations work out of the box without touching existing libraries; added 1-click **Remove Built-in Starter Pack** (`ui_remove_demo_pack` + dismissible top notice bar and permanent Packs menu item) that removes only bundled starter stickers while leaving personal memes untouched.
+- **3-Tier Chat Sticker Size Control (`Small` / `Medium` / `Large`)**: Added a chat sticker size selector (`prefs.bubbleSize`, default `medium`) inside Studio's appearance popover that dynamically updates CSS sizing variables (`--agy-stk-ai`, `--agy-stk-solo`, `--agy-stk-row`, `--agy-stk-inline`) for both AI replies and 3-tier user bubbles across ASAR IPC and Sidecar + CDP overlays (with clean hot-reload and cleanup).
+- **Orphan Media Recovery & Index Rebuild (`doctor --recover` & Studio Menu)**: Added `doctor --recover` in the CLI and **Recover Orphan Images** (`ui_recover_orphans`, bringing internal `ui_*` RPC tools to `20` while keeping model-visible MCP tools at `12`) in Studio's top-right menu. Re-indexes valid unindexed media files under `media/` into the untagged queue, canonicalizes filenames by SHA-256 with symlink/hash and header validation, backs up + rebuilds missing or corrupted `library.json` files without clobbering transient I/O locks, and preserves canonical files during combined `repair + recover`.
+- **`npm` Package & `npx agy-stickers` CLI Readiness**: Configured `bin` (`agy-stickers` -> `dist/cli.mjs`), a strict `files` whitelist matching the release archive layout, and `prepublishOnly` build + test verification so users can install or run CLI tools via `npx agy-stickers` once published.
+
+### Changed
+- **Test Coverage & Demo-Pack Verification**: Updated store, hook, MCP, media, pack, ToolAnnotations, and cross-platform E2E tests for pre-installed bilingual animated starters and `ui_remove_demo_pack` / `ui_recover_orphans`, and added `test/v140-features.test.mjs`. Expanded the automated test suite to **152 tests** (`151` passed, `1` POSIX-specific skip on Windows) across 5-way CI.
+
 ## [1.3.1] - 2026-12-29
 
 ### Added

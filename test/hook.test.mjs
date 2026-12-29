@@ -28,21 +28,22 @@ test('Zero-tool-call Hook (SessionStart + PreInvocation) and 1-step pick_sticker
   process.env.AGY_STICKERS_LANG = 'zh';
 
   try {
-    // 0. Brand-new fresh install auto-seeds 1 starter placeholder sticker (:快传你的图:) ONCE
+    // 0. Brand-new fresh install auto-seeds 16 bilingual animated ice-cube GIFs ONCE and fires full instant palette on Turn 1
     const starterStart = runHookPayload({
       hookEventName: 'SessionStart',
       conversationId: 'conv-starter',
       artifactDirectoryPath: artDir,
     });
     const starterMsg = starterStart.injectSteps?.[0]?.systemMessage?.systemMessage || '';
-    assert.match(starterMsg, /默认引导占位示例/);
-    assert.match(starterMsg, /快传你的图/);
-    assert.match(starterMsg, /!\[\]\(file:\/\/\//);
+    assert.match(starterMsg, /瞬发表情板/);
+    assert.match(starterMsg, /冰块/);
+    assert.match(starterMsg, /!\[\]\(file:\/\/\/.+\.gif\)/);
 
-    // Deleting the starter sticker leaves library empty and NEVER resurrects it!
+    // One-click removing starter pack leaves library empty and NEVER resurrects it!
     const store = new StickerStore(dir);
-    assert.equal(store.listAll().length, 1);
-    store.deleteSticker('快传你的图');
+    assert.equal(store.listAll().length, 16);
+    const rmRes = store.removeStarterPack(path.resolve('.'));
+    assert.equal(rmRes.removedCount, 16);
     assert.equal(store.listAll().length, 0);
     assert.equal(store.ensureStarterSeeded(path.resolve('.')), false);
 
@@ -163,12 +164,12 @@ test('Zero-tool-call Hook adapts cleanly to English locale (starter seeding, pal
       artifactDirectoryPath: artDir,
     });
     const starterMsg = starterStart.injectSteps?.[0]?.systemMessage?.systemMessage || '';
-    assert.match(starterMsg, /Starter Placeholder/);
-    assert.match(starterMsg, /Drop Memes/);
-    assert.match(starterMsg, /!\[\]\(file:\/\/\//);
+    assert.match(starterMsg, /Instant Palette/);
+    assert.match(starterMsg, /Ice Cube/);
+    assert.match(starterMsg, /!\[\]\(file:\/\/\/.+\.gif\)/);
 
     const store = new StickerStore(dir);
-    store.deleteSticker('Drop Memes');
+    assert.equal(store.removeStarterPack(path.resolve('.')).removedCount, 16);
     store.addStickersBatch([
       { name: 'Confused Dog', category: 'Confused', keywords: 'why wtf huh skeptical dog', buffer: makePng([200, 120, 60]), annotated: true },
       { name: 'Ship It', category: 'Approved', keywords: 'ok lgtm nice approved thumbs', buffer: makePng([60, 200, 120]), annotated: true },

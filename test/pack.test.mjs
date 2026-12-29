@@ -17,23 +17,23 @@ test('importLocalFolder stages untagged stickers, dedups, and ZIP pack roundtrip
   try {
     const store1 = new StickerStore(tmp1);
     const imp = importLocalFolder(store1, DEMO_DIR, { dedupePerceptual: true });
-    assert.equal(imp.added, 4);
-    assert.equal(store1.stats().pendingTag, 4);
+    assert.equal(imp.added, 16);
+    assert.equal(store1.stats().pendingTag, 16);
 
-    // Re-importing same folder skips all 4 duplicates
+    // Re-importing same folder skips all 16 duplicates
     const imp2 = importLocalFolder(store1, DEMO_DIR, { dedupePerceptual: true });
     assert.equal(imp2.added, 0);
-    assert.equal(imp2.skippedDuplicate, 4);
+    assert.equal(imp2.skippedDuplicate, 16);
 
     // Export pack -> import into fresh store2
     const exp = exportStickerPack(store1);
-    assert.equal(exp.count, 4);
+    assert.equal(exp.count, 16);
     assert.ok(fs.existsSync(exp.path));
 
     const store2 = new StickerStore(tmp2);
     const res2 = importStickerPack(store2, fs.readFileSync(exp.path));
-    assert.equal(res2.added, 4);
-    assert.equal(store2.listAll().length, 4);
+    assert.equal(res2.added, 16);
+    assert.equal(store2.listAll().length, 16);
   } finally {
     fs.rmSync(tmp1, { recursive: true, force: true });
     fs.rmSync(tmp2, { recursive: true, force: true });
@@ -48,7 +48,7 @@ test('re-zipping an exported folder preserves sticker metadata and manual-only p
     name: '收到', category: '开心大笑', keywords: '确认 收到', lore: '仅回复熟人',
     aiPolicy: 'manual_only', annotated: true, pendingTag: false,
   };
-  source.addSticker({ ...fields, buffer: fs.readFileSync(path.join(DEMO_DIR, 'demo_ok.png')) });
+  source.addSticker({ ...fields, buffer: fs.readFileSync(path.join(DEMO_DIR, 'ice_thumbs_up.gif')) });
   const exported = safeUnzipLimited(fs.readFileSync(exportStickerPack(source).path));
   const wrapped = Buffer.from(zipSync({
     '我的表情': exported,
@@ -68,10 +68,10 @@ test('re-zipping an exported folder preserves sticker metadata and manual-only p
 test('nested manifests do not take over unrelated or mixed plain-image ZIPs', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-plain-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const image = fs.readFileSync(path.join(DEMO_DIR, 'demo_ok.png'));
+  const image = fs.readFileSync(path.join(DEMO_DIR, 'ice_thumbs_up.gif'));
   const other = Buffer.from(zipSync({
     'photos/manifest.json': strToU8(JSON.stringify({ format: 'other', stickers: [] })),
-    'photos/ok.png': image,
+    'photos/ok.gif': image,
   }));
   const plain = importStickerPack(new StickerStore(path.join(tmp, 'other')), other);
   assert.equal(plain.added, 1);
@@ -79,8 +79,8 @@ test('nested manifests do not take over unrelated or mixed plain-image ZIPs', (t
 
   const mixed = Buffer.from(zipSync({
     'pack/manifest.json': strToU8(JSON.stringify({ format: 'agy-stickers/1', stickers: [] })),
-    'pack/ok.png': image,
-    'party.gif': fs.readFileSync(path.join(DEMO_DIR, 'demo_party.gif')),
+    'pack/ok.gif': image,
+    'party.gif': fs.readFileSync(path.join(DEMO_DIR, 'ice_cheer.gif')),
   }));
   assert.equal(importStickerPack(new StickerStore(path.join(tmp, 'mixed')), mixed).added, 2);
 });

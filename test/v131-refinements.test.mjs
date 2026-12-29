@@ -95,7 +95,7 @@ function makeSolidPng(r, g, b, w = 16, h = 16) {
 
 // ── Requirement 1: MCP ToolAnnotations ──
 
-test('R1: all 30 MCP tools expose exact standard ToolAnnotations across repeated calls and locale switches', () => {
+test('R1: all 31 MCP tools expose exact standard ToolAnnotations across repeated calls and locale switches', () => {
   const RO_LOCAL = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   const RO_REMOTE = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
   const WRITE_IDEM = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -129,22 +129,24 @@ test('R1: all 30 MCP tools expose exact standard ToolAnnotations across repeated
     ui_import_zip: WRITE_NONIDEM,
     ui_export_zip: WRITE_NONIDEM,
     ui_toggle_pin: WRITE_NONIDEM,
+    ui_recover_orphans: WRITE_NONIDEM,
     ui_byok_tag: WRITE_REMOTE,
     delete_sticker: DESTRUCTIVE,
     ui_delete: DESTRUCTIVE,
     ui_delete_batch: DESTRUCTIVE,
+    ui_remove_demo_pack: DESTRUCTIVE,
     ui_split_sheet: DESTRUCTIVE,
   };
 
   withTempDir((tmp) => {
     const { handleMessage } = createMcpHandler({ dataDir: tmp, pluginRoot: ROOT, seedStarter: false });
     const list1 = handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools;
-    assert.equal(list1.length, 30);
+    assert.equal(list1.length, 32);
 
     const llmVisible = list1.filter((t) => !t._meta?.ui?.visibility?.includes('app'));
     const appOnly = list1.filter((t) => t._meta?.ui?.visibility?.includes('app'));
     assert.equal(llmVisible.length, 12);
-    assert.equal(appOnly.length, 18);
+    assert.equal(appOnly.length, 20);
 
     const seen = new Set();
     for (const tool of list1) {
@@ -161,7 +163,7 @@ test('R1: all 30 MCP tools expose exact standard ToolAnnotations across repeated
         ['destructiveHint', 'idempotentHint', 'openWorldHint', 'readOnlyHint'],
       );
     }
-    assert.equal(seen.size, 30);
+    assert.equal(seen.size, 32);
 
     // Switch prefs language and ensure open_studio localization preserves annotations verbatim
     handleMessage({

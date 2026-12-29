@@ -85,12 +85,12 @@ test('Cross-platform E2E: CLI install, mixed PNG/JPG/GIF import, plain & manifes
     assert.equal(/<img\b|\!\[|docs\/banners/i.test(installedReadmeEn), false, 'Installed Overview README must stay image-free for Antigravity Plugins Manager');
     assert.equal(fs.existsSync(path.join(dataDir, 'library.json')), true);
     const seededLib = JSON.parse(fs.readFileSync(path.join(dataDir, 'library.json'), 'utf8'));
-    assert.equal(seededLib.stickers.length, 1);
-    assert.equal(seededLib.stickers[0].isStarter, true);
+    assert.equal(seededLib.stickers.length, 16);
+    assert.equal(seededLib.stickers.every((s) => s.isStarter && s.animated && !s.pendingTag), true);
     const starterMediaPath = path.join(dataDir, 'media', `${seededLib.stickers[0].hash}.${seededLib.stickers[0].ext}`);
     assert.equal(fs.existsSync(starterMediaPath), true);
 
-    // 2. Import mixed .png + .jpg + animated .gif folder (plus 1 exact duplicate) -> auto-removes starter!
+    // 2. Import mixed .png + .jpg + animated .gif folder (plus 1 exact duplicate) -> keeps 16 starter GIFs until 1-click remove!
     const png1 = makePng(230, 70, 70, 1);
     const jpg1 = makeJpg(70, 190, 90);
     const gif1 = makeAnimatedGif();
@@ -103,8 +103,15 @@ test('Cross-platform E2E: CLI install, mixed PNG/JPG/GIF import, plain & manifes
     assert.equal(impOut.added, 3);
     assert.equal(impOut.skippedDuplicate, 1);
     const afterFirstImport = JSON.parse(fs.readFileSync(path.join(dataDir, 'library.json'), 'utf8'));
-    assert.equal(afterFirstImport.stickers.length, 3);
-    assert.equal(afterFirstImport.stickers.some((s) => s.isStarter), false);
+    assert.equal(afterFirstImport.stickers.length, 19);
+
+    // 2.5 One-click remove starter pack via MCP ui_remove_demo_pack deletes ONLY the 16 starters, keeping user's 3 memes
+    const { invokeTool: preInvoke } = createMcpHandler({ dataDir, pluginRoot: ROOT, seedStarter: false });
+    const rmStarter = preInvoke('ui_remove_demo_pack', {}).structuredContent;
+    assert.equal(rmStarter.removedCount, 16);
+    const afterRemoveStarter = JSON.parse(fs.readFileSync(path.join(dataDir, 'library.json'), 'utf8'));
+    assert.equal(afterRemoveStarter.stickers.length, 3);
+    assert.equal(afterRemoveStarter.stickers.some((s) => s.isStarter), false);
     assert.equal(fs.existsSync(starterMediaPath), false);
 
     // 3. Import plain-image .zip (no manifest.json) containing fresh .png + .jpg

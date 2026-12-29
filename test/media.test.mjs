@@ -21,22 +21,36 @@ function makeAnimatedGif() {
   return buf.subarray(0, gw.end());
 }
 
+function makeSamplePng(w = 64, h = 64) {
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      png.data[idx] = (x * 4) % 255;
+      png.data[idx + 1] = (y * 4) % 255;
+      png.data[idx + 2] = 180;
+      png.data[idx + 3] = 255;
+    }
+  }
+  return PNG.sync.write(png);
+}
+
 test('inspectImage decodes PNG & animated GIF and computes 128-bit perceptual dHash', () => {
-  const pngBuf = fs.readFileSync(path.join(DEMO_DIR, 'demo_huh.png'));
+  const pngBuf = makeSamplePng(128, 128);
   const m1 = inspectImage(pngBuf);
   assert.equal(m1.ext, 'png');
-  assert.equal(m1.width, 192);
-  assert.equal(m1.height, 192);
+  assert.equal(m1.width, 128);
+  assert.equal(m1.height, 128);
   assert.equal(m1.animated, false);
   assert.match(m1.dhash, /^[0-9a-f]{32}:[0-9a-f]{6}$/);
   assert.equal(dHashDistance(m1.dhash, m1.dhash), 0);
 
-  const gifBuf = fs.readFileSync(path.join(DEMO_DIR, 'demo_party.gif'));
+  const gifBuf = fs.readFileSync(path.join(DEMO_DIR, 'ice_cheer.gif'));
   const m2 = inspectImage(gifBuf);
   assert.equal(m2.ext, 'gif');
   assert.equal(m2.animated, true);
-  assert.equal(m2.width, 144);
-  assert.equal(m2.height, 144);
+  assert.equal(m2.width, 192);
+  assert.equal(m2.height, 192);
 });
 
 function makeStaticPseudoGif() {
@@ -52,8 +66,8 @@ function makeStaticPseudoGif() {
 
 test('buildContactSheet stitches static PNGs, expands true motion GIFs into filmstrip, and collapses static pseudo-GIFs', () => {
   const entries = [
-    { id: 'stk_1', name: 'party', buffer: fs.readFileSync(path.join(DEMO_DIR, 'demo_party.gif')) },
-    { id: 'stk_2', name: 'huh', buffer: fs.readFileSync(path.join(DEMO_DIR, 'demo_huh.png')) },
+    { id: 'stk_1', name: 'party', buffer: fs.readFileSync(path.join(DEMO_DIR, 'ice_cheer.gif')) },
+    { id: 'stk_2', name: 'huh', buffer: makeSamplePng(128, 128) },
     { id: 'stk_3', name: 'anim', buffer: makeAnimatedGif() },
     { id: 'stk_4', name: 'pseudo_gif', buffer: makeStaticPseudoGif() },
   ];

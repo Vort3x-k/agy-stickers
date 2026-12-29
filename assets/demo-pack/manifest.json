@@ -1,39 +1,135 @@
 {
   "format": "agy-stickers/1",
   "license": "CC0-1.0",
-  "note": "Original procedurally generated CC0 demo stickers (including an animated GIF) bundled with agy-stickers.",
+  "note": "Original CC0 hand-drawn watercolor ice-cube starter pack (16 animated transparent GIF stickers) bundled with agy-stickers.",
   "stickers": [
     {
-      "name": "团子元气蹦迪",
-      "name_en": "Party Bounce",
-      "category": "开心大笑",
-      "keywords": "黄色团子 动图 跳跃 开心 大笑 庆祝 撒花 搞定 爽了 高兴 party bounce happy celebrate hype gif",
-      "keywords_en": "yellow blob gif bounce happy laugh celebrate party hype cheers done awesome 开心 庆祝",
-      "file": "demo_party.gif"
-    },
-    {
-      "name": "歪头小问号",
-      "name_en": "Huh Question",
-      "category": "疑惑思考",
-      "keywords": "蓝色团子 红色问号 疑惑 不懂 什么情况 真的假的 好奇 思考 huh confused question why wtf",
-      "keywords_en": "blue blob red question mark confused huh why wtf curious thinking 疑惑 问号",
-      "file": "demo_huh.png"
-    },
-    {
-      "name": "团子说稳了",
-      "name_en": "All Good OK",
+      "name": "冰块点赞稳了",
+      "name_en": "Ice Cube Thumbs Up",
       "category": "点赞收到",
-      "keywords": "绿色团子 对勾 OK 没问题 收到 稳了 妥妥的 赞成 肯定 ok approved nice good lgtm ship it",
-      "keywords_en": "green blob checkmark ok approved nice good lgtm ship it fixed thumbs up 稳了 收到",
-      "file": "demo_ok.png"
+      "keywords": "冰块 稳了 点赞 大拇指 收到 没问题 可以 行 好耶 妥妥的 厉害 ok thumbs up approved lgtm nice good ship it",
+      "keywords_en": "ice cube thumbs up ok approved lgtm nice good ship it nailed it solid 稳了 点赞 收到",
+      "file": "ice_thumbs_up.gif"
     },
     {
-      "name": "流汗无语子",
-      "name_en": "Sweat Bruh",
+      "name": "冰块滑跪拜谢",
+      "name_en": "Ice Cube Kneel Thanks",
+      "category": "点赞收到",
+      "keywords": "冰块 滑跪 拜谢 谢谢 感谢 大佬 感恩 跪了 救命恩人 牛逼 佩服 thanks thank you bow kneel appreciate grateful respect orz",
+      "keywords_en": "ice cube bow kneel thanks thank you grateful appreciate respect orz legend 谢谢 拜谢 滑跪",
+      "file": "ice_thanks_bow.gif"
+    },
+    {
+      "name": "冰块开心欢呼",
+      "name_en": "Ice Cube Happy Cheer",
+      "category": "开心大笑",
+      "keywords": "冰块 欢呼 开心 庆祝 撒花 蹦跳 搞定 爽了 好耶 耶 胜利 高兴 yay cheer happy bounce celebrate hype victory awesome",
+      "keywords_en": "ice cube cheer happy bounce celebrate yay hype victory done awesome party 开心 欢呼 庆祝",
+      "file": "ice_cheer.gif"
+    },
+    {
+      "name": "冰块失重飞升",
+      "name_en": "Ice Cube Antigravity Float",
+      "category": "开心大笑",
+      "keywords": "冰块 反重力 失重 飞升 漂浮 悟了 升天 飘了 爽飞 升华 灵魂升天 antigravity float levitate ascend vibe zen bliss",
+      "keywords_en": "ice cube antigravity float levitate ascend vibe zen bliss soaring flying 飞升 失重 飘了",
+      "file": "ice_float_ascend.gif"
+    },
+    {
+      "name": "冰块捧心贴贴",
+      "name_en": "Ice Cube Hug Heart",
+      "category": "可爱卖萌",
+      "keywords": "冰块 爱心 比心 抱心 贴贴 可爱 爱你 喜欢 暖心 抱抱 治愈 么么哒 heart love cute hug sweet wholesome adorable",
+      "keywords_en": "ice cube heart love cute hug sweet wholesome adorable warm 爱心 贴贴 可爱",
+      "file": "ice_heart.gif"
+    },
+    {
+      "name": "冰块歪头问号",
+      "name_en": "Ice Cube Confused",
+      "category": "疑惑思考",
+      "keywords": "冰块 问号 疑惑 歪头 挠头 不懂 什么情况 真的假的 好奇 思考 懵逼 huh confused question why what hmm thinking puzzled",
+      "keywords_en": "ice cube confused huh question mark why what hmm thinking puzzled scratch head 疑惑 问号",
+      "file": "ice_question.gif"
+    },
+    {
+      "name": "冰块化了摆烂",
+      "name_en": "Ice Cube Melted",
       "category": "无语吐槽",
-      "keywords": "橙色团子 流汗 无语 尴尬 绷不住 沉默 汗颜 吐槽 离谱 sweat awkward bruh speechless sigh",
-      "keywords_en": "orange blob sweat drop awkward speechless bruh sarcastic sigh facepalm 无语 流汗",
-      "file": "demo_sweat.png"
+      "keywords": "冰块 化了 融化 摊平 摆烂 累了 无语 躺平 放弃 毁灭吧 绷不住 没电了 melted exhausted done bruh speechless slump give up",
+      "keywords_en": "ice cube melted puddle exhausted tired done bruh speechless slump flat 化了 摆烂 无语",
+      "file": "ice_melted.gif"
+    },
+    {
+      "name": "冰块跺脚冒气",
+      "name_en": "Ice Cube Steaming Mad",
+      "category": "无语吐槽",
+      "keywords": "冰块 生气 冒气 冒烟 跺脚 叉腰 气鼓鼓 暴躁 怒火 破防 烦死了 angry mad steam stomp furious annoyed frustrated huff",
+      "keywords_en": "ice cube angry mad steam stomp furious annoyed frustrated huff 生气 冒气 跺脚",
+      "file": "ice_steam_angry.gif"
+    },
+    {
+      "name": "冰块原地裂开",
+      "name_en": "Ice Cube Cracked Shock",
+      "category": "震惊离谱",
+      "keywords": "冰块 裂开 震惊 破防 呆住 惊呆 崩溃 吓傻 离谱 卧槽 什么鬼 cracked shocked stunned shook broken omg wtf disbelief",
+      "keywords_en": "ice cube cracked fracture shocked stunned shook omg wtf disbelief broken 裂开 震惊 破防",
+      "file": "ice_crack_shock.gif"
+    },
+    {
+      "name": "冰块瀑布大哭",
+      "name_en": "Ice Cube Waterfall Cry",
+      "category": "委屈崩溃",
+      "keywords": "冰块 大哭 瀑布泪 委屈 哭哭 破防 难过 伤心 呜呜 救命 泪奔 cry crying tears waterfall sad sobbing devastated help",
+      "keywords_en": "ice cube cry crying waterfall tears sad sobbing pitiful devastated help 大哭 委屈 泪崩",
+      "file": "ice_cry_puddle.gif"
+    },
+    {
+      "name": "冰块狂敲键盘",
+      "name_en": "Ice Cube Frantic Typing",
+      "category": "委屈崩溃",
+      "keywords": "冰块 敲键盘 赶工 写代码 救急 加班 疯狂输出 搬砖 救命 忙死 赶死线 typing coding frantic crunch deadline busy hacking work",
+      "keywords_en": "ice cube frantic typing coding laptop crunch deadline panic busy hacking 敲键盘 赶工 写代码",
+      "file": "ice_typing_panic.gif"
+    },
+    {
+      "name": "冰块喝茶看戏",
+      "name_en": "Ice Cube Sipping Tea",
+      "category": "调侃阴阳",
+      "keywords": "冰块 喝茶 看戏 吃瓜 淡定 斜眼 围观 优雅 微笑 静静看你装 乐子 tea sipping chill drama watching shade smug casual",
+      "keywords_en": "ice cube sipping tea chill watching drama shade side eye smug casual 喝茶 看戏 吃瓜",
+      "file": "ice_tea_chill.gif"
+    },
+    {
+      "name": "冰块摸鱼奶茶",
+      "name_en": "Ice Cube Boba Slacking",
+      "category": "敷衍摸鱼",
+      "keywords": "冰块 奶茶 摸鱼 上班 划水 看电脑 休闲 摆烂 惬意 喝奶茶 舒服 boba milk tea slacking chilling laptop cozy break",
+      "keywords_en": "ice cube boba milk tea slacking chilling laptop break cozy work 摸鱼 奶茶 划水",
+      "file": "ice_boba.gif"
+    },
+    {
+      "name": "冰块盖被晚安",
+      "name_en": "Ice Cube Blanket Sleep",
+      "category": "敷衍摸鱼",
+      "keywords": "冰块 睡觉 盖被子 晚安 困了 休眠 打盹 睡了 告辞 摸鱼 熬不动了 sleep sleepy goodnight blanket nap zzz tired rest",
+      "keywords_en": "ice cube sleep sleepy goodnight blanket nap zzz tired cozy rest 晚安 睡觉 困了",
+      "file": "ice_sleep_zzz.gif"
+    },
+    {
+      "name": "冰块暗中观察",
+      "name_en": "Ice Cube Peeking",
+      "category": "日常反应",
+      "keywords": "冰块 暗中观察 探头 偷看 盯 围观 在吗 看看 冒泡 潜伏 好奇 peek peeking lurk watching stare hi there curious",
+      "keywords_en": "ice cube peek peeking lurk watching stare curious popping in 暗中观察 探头 偷看",
+      "file": "ice_peek.gif"
+    },
+    {
+      "name": "冰块乖巧招手",
+      "name_en": "Ice Cube Wave Hello",
+      "category": "日常反应",
+      "keywords": "冰块 招手 挥手 你好 哈喽 早安 再见 拜拜 嗨 打招呼 欢迎 撤了 hi hello wave hey bye goodbye morning welcome",
+      "keywords_en": "ice cube wave hi hello hey bye goodbye greeting welcome morning 招手 你好 拜拜",
+      "file": "ice_wave_hi.gif"
     }
   ]
 }

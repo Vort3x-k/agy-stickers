@@ -1173,13 +1173,15 @@ test('D9 & D10: lore-only collect stays pending & preserves lore, blank rename k
       );
     }
 
-    // 5. D9/D10: addStickersBatch prunes usage orphans on starter removal AND survives fingerprints write error
+    // 5. D9/D10: addStickersBatch prunes usage orphans on legacy static starter removal AND survives fingerprints write error
     const fpTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-fp-resil-'));
     try {
       const fpStore = new StickerStore(fpTmp);
-      fpStore.ensureStarterSeeded(ROOT);
-      const stAdded = fpStore.listAll({ fresh: true }).find((s) => s.isStarter);
-      assert.ok(stAdded, 'Starter sticker should be seeded');
+      const legacyPng = makeSolidPng(120, 140, 160);
+      const stAdded = fpStore.addStickersBatch([
+        { name: 'legacy_starter', category: '日常反应', keywords: 'welcome', buffer: legacyPng, isStarter: true },
+      ]).added[0];
+      assert.ok(stAdded, 'Legacy static starter sticker should be added');
       updateUsageState(fpTmp, (u) => {
         u.items[stAdded.id] = { fSent: 2, fExp: 0, fEcho: 0, lastTau: 0, lastTs: Date.now(), muteUntilMs: 0, lastSentTau: -1, lastSentTs: 0, aiSent: 1, userSent: 0 };
       });

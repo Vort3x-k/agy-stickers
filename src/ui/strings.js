@@ -43,6 +43,8 @@ export const UI_STRINGS = {
     surfaces: { auto: 'Auto Host', glass: 'Liquid Glass', paper: 'Warm Paper', obsidian: 'Obsidian Dark' },
     lblDensity: 'Grid Density',
     densities: { compact: 'Compact', cozy: 'Cozy', large: 'Large' },
+    lblBubbleSize: 'Chat Sticker Size',
+    bubbleSizes: { small: 'Small', medium: 'Medium', large: 'Large' },
     lblAiRhythm: 'AI Rotation Pace',
     cooldownLevels: { relaxed: 'Relaxed', balanced: 'Balanced', strict: 'Strict' },
     btnResetAllCooldowns: 'Reset All',
@@ -54,7 +56,22 @@ export const UI_STRINGS = {
     menuImportFolder: 'Import Local Folder',
     menuImportZip: 'Import ZIP Pack',
     menuExportZip: 'Export ZIP Pack',
-    menuDemo: 'Load 4 CC0 Demo Stickers',
+    menuDemo: 'Load 16 Ice Cube Starter Stickers',
+    menuRemoveDemo: 'Remove Built-in Starter Pack',
+    starterBannerText: (n) => `${n} built-in ice-cube GIF${n === 1 ? '' : 's'}`,
+    btnStarterRemove: 'Remove Starters',
+    tipStarterRemove: 'Removes only the built-in ice-cube starters — your personal memes stay untouched',
+    tipStarterDismiss: 'Hide this notice (still removable anytime in Packs menu)',
+    toastRemovedDemo: (n) => `✓ Removed ${n} built-in starter sticker${n === 1 ? '' : 's'} — your personal memes are untouched`,
+    toastNoDemoToRemove: 'No built-in starter stickers in your library',
+    toastRemoveDemoFail: (m) => `Failed to remove starter pack: ${m}`,
+    menuRecoverOrphans: 'Recover Orphan Images',
+    toastRecoverResult: (n, skipped) =>
+      n > 0
+        ? `✓ Recovered ${n} orphan image${n === 1 ? '' : 's'} into untagged queue${skipped > 0 ? ` (${skipped} invalid skipped)` : ''}`
+        : skipped > 0
+          ? `No valid orphan images found (${skipped} unreadable skipped)`
+          : '✓ Library is clean — no orphan images found',
     menuClearAll: 'Clear Entire Library',
     bulkSelected: (sel, vis) => `${sel} / ${vis} selected`,
     btnBulkSelectAll: 'Select All',
@@ -131,7 +148,7 @@ export const UI_STRINGS = {
     emptyTitle: 'Your Meme Library Is Empty',
     emptyDesc: 'Drag & drop (or Ctrl+V paste) local images, an entire folder, or a ZIP pack here — supports zero-key built-in vision, zero-disk BYOK APIs, or pure manual tagging.',
     btnEmptyAdd: 'Pick Local Images / GIFs',
-    btnLoadDemo: 'Load 4 CC0 Demo Stickers',
+    btnLoadDemo: 'Load 16 Ice Cube Starter Stickers',
     noMatch: 'No matching memes. Try another mood word or switch category.',
     cardPendingTip: 'Untagged',
     cardAnnotatedTip: 'Human-annotated (priority boost)',
@@ -339,6 +356,8 @@ export const UI_STRINGS = {
     surfaces: { auto: '跟随宿主', glass: '液态毛玻璃', paper: '暖白手账', obsidian: '深空黑曜' },
     lblDensity: '画廊密度',
     densities: { compact: '紧凑', cozy: '舒适', large: '大图' },
+    lblBubbleSize: '聊天贴图大小',
+    bubbleSizes: { small: '小', medium: '中', large: '大' },
     lblAiRhythm: 'AI 换图节奏',
     cooldownLevels: { relaxed: '宽松', balanced: '均衡', strict: '勤换' },
     btnResetAllCooldowns: '清空全部冷却',
@@ -350,7 +369,22 @@ export const UI_STRINGS = {
     menuImportFolder: '导入本地文件夹',
     menuImportZip: '导入 ZIP 图包',
     menuExportZip: '导出个人图包 ZIP',
-    menuDemo: '载入 4 张原创 CC0 示例',
+    menuDemo: '载入 16 张原创冰块示例',
+    menuRemoveDemo: '移除内置冰块示例',
+    starterBannerText: (n) => `含 ${n} 张内置冰块示例动图`,
+    btnStarterRemove: '一键移除示例',
+    tipStarterRemove: '只删除内置冰块示例，完全不影响你自己导入的表情',
+    tipStarterDismiss: '收起提示（随时可在右上角图包菜单一键移除）',
+    toastRemovedDemo: (n) => `✓ 已一键移除 ${n} 张内置冰块示例，你的个人表情不受影响`,
+    toastNoDemoToRemove: '当前图库中没有内置冰块示例',
+    toastRemoveDemoFail: (m) => `移除内置示例失败：${m}`,
+    menuRecoverOrphans: '找回孤立图片',
+    toastRecoverResult: (n, skipped) =>
+      n > 0
+        ? `✓ 已捞回 ${n} 张孤立图片到待打标队列${skipped > 0 ? `（跳过 ${skipped} 个无效文件）` : ''}`
+        : skipped > 0
+          ? `未发现可恢复的有效图片（跳过 ${skipped} 个损坏/非图文件）`
+          : '✓ 图库很健康，未发现孤立图片',
     menuClearAll: '清空全部图库',
     bulkSelected: (sel, vis) => `已选 ${sel} / ${vis} 张`,
     btnBulkSelectAll: '全选当前',
@@ -427,7 +461,7 @@ export const UI_STRINGS = {
     emptyTitle: '你的私人梗图库还是空的',
     emptyDesc: '直接拖入（或 Ctrl+V 粘贴）图片、整个本地文件夹或 ZIP 图包就能自动收录——支持内置免 Key 打标、零落盘外部便宜 API 或纯手工整理。',
     btnEmptyAdd: '选择本地图片 / GIF',
-    btnLoadDemo: '载入 4 张原创 CC0 示例',
+    btnLoadDemo: '载入 16 张原创冰块示例',
     noMatch: '没有找到匹配的梗图，试试换个情绪词或切换分类',
     cardPendingTip: '待打标',
     cardAnnotatedTip: '人工已批注（搜索加权优先）',
@@ -638,9 +672,10 @@ export const SVG_SCISSORS =
 
 export const LOCALE_TEXT = [
   ['brandTitle', 'brandTitle'], ['langBadgeText', 'langSwitchLabel'], ['txtBtnImport', 'btnImport'],
-  ['lblSurface', 'lblSurface'], ['lblDensity', 'lblDensity'], ['lblAiRhythm', 'lblAiRhythm'], ['btnResetAllCooldowns', 'btnResetAllCooldowns'], ['lblPackMenu', 'lblPackMenu'],
+  ['lblSurface', 'lblSurface'], ['lblDensity', 'lblDensity'], ['lblBubbleSize', 'lblBubbleSize'], ['lblAiRhythm', 'lblAiRhythm'], ['btnResetAllCooldowns', 'btnResetAllCooldowns'], ['lblPackMenu', 'lblPackMenu'],
   ['txtMenuByok', 'menuByok'], ['txtMenuSplitSheet', 'menuSplitSheet'], ['txtMenuImportFolder', 'menuImportFolder'], ['txtMenuImportZip', 'menuImportZip'],
-  ['txtMenuExportZip', 'menuExportZip'], ['txtMenuDemo', 'menuDemo'], ['txtMenuClearAll', 'menuClearAll'],
+  ['txtMenuExportZip', 'menuExportZip'], ['txtMenuDemo', 'menuDemo'], ['txtMenuRemoveDemo', 'menuRemoveDemo'], ['txtMenuRecoverOrphans', 'menuRecoverOrphans'], ['txtMenuClearAll', 'menuClearAll'],
+  ['btnStarterRemove', 'btnStarterRemove'],
   ['txtPinnedShelf', 'pinnedShelf'], ['txtEmptyTitle', 'emptyTitle'], ['txtEmptyDesc', 'emptyDesc'],
   ['btnEmptyFolder', 'menuImportFolder'], ['btnEmptyAdd', 'btnEmptyAdd'], ['btnLoadDemo', 'btnLoadDemo'],
   ['btnDrawerSplit', 'btnDrawerSplit'], ['lblSplitRows', 'lblSplitRows'], ['lblSplitCols', 'lblSplitCols'], ['lblSplitMargin', 'lblSplitMargin'], ['lblSplitTrim', 'lblSplitTrim'], ['lblSplitSkipEmpty', 'lblSplitSkipEmpty'], ['lblSplitDeleteOrig', 'lblSplitDeleteOrig'],
@@ -660,6 +695,7 @@ export const LOCALE_TITLE = [
   ['btnThemeMenu', 'tipTheme'], ['btnPackMenu', 'tipPack'], ['btnQuickSplit', 'tipQuickSplit'],
   ['btnAddFiles', 'tipImport'], ['btnFetchModels', 'tipFetchModels'],
   ['btnApiAskAgent', 'tipAskAgent'], ['btnTagModeFast', 'tagModeFastTip'], ['btnTagModePrecision', 'tagModePrecisionTip'],
+  ['btnStarterRemove', 'tipStarterRemove'], ['btnStarterDismiss', 'tipStarterDismiss'],
 ];
 
 export const LOCALE_PH = [['searchInput', 'searchPlaceholder'], ['editName', 'phEditName'], ['editKeywords', 'phEditKw'], ['editLore', 'phEditLore'], ['tagContextHint', 'phTagContextHint'], ['apiContextHint', 'phApiContextHint']];

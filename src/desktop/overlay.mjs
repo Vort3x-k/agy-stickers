@@ -385,6 +385,22 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       return !cur || cur === EXPECTED_OWNER_TAG;
     };
 
+    const BUBBLE_SIZE_PRESETS = Object.freeze({
+      small: Object.freeze({ ai: 96, solo: 84, row: 68, inline: 36 }),
+      medium: Object.freeze({ ai: 136, solo: 112, row: 88, inline: 48 }),
+      large: Object.freeze({ ai: 168, solo: 140, row: 108, inline: 56 }),
+    });
+    function applyBubbleSize(sizeKey) {
+      const k = sizeKey === 'small' || sizeKey === 'large' ? sizeKey : 'medium';
+      const p = BUBBLE_SIZE_PRESETS[k];
+      const rootStyle = document.documentElement?.style;
+      if (!rootStyle || typeof rootStyle.setProperty !== 'function') return;
+      rootStyle.setProperty('--agy-stk-ai', p.ai + 'px');
+      rootStyle.setProperty('--agy-stk-solo', p.solo + 'px');
+      rootStyle.setProperty('--agy-stk-row', p.row + 'px');
+      rootStyle.setProperty('--agy-stk-inline', p.inline + 'px');
+    }
+
     async function refreshList() {
       if (!isAlive()) return false;
       try {
@@ -398,10 +414,13 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           if (typeof prefs.lang === 'string') {
             prefLang = prefs.lang === 'zh' || prefs.lang === 'en' ? prefs.lang : 'auto';
           }
+          applyBubbleSize(prefs.bubbleSize);
           customAliases =
             prefs.customAliases && typeof prefs.customAliases === 'object' && !Array.isArray(prefs.customAliases)
               ? prefs.customAliases
               : {};
+        } else {
+          applyBubbleSize('medium');
         }
         syncOverlayLocale();
         for (const s of list) {
@@ -430,9 +449,12 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     }
 
     function injectScopedPageStyles() {
-      if (document.getElementById('agy-stickers-scoped-css')) return;
-      const style = document.createElement('style');
-      style.id = 'agy-stickers-scoped-css';
+      let style = document.getElementById('agy-stickers-scoped-css');
+      const existed = Boolean(style);
+      if (!style) {
+        style = document.createElement('style');
+        style.id = 'agy-stickers-scoped-css';
+      }
       const carouselSels = [
         '[data-carousel-media-src*="agy-stickers/media/"]',
         '[data-carousel-media-src*="agy-stickers%2Fmedia%2F"]',
@@ -461,14 +483,14 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       ].join(', ');
 
       style.textContent = [
-        imgMatch + ' { max-width: 136px !important; max-height: 136px !important; width: auto !important; height: auto !important; object-fit: contain !important; border-radius: 10px !important; border: none !important; box-shadow: none !important; background: transparent !important; display: inline-block !important; margin: 2px 0 !important; filter: drop-shadow(0 3px 8px rgba(0,0,0,0.16)); }',
+        imgMatch + ' { max-width: var(--agy-stk-ai, 136px) !important; max-height: var(--agy-stk-ai, 136px) !important; width: auto !important; height: auto !important; object-fit: contain !important; border-radius: 10px !important; border: none !important; box-shadow: none !important; background: transparent !important; display: inline-block !important; margin: 2px 0 !important; filter: drop-shadow(0 3px 8px rgba(0,0,0,0.16)); }',
         frameSel + ' { width: fit-content !important; max-width: fit-content !important; border: none !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; overflow: visible !important; }',
         hideSel + ' { display: none !important; }',
         '.agy-stk-composer-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; pointer-events: auto; width: 28px; height: 28px; margin: 0 2px; padding: 0; border-radius: 9999px; border: none; background: transparent; color: var(--muted-foreground, inherit); cursor: pointer; opacity: 0.82; transition: opacity .14s, background .14s, transform .14s, color .14s; }',
         '.agy-stk-composer-btn:hover { opacity: 1; color: var(--foreground, inherit); background: rgba(128,128,128,0.16); transform: scale(1.06); }',
         '.agy-stk-composer-btn:active { transform: scale(0.92); }',
       ].join('\\n');
-      document.head.appendChild(style);
+      if (!existed) document.head.appendChild(style);
     }
 
     function pasteTextIntoEditor(editor, text) {
@@ -995,9 +1017,9 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     const BUBBLE_SHADOW_CSS = [
       '.agy-stk-img { display: inline-block; object-fit: contain; vertical-align: middle; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.16)); transition: transform .15s ease; }',
       '.agy-stk-img:hover { transform: scale(1.04); }',
-      '.agy-stk-solo { max-width: 112px; max-height: 112px; border-radius: 10px; margin: 2px 0; display: block; }',
-      '.agy-stk-row { max-width: 88px; max-height: 88px; border-radius: 9px; margin: 2px 4px 2px 0; }',
-      '.agy-stk-inline { max-width: 48px; max-height: 48px; border-radius: 6px; margin: 0 3px; }',
+      '.agy-stk-solo { max-width: var(--agy-stk-solo, 112px); max-height: var(--agy-stk-solo, 112px); border-radius: 10px; margin: 2px 0; display: block; }',
+      '.agy-stk-row { max-width: var(--agy-stk-row, 88px); max-height: var(--agy-stk-row, 88px); border-radius: 9px; margin: 2px 4px 2px 0; }',
+      '.agy-stk-inline { max-width: var(--agy-stk-inline, 48px); max-height: var(--agy-stk-inline, 48px); border-radius: 6px; margin: 0 3px; }',
     ].join('\\n');
 
     const BACKTICK_CH = String.fromCharCode(96);
@@ -1562,6 +1584,16 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
           try { cleanups.pop()(); } catch {}
         }
         try { shadowHost?.remove?.(); } catch {}
+        try { document.getElementById('agy-stickers-scoped-css')?.remove?.(); } catch {}
+        try {
+          const rs = document.documentElement?.style;
+          if (typeof rs?.removeProperty === 'function') {
+            rs.removeProperty('--agy-stk-ai');
+            rs.removeProperty('--agy-stk-solo');
+            rs.removeProperty('--agy-stk-row');
+            rs.removeProperty('--agy-stk-inline');
+          }
+        } catch {}
         for (const btn of document.querySelectorAll('.agy-stk-composer-btn')) {
           try { btn.remove?.(); } catch {}
         }

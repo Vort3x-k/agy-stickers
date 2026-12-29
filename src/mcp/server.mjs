@@ -16,6 +16,8 @@ import {
   MAX_PACK_BYTES,
   StickerStore,
   atomicWriteFileSync,
+  getBundledStarterHashes,
+  mergeBilingualKeywords,
   resolveDataDir,
   sanitizeKeywords,
   sanitizeLore,
@@ -334,9 +336,11 @@ export const TOOLS = [
   makeTool('ui_import_zip', 'Import a ZIP pack selected inside Studio.', { data: P_STR() }, ['data'], APP_ONLY, ANN_WRITE_NONIDEM),
   makeTool('ui_export_zip', 'Export a portable ZIP pack from Studio.', {}, [], APP_ONLY, ANN_WRITE_NONIDEM),
   makeTool('ui_toggle_pin', 'Pin or unpin a favorite sticker in Studio.', { id: P_STR() }, ['id'], APP_ONLY, ANN_WRITE_NONIDEM),
-  makeTool('ui_save_prefs', 'Persist Studio preferences (never stores API keys).', { surface: P_STR(), density: P_STR(), clickMode: P_STR(), lang: P_STR(), sortBy: P_STR(), autoTagGuided: P_BOOL(), aiCooldownLevel: P_STR(), customAliases: { type: 'object' } }, [], APP_ONLY, ANN_WRITE_IDEM),
+  makeTool('ui_save_prefs', 'Persist Studio preferences (never stores API keys).', { surface: P_STR(), density: P_STR(), bubbleSize: P_STR(), clickMode: P_STR(), lang: P_STR(), sortBy: P_STR(), autoTagGuided: P_BOOL(), aiCooldownLevel: P_STR(), customAliases: { type: 'object' } }, [], APP_ONLY, ANN_WRITE_IDEM),
   makeTool('ui_cooldown_reset', 'Reset runtime cooldown for one sticker or all stickers (usage-state.json only).', { id: P_STR(), clearAll: P_BOOL() }, [], APP_ONLY, ANN_WRITE_IDEM),
-  makeTool('ui_load_demo_pack', 'Load 4 bundled original CC0 demo stickers.', { lang: P_STR() }, [], APP_ONLY, ANN_WRITE_IDEM),
+  makeTool('ui_load_demo_pack', 'Load 16 bundled original CC0 animated watercolor ice-cube starter GIF stickers.', { lang: P_STR() }, [], APP_ONLY, ANN_WRITE_IDEM),
+  makeTool('ui_remove_demo_pack', 'Remove only bundled starter ice-cube stickers (and legacy starter placeholders) without touching user-imported memes.', {}, [], APP_ONLY, ANN_DESTRUCTIVE),
+  makeTool('ui_recover_orphans', 'Scan media/ for unindexed orphan images and recover valid stickers into the untagged queue.', {}, [], APP_ONLY, ANN_WRITE_NONIDEM),
   makeTool('ui_byok_env', 'Inspect allowlisted standard Vision API env vars in memory (names only).', {}, [], APP_ONLY, ANN_RO_LOCAL),
   makeTool('ui_byok_models', 'Fetch live multimodal vision model IDs via GET /models.', BYOK_BASE_PROPS, ['provider'], APP_ONLY, ANN_RO_REMOTE),
   makeTool('ui_byok_tag', 'Run one contact-sheet batch via external vision API (zero-disk keys; fast=16/batch or precision=8/batch HD).', { ...BYOK_BASE_PROPS, model: P_STR(), lang: P_STR(), mode: P_STR(), batchSize: P_INT(), contextHint: P_STR() }, ['provider'], APP_ONLY, ANN_WRITE_REMOTE),
@@ -374,8 +378,15 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
   const root = pluginRoot || resolvePluginRoot();
   const store = new StickerStore(resolveDataDir(dataDir));
   if (seedStarter) {
-    try { store.ensureStarterSeeded(root); } catch {}
+    try {
+      store.ensureStarterSeeded(root, {
+        inspectBuffer: (buf) => inspectImage(buf, { includeFingerprint: true }),
+      });
+    } catch {}
   }
+
+  let cachedStarterHashes = null;
+  const getStarterHashes = () => (cachedStarterHashes ||= getBundledStarterHashes(root));
 
   const activeControllers = new Map();
   const preparedBatchSnapshots = new Map();
@@ -1011,9 +1022,16 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         const cooldownLevel = normalizeCooldownLevel(prefs.aiCooldownLevel);
         let coolingCount = 0;
         let mutedCount = 0;
+        let starterCount = 0;
         const coolingTokens = [];
+        const bundledHashes = getStarterHashes();
         const stickers = allRaw.map((s) => {
           const detail = store.toPublicDetail(s);
+          const isStarterSticker = Boolean(
+            s.isStarter || (typeof s.hash === 'string' && bundledHashes.has(s.hash.toLowerCase())),
+          );
+          if (isStarterSticker) starterCount++;
+          detail.isStarter = isStarterSticker;
           const cd = summarizeStickerCooldown(s.id, usageState, { poolSize, cooldownLevel });
           if (cd.cooling) coolingCount++;
           if (cd.muted) mutedCount++;
@@ -1028,7 +1046,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         return okRes(
           {
             stickers,
-            stats: store.stats(),
+            stats: { ...store.stats(), starterCount },
             prefs,
             usageSummary: {
               coolingCount,
@@ -1055,6 +1073,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           prefs: store.savePrefs({
             ...(args.surface ? { surface: args.surface } : {}),
             ...(args.density ? { density: args.density } : {}),
+            ...(args.bubbleSize ? { bubbleSize: args.bubbleSize } : {}),
             ...(args.clickMode ? { clickMode: args.clickMode } : {}),
             ...(args.lang ? { lang: args.lang } : {}),
             ...(args.sortBy ? { sortBy: args.sortBy } : {}),
@@ -1323,17 +1342,41 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
           staged.push({
             name: targetLang === 'en' && item.name_en ? item.name_en : item.name,
             category: item.category,
-            keywords: targetLang === 'en' && item.keywords_en ? item.keywords_en : item.keywords,
+            keywords: mergeBilingualKeywords(
+              targetLang === 'en' ? item.keywords_en : item.keywords,
+              targetLang === 'en' ? item.keywords : item.keywords_en,
+            ),
             buffer: buf,
             meta: inspectImage(buf, { includeFingerprint: true }),
             annotated: false,
             pendingTag: false,
+            isStarter: true,
             dedupeByHash: true,
             autoRename: true,
           });
         }
         const batchRes = store.addStickersBatch(staged);
         return jsonRes({ added: batchRes.added.length, duplicates: batchRes.duplicates.length, stats: store.stats() });
+      }
+
+      case 'ui_remove_demo_pack': {
+        const res = store.removeStarterPack(root);
+        return jsonRes({ ...res, stats: store.stats() });
+      }
+
+      case 'ui_recover_orphans': {
+        const report = store.doctor({
+          recover: true,
+          inspectBuffer: (buf) => inspectImage(buf, { includeFingerprint: true }),
+        });
+        return jsonRes({
+          recovered: report.repairedCounts?.recoveredOrphanMedia || 0,
+          rebuiltIndex: Boolean(report.repairedCounts?.rebuiltIndexFromMedia),
+          skipped: report.repairedCounts?.skippedInvalidOrphans || 0,
+          recoveredStickers: report.recoveredStickers || [],
+          healthy: report.healthy,
+          stats: store.stats(),
+        });
       }
 
       case 'ui_byok_env':

@@ -7,6 +7,7 @@ import { detectSystemLang } from './core/i18n.mjs';
 import { formatShellNodeCommand, realpathSafe, samePath } from './core/runtime.mjs';
 import { APP_VERSION } from './core/version.mjs';
 import { MAX_PACK_BYTES, StickerStore, atomicWriteFileSync, resolveDataDir } from './core/store.mjs';
+import { inspectImage } from './core/media.mjs';
 import { exportStickerPack, importLocalFolder, importStickerPack } from './core/pack.mjs';
 import { runByokAutoTag } from './core/vlm.mjs';
 import { applyDesktopAction, hasMacAsarIntegrityFuse, statusDesktop, watchUntilUnlocked } from './desktop/manager.mjs';
@@ -19,7 +20,7 @@ const CLI_TEXT = {
     missingServer: 'Missing dist/server.mjs. Run "npm run build" first or download the pre-bundled Release ZIP.',
     alreadyInTarget: (d) => `Plugin is already located in the target directory: ${d}`,
     missingMcpTpl: 'Missing assets/mcp.template.json; cannot generate plugin mcp_config.json.',
-    seededStarter: '[AGY Stickers] Seeded 1 starter placeholder sticker ("Drop Memes" by Vort3x). It removes itself automatically as soon as you import your first memes.',
+    seededStarter: '[AGY Stickers] Pre-installed 16 original animated ice-cube starter GIFs (CC0, bilingual EN/ZH pre-tagged — works right away; remove anytime with 1 click in Studio without affecting your own memes).',
     coreInstalled: (d) => `[AGY Stickers] Core plugin installed to: ${d}`,
     nextStep: 'Next step: open or reload Antigravity, enable "AGY Stickers" in Plugins Manager, and open AGY Stickers from the sidebar "+" menu.',
     step1Core: '\n[1/2] Installing official core plugin (zero edits to Antigravity files: sidebar Studio + zero-image-token replies + 16-in-1 vision tagging)...',
@@ -67,7 +68,7 @@ Usage:
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
   node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--mode fast|precision] [--batch-size <1-16>] [--lang en|zh] [--context-hint "<hint>"]
-  node dist/cli.mjs doctor [--repair] [--data-dir <dir>]
+  node dist/cli.mjs doctor [--repair] [--recover] [--data-dir <dir>]
   node dist/cli.mjs stats [--data-dir <dir>]
 `,
   },
@@ -75,7 +76,7 @@ Usage:
     missingServer: '缺少 dist/server.mjs，请先运行 npm run build 或下载官方 Release 压缩包',
     alreadyInTarget: (d) => `插件已位于目标目录: ${d}`,
     missingMcpTpl: '缺少 assets/mcp.template.json，无法生成插件 MCP 配置',
-    seededStarter: '[AGY Stickers] 已为新用户放入 1 张「快传你的图！」（by Vort3x）默认引导占位表情（导入你的第一批表情后会自动删除清理）。',
+    seededStarter: '[AGY Stickers] 已预装 16 张原创水彩小冰块动图示例（CC0，中英文打标就绪、开箱即用；随时可在图库一键移除，不影响个人表情）。',
     coreInstalled: (d) => `[AGY Stickers] 核心插件已安装至: ${d}`,
     nextStep: '下一步：打开或刷新 Antigravity，在插件管理启用「AGY Stickers」，从侧边栏 + 菜单打开即可使用。',
     step1Core: '\n[1/2] 正在安装官方核心插件（零客户端修改：侧边栏工作台 + AI 零延迟发图 + 16 合 1 视觉打标）…',
@@ -123,7 +124,7 @@ Usage:
   node dist/cli.mjs import-pack <zip> [--data-dir <dir>]
   node dist/cli.mjs export-pack [--out <zip>] [--data-dir <dir>]
   node dist/cli.mjs auto-tag [--provider gemini|openai] [--model <id>] [--base-url <url>] [--mode fast|precision] [--batch-size <1-16>] [--lang en|zh] [--context-hint "<hint>"]
-  node dist/cli.mjs doctor [--repair] [--data-dir <dir>]
+  node dist/cli.mjs doctor [--repair] [--recover] [--data-dir <dir>]
   node dist/cli.mjs stats [--data-dir <dir>]
 `,
   },
@@ -343,7 +344,14 @@ function installPlugin(targetDir, { lang, dataDir } = {}) {
   pinNodeInInstalledConfigs(dest, mcpSrc, { pinHooks: !isGitCheckout });
 
   try {
-    if (new StickerStore(resolveDataDir(dataDir)).ensureStarterSeeded(dest, { lang })) console.log(T.seededStarter);
+    if (
+      new StickerStore(resolveDataDir(dataDir)).ensureStarterSeeded(dest, {
+        lang,
+        inspectBuffer: (buf) => inspectImage(buf, { includeFingerprint: true }),
+      })
+    ) {
+      console.log(T.seededStarter);
+    }
   } catch {}
 
   console.log(isInPlace ? T.alreadyInTarget(dest) : T.coreInstalled(dest));
@@ -774,7 +782,12 @@ async function main() {
 
   if (cmd === 'doctor') {
     const repair = parseBoolFlag(flags.repair, 'repair');
-    const report = new StickerStore(dataDir, { createDirs: repair }).doctor({ repair });
+    const recover = parseBoolFlag(flags.recover, 'recover');
+    const report = new StickerStore(dataDir, { createDirs: repair || recover }).doctor({
+      repair,
+      recover,
+      inspectBuffer: (buf) => inspectImage(buf, { includeFingerprint: true }),
+    });
     printJson(report);
     if (!report.healthy) process.exitCode = 1;
     return;

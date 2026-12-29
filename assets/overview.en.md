@@ -6,7 +6,7 @@ Local-first **bidirectional meme & GIF chat plugin** for **Google Antigravity** 
 
 | Component | Highlights |
 | :--- | :--- |
-| **Sticker Studio (Sidebar)** | Drag & drop or `Ctrl+V` paste images, entire folders, extensionless caches, or ZIP packs (4-stage pixel dedup), default **Newest** sort (+ 4 other sorts), desktop-style marquee box selection, right-click detail card, and double-click inline editing |
+| **Sticker Studio (Sidebar)** | Drag & drop or `Ctrl+V` paste images, entire folders, extensionless caches, or ZIP packs (4-stage pixel dedup), 16 pre-installed bilingual animated CC0 ice-cube GIFs with 1-click removal (leaves personal memes untouched), Small / Medium / Large chat sticker sizing, default **Newest** sort (+ 4 other sorts), desktop-style marquee box selection, right-click detail card, and double-click inline editing |
 | **Sticker Sheet Splitter** | Pure-Node auto-detection for light, transparent, and dark-mode sticker panels (with clipped half-row trimming), freely draggable cut lines & crop borders, and click-to-skip individual cells |
 | **0-Token AI Meme Replies** | Silent hook tracks recent sends and rotates across moods to avoid repeats, with 4 AI frequency policies, optional context notes, and balanced safety tiers — zero extra tool cards or image tokens |
 | **Dual-Mode Vision Tagging** | 16-in-1 filmstrip contact sheets for low-quota no-key tagging in **Fast** (1-shot pure vision) or **Precision** mode (optimized for specific people, anime/game characters, VTubers, and film/esports scenes with full-res GIF keyframes, controlled 2-round verification, and an optional one-time topic hint), plus zero-disk BYOK external Vision API and manual queue |
@@ -32,6 +32,7 @@ All media, index files, and usage stats stay strictly local under `~/.gemini/ant
 
 ```bash
 node dist/cli.mjs doctor --repair         # Audit and backup-first repair
+node dist/cli.mjs doctor --recover        # Recover unindexed orphan images in media/ (or rebuild a damaged index)
 node dist/cli.mjs desktop status          # Inspect optional desktop overlay status
 node dist/cli.mjs desktop sidecar-enable  # Enable zero-patch Sidecar + CDP mode
 ```

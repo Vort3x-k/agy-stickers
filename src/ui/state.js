@@ -8,7 +8,10 @@ export const state = {
   stickers: [],
   categories: [],
   categoryLabels: { ...DEFAULT_CAT_EN },
-  stats: { total: 0, animated: 0, annotated: 0, pendingTag: 0, pinned: 0, categories: {} },
+  stats: { total: 0, animated: 0, annotated: 0, pendingTag: 0, pinned: 0, starterCount: 0, categories: {} },
+  starterBannerDismissed: (() => {
+    try { return localStorage.getItem('agy-stickers-starter-banner-hidden') === '1'; } catch { return false; }
+  })(),
   prefs: { surface: 'auto', density: 'cozy', clickMode: 'attach', lang: 'auto', sortBy: 'newest', autoTagGuided: false, aiCooldownLevel: 'balanced' },
   usageSummary: { coolingCount: 0, mutedCount: 0, globalTau: 0, coolingSig: '' },
   systemLang: readNavigatorLang().toLowerCase().startsWith('zh') ? 'zh' : 'en',

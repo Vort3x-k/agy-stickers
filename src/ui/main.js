@@ -37,6 +37,7 @@ const deletingIds = new Set();
 const manualVisitedIds = new Set();
 let drawerBusy = false;
 let bulkDeleteBusy = false;
+let starterRemoveBusy = false;
 let suppressCtxScrollCloseUntil = 0;
 let suppressNextClickUntil = 0;
 let ctxAnchorCoords = { x: 8, y: 8 };
@@ -78,7 +79,7 @@ function schedulePendingLiveSync() {
 async function executeRefreshOnce({ silent = false } = {}) {
   const sc = await callTool('ui_list');
   if (!sc) return false;
-  const nextSig = `${sc.updatedAt || ''}|${(sc.stickers || []).length}|${sc.stats?.pendingTag || 0}|${sc.stats?.annotated || 0}|${sc.prefs?.lang || ''}|${sc.prefs?.aiCooldownLevel || ''}|${sc.usageSummary?.coolingCount || 0}|${sc.usageSummary?.mutedCount || 0}|${sc.usageSummary?.globalTau || 0}|${sc.usageSummary?.coolingSig || ''}`;
+  const nextSig = `${sc.updatedAt || ''}|${(sc.stickers || []).length}|${sc.stats?.pendingTag || 0}|${sc.stats?.annotated || 0}|${sc.stats?.starterCount || 0}|${sc.prefs?.lang || ''}|${sc.prefs?.aiCooldownLevel || ''}|${sc.usageSummary?.coolingCount || 0}|${sc.usageSummary?.mutedCount || 0}|${sc.usageSummary?.globalTau || 0}|${sc.usageSummary?.coolingSig || ''}`;
   if (silent && nextSig === lastSyncSig) return false;
   lastSyncSig = nextSig;
   state.stickers = sc.stickers || [];
@@ -225,6 +226,7 @@ function applyStaticLocaleText() {
 
   for (const b of $('surfacePicker').querySelectorAll('.menu-opt')) b.textContent = L.surfaces[b.dataset.surface] || b.dataset.surface;
   for (const b of $('densityPicker').querySelectorAll('.menu-opt')) b.textContent = L.densities[b.dataset.density] || b.dataset.density;
+  for (const b of $('bubbleSizePicker').querySelectorAll('.menu-opt')) b.textContent = L.bubbleSizes[b.dataset.bubbleSize] || b.dataset.bubbleSize;
   for (const b of $('cooldownLevelPicker').querySelectorAll('.menu-opt')) b.textContent = L.cooldownLevels[b.dataset.cooldown] || b.dataset.cooldown;
   for (const b of $('aiPolicyGroup').querySelectorAll('.policy-btn')) b.textContent = L.aiPolicies[b.dataset.policy] || b.dataset.policy;
   const sortSel = $('sortSelect');
@@ -270,6 +272,7 @@ function applyPrefsToDom() {
   for (const [groupId, attr, val] of [
     ['surfacePicker', 'surface', state.prefs.surface],
     ['densityPicker', 'density', state.prefs.density],
+    ['bubbleSizePicker', 'bubbleSize', state.prefs.bubbleSize || 'medium'],
     ['cooldownLevelPicker', 'cooldown', state.prefs.aiCooldownLevel || 'balanced'],
   ]) {
     for (const b of $(groupId).querySelectorAll('button')) b.classList.toggle('active', b.dataset[attr] === val);
@@ -1038,6 +1041,19 @@ function renderAll() {
     syncTagModeUi();
   }
 
+  const starterCount = Number(st.starterCount || 0);
+  const starterBanner = $('starterBanner');
+  if (starterBanner) {
+    if (starterCount > 0 && !state.starterBannerDismissed) {
+      $('starterBannerText').textContent = L.starterBannerText(starterCount);
+      starterBanner.classList.remove('hidden');
+    } else {
+      starterBanner.classList.add('hidden');
+    }
+  }
+  const menuRemoveDemo = $('btnMenuRemoveDemo');
+  if (menuRemoveDemo) menuRemoveDemo.classList.toggle('is-muted', starterCount === 0);
+
   for (const btn of $('tabRow').querySelectorAll('.chip')) {
     const tab = btn.dataset.tab;
     btn.classList.toggle('active', tab === state.tab);
@@ -1368,8 +1384,51 @@ async function saveDrawer(goNext = false) {
 async function loadDemoPack() {
   try {
     const sc = await callTool('ui_load_demo_pack', { lang: activeLang() });
+    if ((sc?.added || 0) > 0) {
+      state.starterBannerDismissed = false;
+      try { localStorage.removeItem('agy-stickers-starter-banner-hidden'); } catch {}
+    }
     await refreshLibrary();
     showToast(t().toastDemoOk(sc?.added || 0));
+  } catch (err) {
+    showToast(err.message, 3000);
+  }
+}
+
+async function removeDemoPack() {
+  if (starterRemoveBusy) return;
+  const L = t();
+  if ((state.stats.starterCount || 0) === 0) {
+    return void showToast(L.toastNoDemoToRemove, 2400);
+  }
+  starterRemoveBusy = true;
+  const btn = $('btnStarterRemove');
+  if (btn) btn.disabled = true;
+  try {
+    const sc = await callTool('ui_remove_demo_pack', {});
+    for (const id of sc?.deletedIds || []) {
+      state.mediaCache.delete(id);
+      state.selectedIds.delete(id);
+    }
+    if (state.ctxStickerId && (sc?.deletedIds || []).includes(state.ctxStickerId)) closeContextCard();
+    if (state.selectedIds.size === 0) clearSelection({ syncDom: false });
+    const count = Number(sc?.removedCount || 0);
+    if (state.category && !sc?.stats?.categories?.[state.category]) state.category = '';
+    await refreshLibrary();
+    showToast(count > 0 ? L.toastRemovedDemo(count) : L.toastNoDemoToRemove, 3200);
+  } catch (err) {
+    showToast(L.toastRemoveDemoFail(err.message), 3200);
+  } finally {
+    starterRemoveBusy = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function recoverOrphanImages() {
+  try {
+    const sc = await callTool('ui_recover_orphans', {});
+    await refreshLibrary();
+    showToast(t().toastRecoverResult(sc?.recovered || 0, sc?.skipped || 0), 3200);
   } catch (err) {
     showToast(err.message, 3000);
   }
@@ -1452,6 +1511,7 @@ function bindEvents() {
   for (const [groupId, prefKey, attr] of [
     ['surfacePicker', 'surface', 'surface'],
     ['densityPicker', 'density', 'density'],
+    ['bubbleSizePicker', 'bubbleSize', 'bubbleSize'],
     ['cooldownLevelPicker', 'aiCooldownLevel', 'cooldown'],
   ]) {
     for (const b of $(groupId).querySelectorAll('button')) b.onclick = () => persistPrefs({ [prefKey]: b.dataset[attr] });
@@ -1603,6 +1663,14 @@ function bindEvents() {
   };
   $('btnLoadDemo').onclick = loadDemoPack;
   $('btnMenuDemo').onclick = () => { closeMenus(); loadDemoPack(); };
+  $('btnMenuRemoveDemo').onclick = () => { closeMenus(); removeDemoPack(); };
+  $('btnStarterRemove').onclick = () => removeDemoPack();
+  $('btnStarterDismiss').onclick = () => {
+    state.starterBannerDismissed = true;
+    try { localStorage.setItem('agy-stickers-starter-banner-hidden', '1'); } catch {}
+    $('starterBanner')?.classList.add('hidden');
+  };
+  $('btnMenuRecoverOrphans').onclick = () => { closeMenus(); recoverOrphanImages(); };
 
   $('btnClearAllMenu').onclick = () => {
     closeMenus();
@@ -1783,7 +1851,7 @@ function bindEvents() {
       if (!$('themePopover').classList.contains('hidden') || !$('packPopover').classList.contains('hidden')) return;
       if (
         e.target.closest?.(
-          'button, input, select, textarea, a, label, .menu-popover, .topbar, .tag-banner, .pinned-shelf, .empty-state, #ctxCard, #bulkBar',
+          'button, input, select, textarea, a, label, .menu-popover, .topbar, .tag-banner, .starter-banner, .pinned-shelf, .empty-state, #ctxCard, #bulkBar',
         )
       ) {
         return;

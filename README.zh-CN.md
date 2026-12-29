@@ -10,7 +10,7 @@
   <p>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=%E4%B8%8B%E8%BD%BD%E6%9C%80%E6%96%B0%E7%89%88" alt="下载最新版 Release" /></a>
     <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=5-way%20CI" alt="5 路跨平台 CI 状态" /></a>
-    <img src="https://img.shields.io/badge/Tests-145%20suite-10B981?style=flat-square" alt="145 项自动化测试" />
+    <img src="https://img.shields.io/badge/Tests-152%20suite-10B981?style=flat-square" alt="152 项自动化测试" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Node.js-20%2B-38BDF8?style=flat-square" alt="Node.js 20+" />
     <img src="https://img.shields.io/badge/Storage-Local%20Only-8B5CF6?style=flat-square" alt="纯本地存储" />
@@ -29,7 +29,7 @@
 
 **AGY Stickers** 是专为 **Google Antigravity** 打造的纯本地**双向斗图与个人表情包 MCP App**（MIT 开源，纯 Node.js `20+`）。**AI 会按语境自动用你的私藏表情回复你**（静默 Hook 直出，**0 图片 Token、0 工具调用卡**，支持防复读轮换与单图频率控制），**你也可以用 `Alt+E` 弹窗或中英打字语义联想发原速 GIF 回怼**。
 
-直接拖入或 `Ctrl+V` 粘贴本地文件夹、ZIP 图包、无后缀图片缓存或**多格合集大图**，自动完成**合集切图**、**四级像素去重**与**快速 / 精准双档 16 合 1 免 Key 识图**（每图约 `66.5` 图片 / `118.5` 输入 Token，另支持 BYOK / 本地 Ollama / 纯手工，内置 4 张原创 CC0 示例）。采用**纯官方零改客户端核心**与可选桌面增强解耦设计（支持**零改包 Sidecar + CDP** 或 **SHA-256 可逆 ASAR**），配备 `doctor --repair` 图库自愈、**145 项测试 5 路 Win/Mac/Linux CI** 与中英双语实时切换。
+直接拖入或 `Ctrl+V` 粘贴本地文件夹、ZIP 图包、无后缀图片缓存或**多格合集大图**，自动完成**合集切图**、**四级像素去重**与**快速 / 精准双档 16 合 1 免 Key 识图**（每图约 `66.5` 图片 / `118.5` 输入 Token，另支持 BYOK / 本地 Ollama / 纯手工，新装即预装 **16 张中英双语打标就绪的原创小冰块动态 GIF** 且支持图库一键清除）。采用**纯官方零改客户端核心**与可选桌面增强解耦设计（支持**零改包 Sidecar + CDP** 或 **SHA-256 可逆 ASAR**，支持聊天贴图小 / 中 / 大尺寸切换），配备 `doctor --repair` / `--recover` 图库自愈与孤立图捞回、**152 项测试 5 路 Win/Mac/Linux CI** 与中英双语实时切换。
 
 ## 30 秒快速安装
 
@@ -69,13 +69,14 @@ node dist/cli.mjs install --interactive
 
 双击 `uninstall.bat`（Windows）或执行 `./uninstall.sh`（macOS / Linux）。向导会按字节无损还原可选桌面补丁（若已启用），并询问是否连同删除 `~/.gemini/antigravity/plugin_data/agy-stickers/` 里的本机图库（默认直接回车保留个人表情包；想彻底清空零残留请输入 `Y` 或加 `--purge`）。
 
-**常用命令行（脚本/CI 静默装、单独开关桌面轨道、图库体检自愈）：**
+**常用命令行（脚本/CI 静默装、单独开关桌面轨道、图库体检与孤立图找回，亦支持 `npx agy-stickers`）：**
 
 ```bash
+npx agy-stickers install --interactive                                   # 通过 npm 一行拉起安装向导（Node 20+）
 node dist/cli.mjs install                                                # 静默安装纯核心插件
 node dist/cli.mjs desktop install|uninstall|status                       # ASAR 本地补丁轨道
 node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status  # 零改包 Sidecar + CDP 轨道
-node dist/cli.mjs doctor [--repair]                                      # 图库健康体检与带备份安全修复
+node dist/cli.mjs doctor [--repair] [--recover]                          # 图库健康体检、备份修复与孤立图捞回
 ```
 
 </details>
@@ -100,7 +101,7 @@ node dist/cli.mjs doctor [--repair]                                      # 图�
 
 ### 整文件夹拖入，缩图重压的重复表情当场拦截
 
-直接把本地文件夹或 `PNG / JPG / GIF / WebP / ZIP` 图包拖进侧边栏工作台即可递归入库。四级像素去重会自动弹开改过尺寸或重压的重复图，同时保留同系列换色、改字变体和不同动作的 GIF；首次导入你自己的图后，初始引导占位图会自动清理：
+直接把本地文件夹或 `PNG / JPG / GIF / WebP / ZIP` 图包拖进侧边栏工作台即可递归入库。四级像素去重会自动弹开改过尺寸或重压的重复图，同时保留同系列换色、改字变体和不同动作的 GIF，完整保留你原有的图库内容：
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/4d0dfa2a-a212-4b93-a077-0e195c927598" alt="整文件夹与多格式拖入及实时去重演示" width="92%" />
@@ -123,7 +124,7 @@ https://github.com/user-attachments/assets/82551db6-1f91-4540-999f-c3793e23be89
 
 ## 导入你的表情包与识图打标
 
-空库首次启动会放 1 张引导贴纸（首次拖入你自己的表情包后自动清理，永不再现），工作台右上角菜单也带了 4 张原创 CC0 示例图方便随手试玩。
+新用户空库安装后会自动预装 **16 张原创手绘小冰块动态 GIF 示例**（覆盖全部 10 个情绪分类，中英双语关键词已全部打好），不用手动导入也能在首轮聊天与图库里直接看到动图效果。如果不想保留内置示例，随时可以在图库顶部提示条或右上角菜单里**一键移除内置冰块示例**（只删这 16 张示例，完全不动你自己的表情包，日后也能随时重新载入）。
 
 **绝大多数用户直接走这一条默认路线就够了（免 Key、0 额外费用）：**
 
@@ -165,7 +166,7 @@ node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.
 
 所有表情原图、`library.json` 与 `fingerprints.json` 保存在 `~/.gemini/antigravity/plugin_data/agy-stickers/`，无遥测（仅启用 AI 识图时发往你选定的视觉模型，亦可走本地 Ollama 或纯手工零 AI）。外部 BYOK API 仅读取标准环境变量或使用关闭即清的内存会话 Key，绝不扫描磁盘配置文件，也不写入硬盘或导出包。核心插件（`dist/server.mjs` 约 250 KB）零客户端修改、零常驻后台进程；只有当你明确选择开启可选「桌面 UI 增强」时，才会按需启用 ASAR 隔离补丁（含 `mainFrame` 回环 IPC 校验与 SHA-256 块校验，卸载按字节还原）或零改包 Sidecar + CDP 通道（随机回环端口 + 24 字节随机 Token + 隔离执行世界 + 精确 Origin 绑定）。
 
-- **实测环境与覆盖边界**：核心插件、`doctor` 图库自愈、模块化 Studio、合集切图、拉框多选、`Ctrl+V` 粘贴与无后缀魔数嗅探、ASAR 主框架 IPC 校验与无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity + Node.js `v22`** 完成实测验证（含打包产物隔离空目录冷启动全链路 E2E：安装 → 导图/切图/打标/检索 → `doctor` → 导出/导入 → 卸载零残留）；GitHub Actions 5 路矩阵（Ubuntu / Windows 覆盖 Node 20 与 22，macOS 覆盖 Node 22）运行 145 项自动化测试套件（Windows 下 `144` 项通过、`1` 项 POSIX 权限/符号链接专属用例跳过）并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道目前通过模拟 CDP 隔离世界测试验证，macOS 签名场景目前仅覆盖 `Info.plist` `ElectronAsarIntegrity` 标志检测单测，二者均待多端实机补充确认。
+- **实测环境与覆盖边界**：核心插件、`doctor --repair` / `--recover` 图库自愈与孤立图捞回、模块化 Studio、合集切图、拉框多选、`Ctrl+V` 粘贴与无后缀魔数嗅探、聊天贴图小 / 中 / 大尺寸切换、预装 16 张双语示例动图与一键清除、ASAR 主框架 IPC 校验与无损 Shadow DOM 三档气泡已在 **Windows 11 + Antigravity + Node.js `v22`** 完成实测验证（含打包产物与 `npm pack` 隔离空目录冷启动全链路 E2E：安装 → 首轮预装动图 Hook/检索 → 导图/切图/打标 → 一键清除内置示例 → `doctor --recover` → 导出/导入 → 卸载零残留）；GitHub Actions 5 路矩阵（Ubuntu / Windows 覆盖 Node 20 与 22，macOS 覆盖 Node 22）运行 152 项自动化测试套件（Windows 下 `151` 项通过、`1` 项 POSIX 权限/符号链接专属用例跳过）并校验 `dist/` 零漂移。可选免改包 `Sidecar + CDP` 通道目前通过模拟 CDP 隔离世界测试验证，macOS 签名场景目前仅覆盖 `Info.plist` `ElectronAsarIntegrity` 标志检测单测，二者均待多端实机补充确认。
 - **macOS 签名校验与客户端升级**：若 macOS 版 Antigravity 启用了 `ElectronAsarIntegrity`，安装向导会自动跳过 `app.asar` 修改防闪退，并提示使用零改包 `Sidecar + CDP`（需附带 `--remote-debugging-port=9222` 启动）或纯核心插件；启用 ASAR 轨道时若客户端大版本更新覆盖了 `app.asar`，重新双击 `install.bat` 或运行 `./install.sh` 即可恢复。
 - **WebP 接触表回退**：纯 JS 图像解码器原生支持 `PNG / JPEG / GIF` 拼进 4×4 接触表；`WebP` 表情可正常入库与发图，内置免 Key 打标通过 `direct_items` 回退单图读取，外部 BYOK 模式自动每 8 张合批发送，不会漏标。
 
@@ -180,12 +181,12 @@ node dist/cli.mjs auto-tag --provider openai --no-key --base-url http://127.0.0.
 | 双档免 Key 打标 (`prepare_tag_batch`) | 纯 JS 将最多 16 张图拼成 4×4 编号接触表 PNG（`fast` / `precision` 双档） | 静态图满格渲染，动图抽清晰关键帧；精准模式针对真人/角色/VTuber/影视与细分圈梗优化，导出动图高清主帧并限两轮放大核验，自动剔除 `动图`/`gif` 占位词 |
 | 四级去重与合集切图 (`dedup.mjs`, `splitter.mjs`) | `SHA-256` → `dHash` → 色度与局部峰值差 → 动图关键帧校验；纯 Node `8×8` 合集识别 | 命中缺失/空文件断链条目时原地补回原图不丢批注；白底、透明底与深色面板自动裁去残半行，放行普通单图与漫画 |
 | 侧边栏工作台 (`dist/studio.html`) | 模块化 `@modelcontextprotocol/ext-apps` 打包为单文件 HTML | 倒排检索、缩略图 LRU 缓存、拉框多选、右键详情浮卡、默认最新排序、融合进分类胶囊的情绪占比条与本地自定义同义词 |
-| 可选桌面 UI 增强 (`src/desktop/` & `src/sidecar/`) | 独立 Shadow DOM 浮窗，支持 **ASAR 本地补丁** 与 **零改包 Sidecar + CDP** 双轨 | 中英文打字语义联想（含否定/共情防误触与时间戳保护）、`Alt+E` 入口、无损三档气泡（跳过 `` ` `` 与 `~~~` 围栏代码块）与 AI 136px 贴图 |
+| 可选桌面 UI 增强 (`src/desktop/` & `src/sidecar/`) | 独立 Shadow DOM 浮窗，支持 **ASAR 本地补丁** 与 **零改包 Sidecar + CDP** 双轨 | 中英文打字语义联想（含否定/共情防误触与时间戳保护）、`Alt+E` 入口、无损三档气泡与小 / 中 / 大尺寸切换（跳过 `` ` `` 与 `~~~` 围栏代码块）与 AI 无字幕贴图 |
 
 </details>
 
 <details>
-<summary>展开查看：全部 12 个模型可见 MCP 工具与参数说明（另含 18 个内部 ui_* RPC 工具）</summary>
+<summary>展开查看：全部 12 个模型可见 MCP 工具与参数说明（另含 20 个内部 ui_* RPC 工具）</summary>
 
 | 工具名 | 作用 | 主要参数 |
 | :--- | :--- | :--- |
@@ -212,7 +213,7 @@ agy-stickers/
 ├── plugin.json, hooks.json                    # 官方插件清单与静默 Hook 配置
 ├── rules/AGENTS.md                            # 零图片 Token 发图与批注规则
 ├── skills/agy-stickers/SKILL.md               # 免 Key 4×4 胶片条视觉打标流程
-├── assets/                                    # 原创 Logo、引导贴纸、4 张 CC0 示例图与 MCP 模板
+├── assets/                                    # 原创 Logo、引导贴纸、16 张原创小冰块动态 GIF 示例与 MCP 模板
 ├── src/
 │   ├── core/                                  # 存储、倒排检索、四级去重、胶片条拼图、流式 ZIP 防护、打字匹配、BYOK CLI
 │   ├── hook/                                  # 零依赖毫秒级静默 Hook 入口
@@ -222,13 +223,13 @@ agy-stickers/
 │   ├── sidecar/                               # 可选零改包回环 Sidecar + 纯 JS RFC 6455 CDP 挂载通道
 │   └── cli.mjs                                # 一体化安装/卸载向导、doctor 体检修复与命令行工具
 ├── scripts/                                   # esbuild 打包脚本与 Release .zip / .tar.gz 生成器
-└── test/                                      # Node 内置测试套件（145 项单元、检索黄金集、切图与跨平台端到端测试）
+└── test/                                      # Node 内置测试套件（152 项单元、检索黄金集、切图与跨平台端到端测试）
 ```
 
 ```bash
 npm install
 npm run build        # 构建 dist/server.mjs, dist/cli.mjs, dist/hook.mjs, dist/sidecar.mjs, dist/studio.html
-npm test             # 运行全部 145 项单元与跨平台端到端测试
+npm test             # 运行全部 152 项单元与跨平台端到端测试
 npm run release      # 打包免依赖 Release .zip、.tar.gz 与 SHA256SUMS.txt 至 release/
 ```
 

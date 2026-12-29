@@ -310,6 +310,7 @@ body[data-surface="glass"] .menu-popover { background: rgba(18, 22, 32, 0.88); }
 .menu-sep { height: 1px; background: var(--s-border); margin: 6px 4px; }
 .menu-row.danger { color: var(--s-danger); }
 .menu-row.danger:hover { background: color-mix(in srgb, var(--s-danger) 12%, transparent); }
+.menu-row.is-muted { opacity: 0.52; }
 
 /* Bulk Manage / Delete Floating Dock (High-Contrast Opaque Centered Island) */
 .bulk-bar {
@@ -492,6 +493,61 @@ body[data-surface="glass"] .tag-hint-input {
 .tag-banner-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .tag-banner-actions .btn { flex: 0 0 auto; justify-content: center; padding: 5px 10px; font-size: 11.5px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .tag-banner-actions #btnAutoTag { flex: 1 1 130px; }
+
+/* Slim Built-in Starter Pack 1-Click Remove Bar */
+.starter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  margin: 8px 14px 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, color-mix(in srgb, #38bdf8 12%, var(--s-elev)), color-mix(in srgb, #0ea5e9 7%, var(--s-elev)));
+  border: 1px solid color-mix(in srgb, #38bdf8 34%, var(--s-border));
+  flex: none;
+}
+.starter-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+.starter-ice-dot { font-size: 13px; line-height: 1; flex: none; }
+.starter-banner-text { font-size: 11.5px; font-weight: 600; color: var(--s-fg); line-height: 1.3; }
+.starter-banner-actions { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.btn-starter-remove {
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 650;
+  border-radius: 7px;
+  color: var(--s-danger);
+  background: color-mix(in srgb, var(--s-danger) 10%, var(--s-elev));
+  border: 1px solid color-mix(in srgb, var(--s-danger) 35%, transparent);
+}
+.btn-starter-remove:hover {
+  background: var(--s-danger);
+  border-color: var(--s-danger);
+  color: #fff;
+}
+.starter-dismiss {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--s-sub);
+  font-size: 15px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.starter-dismiss:hover { background: var(--s-muted); color: var(--s-fg); }
 .btn-sparkle.is-precision {
   background: linear-gradient(135deg, var(--s-accent), var(--s-accent-2));
   color: #fffdf9;

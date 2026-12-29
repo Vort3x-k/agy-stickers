@@ -139,41 +139,60 @@ test('Corrupted library.json refuses to overwrite, English category filter works
   }
 });
 
-test('First real import automatically removes seeded starter placeholder and its media file without resurrection', () => {
+test('Fresh install pre-installs 16 bilingual animated ice-cube GIFs, preserves them on user import, removes cleanly via removeStarterPack, and still auto-prunes legacy static starters', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-starter-prune-'));
   try {
     const store = new StickerStore(tmp);
     const pluginRoot = path.resolve('.');
     assert.equal(store.ensureStarterSeeded(pluginRoot, { lang: 'zh' }), true);
     const initial = store.listAll();
-    assert.equal(initial.length, 1);
-    assert.equal(initial[0].isStarter, true);
-    assert.equal(initial[0].name, '快传你的图');
+    assert.equal(initial.length, 16);
+    assert.equal(initial.every((s) => s.isStarter && s.animated && !s.pendingTag), true);
+    assert.equal(store.stats().starterCount, 16);
+    assert.equal(initial.some((s) => s.name === '冰块点赞稳了' && /lgtm/i.test(s.keywords) && /稳了/.test(s.keywords)), true);
     const starterMedia = store.mediaPathFor(initial[0]);
     assert.equal(fs.existsSync(starterMedia), true);
 
-    // Failed import (0 added) must keep the starter intact
+    // Failed import (0 added) must keep all 16 starters intact
     const failed = store.addStickersBatch([{ name: 'bad', buffer: Buffer.from('not-an-image') }]);
     assert.equal(failed.added.length, 0);
     assert.equal(failed.removedStarter, 0);
-    assert.equal(store.listAll().length, 1);
-    assert.equal(fs.existsSync(starterMedia), true);
+    assert.equal(store.listAll().length, 16);
 
-    // First real import automatically removes starter sticker & unlinks its orphaned media file
+    // Importing user memes must NOT silently delete the 16 animated ice-cube GIFs
     const firstImport = store.addStickersBatch([
       { name: '开心猫猫', category: '开心大笑', keywords: '开心 猫猫 哈哈', buffer: makePng(240, 180, 60) },
       { name: '震惊小狗', category: '震惊离谱', keywords: '震惊 小狗 离谱', buffer: makePng(80, 160, 240) },
     ]);
     assert.equal(firstImport.added.length, 2);
-    assert.equal(firstImport.removedStarter, 1);
+    assert.equal(firstImport.removedStarter, 0);
+    assert.equal(store.listAll().length, 18);
+
+    // 1-click removeStarterPack deletes ONLY the 16 starters & media files while keeping user memes untouched
+    const rmRes = store.removeStarterPack(pluginRoot);
+    assert.equal(rmRes.removedCount, 16);
     const remaining = store.listAll();
     assert.equal(remaining.length, 2);
-    assert.equal(remaining.some((s) => s.isStarter || s.name === '快传你的图'), false);
+    assert.equal(remaining.some((s) => s.isStarter), false);
+    assert.equal(store.stats().starterCount, 0);
     assert.equal(fs.existsSync(starterMedia), false);
 
-    // Starter must never resurrect afterward
+    // Starter pack must never resurrect afterward
     assert.equal(store.ensureStarterSeeded(pluginRoot, { lang: 'zh' }), false);
     assert.equal(store.listAll().length, 2);
+
+    // Legacy static placeholder (isStarter: true, animated: false) still auto-prunes on next real import
+    const legacy = store.addStickersBatch([
+      { name: '快传你的图', category: '日常反应', keywords: 'welcome', buffer: makePng(120, 130, 140), isStarter: true },
+    ]);
+    assert.equal(legacy.added.length, 1);
+    const legacyMedia = store.mediaPathFor(legacy.added[0]);
+    const nextImport = store.addStickersBatch([
+      { name: '新来的表情', category: '日常反应', keywords: 'hi', buffer: makePng(15, 25, 35) },
+    ]);
+    assert.equal(nextImport.added.length, 1);
+    assert.equal(nextImport.removedStarter, 1);
+    assert.equal(fs.existsSync(legacyMedia), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

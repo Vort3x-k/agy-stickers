@@ -35,15 +35,22 @@ export const DEFAULT_CATEGORIES = [
 ];
 
 const VALID_SORT_BY = new Set(['newest', 'popular', 'pending', 'oldest', 'name']);
+const VALID_BUBBLE_SIZE = new Set(['small', 'medium', 'large']);
 
 function normalizeSortBy(raw) {
   const s = String(raw || '').trim().toLowerCase();
   return VALID_SORT_BY.has(s) ? s : 'newest';
 }
 
+export function normalizeBubbleSize(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  return VALID_BUBBLE_SIZE.has(s) ? s : 'medium';
+}
+
 const DEFAULT_PREFS = Object.freeze({
   surface: 'auto',
   density: 'cozy',
+  bubbleSize: 'medium',
   clickMode: 'attach',
   lang: 'auto',
   sortBy: 'newest',
@@ -195,6 +202,65 @@ export function sanitizeKeywords(raw, { stripFormatNoise = false } = {}) {
   return kept.length > 0 ? kept.join(' ') : cleaned;
 }
 
+export function mergeBilingualKeywords(primaryKw, secondaryKw) {
+  const seen = new Set();
+  const out = [];
+  for (const src of [primaryKw, secondaryKw]) {
+    const clean = sanitizeKeywords(src || '', { stripFormatNoise: true });
+    if (!clean) continue;
+    for (const tok of clean.split(/[\s,，、/+|]+/)) {
+      if (!tok) continue;
+      const key = tok.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(tok);
+    }
+  }
+  return sanitizeKeywords(out.join(' '), { stripFormatNoise: true });
+}
+
+function readBasicImageDims(buf, ext) {
+  if (!Buffer.isBuffer(buf)) return { width: 0, height: 0 };
+  if (ext === 'gif' && buf.length >= 10) {
+    return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+  }
+  if (ext === 'png' && buf.length >= 24 && buf.toString('ascii', 12, 16) === 'IHDR') {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  return { width: 0, height: 0 };
+}
+
+export function getBundledStarterHashes(pluginRoot) {
+  const hashes = new Set();
+  if (!pluginRoot) return hashes;
+  const demoDir = path.join(pluginRoot, 'assets', 'demo-pack');
+  const manifestPath = path.join(demoDir, 'manifest.json');
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      for (const item of Array.isArray(parsed?.stickers) ? parsed.stickers : []) {
+        const relFile = String(item?.file || '').trim();
+        if (!relFile) continue;
+        const imgPath = path.resolve(demoDir, relFile);
+        const rel = path.relative(demoDir, imgPath);
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+        if (fs.existsSync(imgPath)) {
+          hashes.add(sha256Hex(fs.readFileSync(imgPath)).toLowerCase());
+        }
+      }
+    } catch {}
+  }
+  for (const legacyFile of ['welcome_sticker.png', 'welcome_sticker_en.png']) {
+    const legacyPath = path.join(pluginRoot, 'assets', 'starter', legacyFile);
+    if (fs.existsSync(legacyPath)) {
+      try {
+        hashes.add(sha256Hex(fs.readFileSync(legacyPath)).toLowerCase());
+      } catch {}
+    }
+  }
+  return hashes;
+}
+
 export const LORE_PLACEHOLDER_RE = /^(?:\(?选填\)?|\(?optional\)?|无|暂无|没有|普通图|none|null|n\/a|-)$/i;
 
 export function sanitizeLore(raw, { stripPlaceholders = false } = {}) {
@@ -280,6 +346,7 @@ export class StickerStore {
     return {
       ...DEFAULT_PREFS,
       ...rawPrefs,
+      bubbleSize: normalizeBubbleSize(rawPrefs.bubbleSize),
       sortBy: normalizeSortBy(rawPrefs.sortBy),
       customAliases: sanitizeCustomAliases(rawPrefs.customAliases),
     };
@@ -291,6 +358,7 @@ export class StickerStore {
       const prevAliases = sanitizeCustomAliases(doc.prefs?.customAliases);
       const next = { ...DEFAULT_PREFS, ...(doc.prefs || {}), ...partial };
       if (partial.lang !== undefined) next.lang = normalizeLang(partial.lang);
+      next.bubbleSize = normalizeBubbleSize(partial.bubbleSize !== undefined ? partial.bubbleSize : next.bubbleSize);
       if (partial.sortBy !== undefined) next.sortBy = normalizeSortBy(partial.sortBy);
       else next.sortBy = normalizeSortBy(next.sortBy);
       if (partial.autoTagGuided !== undefined) next.autoTagGuided = Boolean(partial.autoTagGuided);
@@ -311,6 +379,7 @@ export class StickerStore {
     let annotated = 0;
     let pendingTag = 0;
     let pinned = 0;
+    let starterCount = 0;
 
     for (const s of doc.stickers) {
       byId.set(s.id, s);
@@ -325,6 +394,7 @@ export class StickerStore {
       if (s.annotated) annotated++;
       if (s.pendingTag && !s.annotated) pendingTag++;
       if (s.pinned) pinned++;
+      if (s.isStarter) starterCount++;
     }
 
     this._cache = {
@@ -335,7 +405,7 @@ export class StickerStore {
       byId,
       byName,
       byHash,
-      stats: { total: doc.stickers.length, animated, annotated, pendingTag, pinned, categories },
+      stats: { total: doc.stickers.length, animated, annotated, pendingTag, pinned, starterCount, categories },
     };
     return this._cache;
   }
@@ -544,6 +614,7 @@ export class StickerStore {
       annotated: Boolean(sticker.annotated),
       pendingTag: Boolean(sticker.pendingTag),
       pinned: Boolean(sticker.pinned),
+      isStarter: Boolean(sticker.isStarter),
       aiPolicy: normalizeAiPolicy(sticker.aiPolicy),
       useCount: Number(sticker.useCount || 0),
       createdAt: sticker.createdAt || '',
@@ -672,6 +743,7 @@ export class StickerStore {
             meta = {},
             annotated = false,
             pendingTag = false,
+            isStarter = false,
             dedupeByHash = true,
             autoRename = true,
           } = item;
@@ -735,6 +807,7 @@ export class StickerStore {
             annotated: Boolean(annotated),
             pendingTag: Boolean(pendingTag),
             pinned: false,
+            ...(isStarter ? { isStarter: true } : {}),
             useCount: 0,
             createdAt: new Date(baseMs + seq).toISOString(),
             updatedAt: new Date(baseMs + seq).toISOString(),
@@ -763,7 +836,9 @@ export class StickerStore {
         const addedIds = new Set(added.map((s) => s.id));
         const kept = [];
         for (const s of doc.stickers) {
-          if (s.isStarter && !s.pinned && !s.annotated && !addedIds.has(s.id)) removedStarters.push(s);
+          // Auto-prune only legacy static starter placeholders; keep bundled animated starter GIFs
+          // until the user explicitly removes them with 1-click "Remove Starter Pack".
+          if (s.isStarter && !s.animated && !s.pinned && !s.annotated && !addedIds.has(s.id)) removedStarters.push(s);
           else kept.push(s);
         }
         if (removedStarters.length > 0) doc.stickers = kept;
@@ -1059,6 +1134,31 @@ export class StickerStore {
     });
   }
 
+  /**
+   * Removes ONLY bundled starter stickers (the 16 original ice-cube GIFs + any legacy starter placeholder)
+   * while leaving all user-imported stickers 100% untouched.
+   */
+  removeStarterPack(pluginRoot) {
+    const bundledHashes = getBundledStarterHashes(pluginRoot);
+    return withFileLockSync(this.lockPath, () => {
+      const doc = this.readIndex({ fresh: true });
+      const removed = [];
+      const kept = [];
+      for (const s of doc.stickers) {
+        const hashLow = typeof s?.hash === 'string' ? s.hash.toLowerCase() : '';
+        if (Boolean(s?.isStarter) || (hashLow && bundledHashes.has(hashLow))) removed.push(s);
+        else kept.push(s);
+      }
+      if (removed.length === 0) return { removedCount: 0, deletedIds: [] };
+      doc.stickers = kept;
+      doc.seededStarter = true;
+      this._writeIndex(doc);
+      this._cleanupOrphanMedia(kept, removed);
+      pruneUsageOrphans(this.dataDir, new Set(kept.map((s) => s.id)));
+      return { removedCount: removed.length, deletedIds: removed.map((r) => r.id) };
+    });
+  }
+
   stats() {
     const s = this._loadCache().stats;
     return { ...s, categories: { ...s.categories } };
@@ -1068,8 +1168,10 @@ export class StickerStore {
    * Audits library health (broken media links, orphan media files, stale fingerprints,
    * duplicate/invalid metadata, leftover temp sheets). In read-only mode (default), never touches disk.
    * With `repair: true`, backs up library.json before writing and NEVER deletes valid user stickers.
+   * With `recover: true`, re-indexes valid orphan/unindexed media files into the untagged queue
+   * (including rebuilding a missing or corrupted library.json after backing up any corrupt file).
    */
-  doctor({ repair = false } = {}) {
+  doctor({ repair = false, recover = false, inspectBuffer = null } = {}) {
     const caseInsensitiveFs = process.platform === 'win32' || process.platform === 'darwin';
     const normFs = (name) => (caseInsensitiveFs ? String(name || '').toLowerCase() : String(name || ''));
 
@@ -1095,6 +1197,7 @@ export class StickerStore {
           fps: {},
           issues: {
             corruptedIndex: false,
+            indexIoError: false,
             missingIndexWithMedia: false,
             corruptedFingerprints: false,
             corruptedUsageState: false,
@@ -1134,16 +1237,31 @@ export class StickerStore {
       }
 
       let corruptedIndex = false;
+      let indexIoError = false;
       let doc = null;
       if (hasIndex) {
+        let rawIndex = null;
         try {
-          doc = this.readIndex({ fresh: true });
-        } catch {
-          corruptedIndex = true;
+          rawIndex = fs.readFileSync(this.indexPath, 'utf8');
+        } catch (err) {
+          if (err && err.code !== 'ENOENT') indexIoError = true;
+        }
+        if (rawIndex !== null) {
+          try {
+            const parsed = JSON.parse(rawIndex);
+            if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.stickers)) {
+              corruptedIndex = true;
+            } else {
+              doc = this.readIndex({ fresh: true });
+            }
+          } catch (err) {
+            if (err && typeof err.code === 'string' && err.code !== 'ENOENT') indexIoError = true;
+            else corruptedIndex = true;
+          }
         }
       }
 
-      const missingIndexWithMedia = !hasIndex && mediaFiles.length > 0;
+      const missingIndexWithMedia = !hasIndex && !indexIoError && mediaFiles.length > 0;
       const stickers = doc && Array.isArray(doc.stickers) ? doc.stickers : [];
 
       const missingMedia = [];
@@ -1155,7 +1273,7 @@ export class StickerStore {
       const seenIds = new Set();
       const seenNamesLower = new Set();
 
-      if (!corruptedIndex && !missingIndexWithMedia) {
+      if (!corruptedIndex && !indexIoError && !missingIndexWithMedia) {
         for (const s of stickers) {
           let safeFile = '';
           let mediaExists = false;
@@ -1281,6 +1399,7 @@ export class StickerStore {
 
       const issues = {
         corruptedIndex,
+        indexIoError,
         missingIndexWithMedia,
         corruptedFingerprints,
         corruptedUsageState,
@@ -1297,6 +1416,7 @@ export class StickerStore {
       };
       const issueCount =
         (corruptedIndex ? 1 : 0) +
+        (indexIoError ? 1 : 0) +
         (missingIndexWithMedia ? 1 : 0) +
         (corruptedFingerprints ? 1 : 0) +
         (corruptedUsageState ? 1 : 0) +
@@ -1316,9 +1436,11 @@ export class StickerStore {
         doc,
         hasIndex,
         corruptedIndex,
+        indexIoError,
         missingIndexWithMedia,
         corruptedFingerprints,
         corruptedUsageState,
+        mediaFiles,
         stickers,
         keptStickers,
         fps,
@@ -1332,6 +1454,9 @@ export class StickerStore {
       const repairedCounts = {
         removedBrokenEntries: 0,
         removedOrphanMedia: 0,
+        recoveredOrphanMedia: 0,
+        rebuiltIndexFromMedia: 0,
+        skippedInvalidOrphans: 0,
         prunedFingerprints: 0,
         compactedFingerprints: 0,
         resetCorruptedFingerprints: 0,
@@ -1340,6 +1465,7 @@ export class StickerStore {
         fixedMetadata: 0,
         cleanedBatches: 0,
       };
+      const recoveredStickers = [];
 
       if (initial.empty) {
         return {
@@ -1351,7 +1477,9 @@ export class StickerStore {
           issueCount: 0,
           issues: initial.issues,
           repairedCounts,
+          recoveredStickers,
           backupPath: null,
+          orphanBackupDir: null,
         };
       }
 
@@ -1359,10 +1487,33 @@ export class StickerStore {
       let orphanBackupDir = null;
       let didRepair = false;
 
-      if (repair && initial.issueCount > 0) {
-        const { doc, hasIndex, corruptedIndex, missingIndexWithMedia, corruptedFingerprints, keptStickers, fps, issues } = initial;
+      if ((repair || recover) && initial.issueCount > 0) {
+        const {
+          doc: initDoc,
+          hasIndex,
+          corruptedIndex,
+          indexIoError,
+          missingIndexWithMedia,
+          corruptedFingerprints,
+          mediaFiles = [],
+          keptStickers,
+          fps: initFps,
+          issues,
+        } = initial;
 
-        if (!corruptedIndex && !missingIndexWithMedia) {
+        let workingDoc = initDoc;
+        let workingFps = corruptedFingerprints ? {} : { ...(initFps || {}) };
+        let fpsDirty = false;
+        let indexDirty = false;
+        const backupIndexOnce = () => {
+          if (hasIndex && !backupPath && fs.existsSync(this.indexPath)) {
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            backupPath = path.join(this.dataDir, `library.json.bak.${stamp}`);
+            atomicWriteFileSync(backupPath, fs.readFileSync(this.indexPath));
+          }
+        };
+
+        if (repair && !corruptedIndex && !indexIoError && !missingIndexWithMedia) {
           const needsIndexWrite =
             issues.missingMedia.length > 0 ||
             issues.extMismatches.length > 0 ||
@@ -1370,12 +1521,8 @@ export class StickerStore {
             issues.invalidNames.length > 0 ||
             issues.duplicateNames.length > 0;
 
-          if (needsIndexWrite && doc) {
-            if (hasIndex) {
-              const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-              backupPath = path.join(this.dataDir, `library.json.bak.${stamp}`);
-              atomicWriteFileSync(backupPath, fs.readFileSync(this.indexPath));
-            }
+          if (needsIndexWrite && workingDoc) {
+            backupIndexOnce();
             const usedIds = new Set();
             const usedNamesLower = new Set();
             const finalStickers = [];
@@ -1432,16 +1579,184 @@ export class StickerStore {
               finalStickers.push(rec);
             }
             repairedCounts.removedBrokenEntries = issues.missingMedia.length;
-            doc.stickers = finalStickers;
-            this._writeIndex(doc);
-            didRepair = true;
+            workingDoc.stickers = finalStickers;
+            indexDirty = true;
+          }
+        }
+
+        let orphansToBackup = !corruptedIndex && !indexIoError && !missingIndexWithMedia ? [...issues.orphanMedia] : [];
+        const liveCanonicalNorm = new Set();
+        if (workingDoc && Array.isArray(workingDoc.stickers)) {
+          for (const s of workingDoc.stickers) {
+            if (this.hasLiveMedia(s)) {
+              try {
+                liveCanonicalNorm.add(normFs(this._safeMediaFilename(s)));
+              } catch {}
+            }
+          }
+        }
+
+        const isCanonicalName = (fn) => /^[a-f0-9]{64}\.(?:png|jpg|gif|webp)$/i.test(String(fn || ''));
+        const sortRecoverOrder = (list) =>
+          [...list].sort((a, b) => {
+            const ca = isCanonicalName(a) ? 0 : 1;
+            const cb = isCanonicalName(b) ? 0 : 1;
+            return ca !== cb ? ca - cb : a.localeCompare(b);
+          });
+        const isVerifiedCanonicalFile = (filePath, expectedBuf, expectedHash) => {
+          try {
+            const cst = fs.lstatSync(filePath);
+            if (!cst.isFile() || cst.isSymbolicLink() || cst.size !== expectedBuf.length) return false;
+            return sha256Hex(fs.readFileSync(filePath)) === expectedHash;
+          } catch {
+            return false;
+          }
+        };
+
+        if (recover && !indexIoError) {
+          let recoverCandidates = [];
+          if (corruptedIndex || missingIndexWithMedia) {
+            backupIndexOnce();
+            workingDoc = this._emptyIndex();
+            liveCanonicalNorm.clear();
+            recoverCandidates = sortRecoverOrder(mediaFiles);
+            repairedCounts.rebuiltIndexFromMedia = 1;
+            indexDirty = true;
+            orphansToBackup = [];
+          } else if (issues.orphanMedia.length > 0 && workingDoc) {
+            recoverCandidates = sortRecoverOrder(issues.orphanMedia);
+            orphansToBackup = [];
           }
 
-          if (issues.orphanMedia.length > 0) {
+          if (recoverCandidates.length > 0 && workingDoc) {
+            const existingIds = new Set(workingDoc.stickers.map((s) => s.id));
+            const existingNamesLower = new Set(workingDoc.stickers.map((s) => String(s.name || '').toLowerCase()));
+            const existingLiveHash = new Set();
+            for (const s of workingDoc.stickers) {
+              if (s.hash && this.hasLiveMedia(s)) existingLiveHash.add(String(s.hash).toLowerCase());
+            }
+
+            const baseMs = Date.now();
+            let seq = 0;
+            for (const file of recoverCandidates) {
+              const srcPath = path.join(this.mediaDir, file);
+              let st;
+              try {
+                st = fs.lstatSync(srcPath);
+              } catch {
+                st = null;
+              }
+              if (!st || !st.isFile() || st.isSymbolicLink() || st.size <= 0 || st.size > MAX_IMAGE_BYTES) {
+                repairedCounts.skippedInvalidOrphans++;
+                if (!liveCanonicalNorm.has(normFs(file))) orphansToBackup.push(file);
+                continue;
+              }
+              let buf;
+              try {
+                buf = fs.readFileSync(srcPath);
+              } catch {
+                repairedCounts.skippedInvalidOrphans++;
+                if (!liveCanonicalNorm.has(normFs(file))) orphansToBackup.push(file);
+                continue;
+              }
+              const ext = detectImageFormat(buf);
+              if (!ext) {
+                repairedCounts.skippedInvalidOrphans++;
+                if (!liveCanonicalNorm.has(normFs(file))) orphansToBackup.push(file);
+                continue;
+              }
+              const hash = sha256Hex(buf);
+              if (existingLiveHash.has(hash)) {
+                if (!liveCanonicalNorm.has(normFs(file))) orphansToBackup.push(file);
+                continue;
+              }
+
+              // Validate full image decode BEFORE mutating canonicalPath or deleting srcPath!
+              let meta = { width: 0, height: 0, animated: ext === 'gif', dhash: null, fingerprint: null };
+              if (typeof inspectBuffer === 'function') {
+                let inspected = null;
+                try {
+                  inspected = inspectBuffer(buf);
+                } catch {
+                  inspected = null;
+                }
+                if (!inspected || typeof inspected !== 'object' || !(Number(inspected.width) > 0 && Number(inspected.height) > 0)) {
+                  repairedCounts.skippedInvalidOrphans++;
+                  if (!liveCanonicalNorm.has(normFs(file))) orphansToBackup.push(file);
+                  continue;
+                }
+                meta = { ...meta, ...inspected };
+              }
+
+              const canonicalFile = `${hash}.${ext}`;
+              const canonicalPath = path.join(this.mediaDir, canonicalFile);
+              if (normFs(file) !== normFs(canonicalFile)) {
+                if (!isVerifiedCanonicalFile(canonicalPath, buf, hash)) {
+                  atomicWriteFileSync(canonicalPath, buf);
+                }
+                this._evictMediaLru(canonicalFile);
+                if (isVerifiedCanonicalFile(canonicalPath, buf, hash)) {
+                  try {
+                    fs.unlinkSync(srcPath);
+                    this._evictMediaLru(file);
+                  } catch {}
+                }
+              }
+
+              let uniqueId = `stk_${hash.slice(0, 12)}`;
+              if (existingIds.has(uniqueId)) uniqueId = `stk_${hash.slice(0, 8)}_${crypto.randomBytes(2).toString('hex')}`;
+              const uniqueName = allocateUniqueNameFromLookup((k) => existingNamesLower.has(k), `recovered_${hash.slice(0, 6)}`);
+              const iso = new Date(baseMs + seq).toISOString();
+              seq++;
+
+              const rec = {
+                id: uniqueId,
+                name: uniqueName,
+                category: '日常反应',
+                keywords: '',
+                hash,
+                dhash: meta.dhash || null,
+                ext,
+                animated: Boolean(meta.animated ?? ext === 'gif'),
+                width: Number(meta.width || 0),
+                height: Number(meta.height || 0),
+                bytes: buf.length,
+                annotated: false,
+                pendingTag: true,
+                pinned: false,
+                useCount: 0,
+                createdAt: iso,
+                updatedAt: iso,
+              };
+              workingDoc.stickers.push(rec);
+              existingIds.add(uniqueId);
+              existingNamesLower.add(uniqueName.toLowerCase());
+              existingLiveHash.add(hash);
+              liveCanonicalNorm.add(normFs(canonicalFile));
+              if (meta.fingerprint) {
+                workingFps[hash] = meta.fingerprint;
+                fpsDirty = true;
+              }
+              repairedCounts.recoveredOrphanMedia++;
+              recoveredStickers.push({ id: uniqueId, name: uniqueName, file: canonicalFile, ext });
+              indexDirty = true;
+            }
+          }
+        }
+
+        if (indexDirty && workingDoc && !indexIoError) {
+          backupIndexOnce();
+          this._writeIndex(workingDoc);
+          didRepair = true;
+        }
+
+        if (repair && !indexIoError) {
+          const safeOrphansToBackup = orphansToBackup.filter((f) => !liveCanonicalNorm.has(normFs(f)));
+          if (safeOrphansToBackup.length > 0 && !(corruptedIndex && !recover) && !(missingIndexWithMedia && !recover)) {
             const stamp = new Date().toISOString().replace(/[:.]/g, '-');
             orphanBackupDir = path.join(this.dataDir, `orphan_media.bak.${stamp}`);
             fs.mkdirSync(orphanBackupDir, { recursive: true });
-            for (const file of issues.orphanMedia) {
+            for (const file of safeOrphansToBackup) {
               const srcPath = path.join(this.mediaDir, file);
               const dstPath = path.join(orphanBackupDir, file);
               try {
@@ -1463,23 +1778,33 @@ export class StickerStore {
             try {
               atomicWriteFileSync(path.join(this.dataDir, `fingerprints.json.bak.${stamp}`), fs.readFileSync(this.fingerprintsPath));
             } catch {}
-            this.writeFingerprints({});
+            this.writeFingerprints(workingFps);
+            fpsDirty = false;
             repairedCounts.resetCorruptedFingerprints = 1;
             didRepair = true;
           } else if (issues.staleFingerprints.length > 0 || issues.bloatedFingerprints.length > 0) {
-            for (const h of issues.staleFingerprints) delete fps[h];
-            this.writeFingerprints(fps);
+            const liveHashesNow = new Set((workingDoc ? workingDoc.stickers : keptStickers).map((s) => s.hash));
+            for (const h of issues.staleFingerprints) {
+              if (!liveHashesNow.has(h)) delete workingFps[h];
+            }
+            this.writeFingerprints(workingFps);
+            fpsDirty = false;
             repairedCounts.prunedFingerprints = issues.staleFingerprints.length;
             repairedCounts.compactedFingerprints = issues.bloatedFingerprints.length;
             didRepair = true;
           }
         }
 
-        if (issues.corruptedUsageState || (!corruptedIndex && !missingIndexWithMedia && issues.staleUsageItems.length > 0)) {
+        if (fpsDirty) {
+          this.writeFingerprints(workingFps);
+          didRepair = true;
+        }
+
+        if (repair && !indexIoError && (issues.corruptedUsageState || ((!corruptedIndex && !missingIndexWithMedia) || recover) && issues.staleUsageItems.length > 0)) {
           const validIdsNow =
-            corruptedIndex || missingIndexWithMedia
+            (corruptedIndex || missingIndexWithMedia) && !recover
               ? null
-              : new Set((doc ? doc.stickers : keptStickers).map((s) => s.id));
+              : new Set((workingDoc ? workingDoc.stickers : keptStickers).map((s) => s.id));
           const usageFix = pruneUsageOrphans(this.dataDir, validIdsNow, { resetOnCorrupt: Boolean(issues.corruptedUsageState) });
           if (usageFix.resetCorrupted) {
             repairedCounts.resetCorruptedUsageState = 1;
@@ -1491,17 +1816,19 @@ export class StickerStore {
           }
         }
 
-        for (const file of issues.staleBatches) {
-          try {
-            fs.unlinkSync(path.join(this.batchesDir, file));
-            repairedCounts.cleanedBatches++;
-            didRepair = true;
-          } catch {}
+        if (repair) {
+          for (const file of issues.staleBatches) {
+            try {
+              fs.unlinkSync(path.join(this.batchesDir, file));
+              repairedCounts.cleanedBatches++;
+              didRepair = true;
+            } catch {}
+          }
         }
       }
 
-      // Re-audit after repair so partial failures or unrecoverable index damage NEVER report false healthy: true
-      const post = repair && didRepair ? inspectOnce() : initial;
+      // Re-audit after repair/recover so partial failures or unrecoverable index damage NEVER report false healthy: true
+      const post = (repair || recover) && didRepair ? inspectOnce() : initial;
       return {
         healthy: post.issueCount === 0,
         hadIssues: initial.issueCount > 0,
@@ -1511,12 +1838,13 @@ export class StickerStore {
         issueCount: post.issueCount,
         issues: post.issues,
         repairedCounts,
+        recoveredStickers,
         backupPath,
         orphanBackupDir,
       };
     };
 
-    if (repair) {
+    if (repair || recover) {
       this._ensureDirs();
       return withFileLockSync(this.lockPath, runAudit);
     }
@@ -1537,24 +1865,117 @@ export class StickerStore {
   }
 
   /**
-   * Seeds the 1-sticker starter placeholder ONCE for brand-new installs without library.json.
+   * Seeds the bundled 16 animated watercolor ice-cube starter GIFs (CC0, bilingual EN+ZH pre-tagged)
+   * ONCE for brand-new installs without library.json (falling back to the legacy single placeholder
+   * only if assets/demo-pack/manifest.json is absent).
    * Refuses to seed if media/ already holds user files (prevents overwriting a missing-index library).
-   * Auto-pruned on the user's first real import and never resurrects afterward.
+   * Never resurrects once deleted or cleared.
    */
-  ensureStarterSeeded(pluginRoot, { lang } = {}) {
+  ensureStarterSeeded(pluginRoot, { lang, inspectBuffer } = {}) {
     if (!pluginRoot || fs.existsSync(this.indexPath) || this._hasExistingMediaFiles()) return false;
     const resolvedLang = detectSystemLang(lang);
-    const preferred = path.join(
+    const demoDir = path.join(pluginRoot, 'assets', 'demo-pack');
+    const demoManifestPath = path.join(demoDir, 'manifest.json');
+    const hasDemoPack = fs.existsSync(demoManifestPath);
+    const preferredLegacy = path.join(
       pluginRoot,
       'assets',
       'starter',
       resolvedLang === 'zh' ? 'welcome_sticker.png' : 'welcome_sticker_en.png',
     );
-    const fallback = path.join(pluginRoot, 'assets', 'starter', 'welcome_sticker.png');
-    const starterImg = fs.existsSync(preferred) ? preferred : fallback;
-    if (!fs.existsSync(starterImg)) return false;
+    const fallbackLegacy = path.join(pluginRoot, 'assets', 'starter', 'welcome_sticker.png');
+    const starterImg = fs.existsSync(preferredLegacy) ? preferredLegacy : fallbackLegacy;
+    if (!hasDemoPack && !fs.existsSync(starterImg)) return false;
+
     return withFileLockSync(this.lockPath, () => {
       if (fs.existsSync(this.indexPath) || this._hasExistingMediaFiles()) return false;
+      this._ensureDirs();
+      const doc = this._emptyIndex();
+      doc.seededStarter = true;
+      const baseMs = Date.now();
+      let seq = 0;
+
+      if (hasDemoPack) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(fs.readFileSync(demoManifestPath, 'utf8'));
+        } catch {}
+        const entries = Array.isArray(parsed?.stickers) ? parsed.stickers : [];
+        const fps = {};
+        let fpsDirty = false;
+        const usedNames = new Set();
+        const usedIds = new Set();
+
+        for (const item of entries) {
+          const relFile = String(item?.file || '').trim();
+          if (!relFile) continue;
+          const imgPath = path.resolve(demoDir, relFile);
+          const rel = path.relative(demoDir, imgPath);
+          if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+          if (!fs.existsSync(imgPath)) continue;
+          const buf = fs.readFileSync(imgPath);
+          const ext = detectImageFormat(buf);
+          if (!ext) continue;
+          const hash = sha256Hex(buf);
+          const mediaFile = path.join(this.mediaDir, `${hash}.${ext}`);
+          if (!fs.existsSync(mediaFile)) atomicWriteFileSync(mediaFile, buf);
+
+          let meta = null;
+          if (typeof inspectBuffer === 'function') {
+            try { meta = inspectBuffer(buf); } catch {}
+          }
+          const basicDims = meta?.width && meta?.height ? { width: meta.width, height: meta.height } : readBasicImageDims(buf, ext);
+          const primaryName = resolvedLang === 'en' && item.name_en ? item.name_en : item.name || `ice_${seq + 1}`;
+          const finalName = allocateUniqueNameFromLookup((k) => usedNames.has(k), primaryName);
+          usedNames.add(finalName.toLowerCase());
+
+          let uniqueId = `stk_${hash.slice(0, 12)}`;
+          if (usedIds.has(uniqueId)) uniqueId = `stk_${hash.slice(0, 8)}_${crypto.randomBytes(2).toString('hex')}`;
+          usedIds.add(uniqueId);
+
+          const kw = mergeBilingualKeywords(
+            resolvedLang === 'en' ? item.keywords_en : item.keywords,
+            resolvedLang === 'en' ? item.keywords : item.keywords_en,
+          );
+          const ts = new Date(baseMs + seq).toISOString();
+          seq++;
+
+          doc.stickers.push({
+            id: uniqueId,
+            name: finalName,
+            category: normalizeCategoryKey(item.category || '日常反应'),
+            keywords: kw,
+            hash,
+            dhash: meta?.dhash || null,
+            ext,
+            animated: Boolean(meta?.animated ?? ext === 'gif'),
+            width: Number(basicDims.width || 0),
+            height: Number(basicDims.height || 0),
+            bytes: buf.length,
+            annotated: false,
+            pendingTag: false,
+            pinned: false,
+            isStarter: true,
+            useCount: 0,
+            createdAt: ts,
+            updatedAt: ts,
+          });
+          if (meta?.fingerprint) {
+            fps[hash] = meta.fingerprint;
+            fpsDirty = true;
+          }
+        }
+
+        if (doc.stickers.length > 0) {
+          this._writeIndex(doc);
+          if (fpsDirty) {
+            try { this.writeFingerprints(fps); } catch {}
+          }
+          return true;
+        }
+      }
+
+      if (!fs.existsSync(starterImg)) return false;
       const buf = fs.readFileSync(starterImg);
       const ext = detectImageFormat(buf);
       if (!ext) return false;
@@ -1562,8 +1983,6 @@ export class StickerStore {
       const mediaFile = path.join(this.mediaDir, `${hash}.${ext}`);
       if (!fs.existsSync(mediaFile)) atomicWriteFileSync(mediaFile, buf);
       const now = new Date().toISOString();
-      const doc = this._emptyIndex();
-      doc.seededStarter = true;
       doc.stickers.push({
         id: `stk_${hash.slice(0, 12)}`,
         name: resolvedLang === 'zh' ? '快传你的图' : 'Drop Memes',

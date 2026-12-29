@@ -13,7 +13,7 @@ const DEMO_DIR = path.join(ROOT, 'assets', 'demo-pack');
 test('MCP server protocol: initialize, studio UI resource, and zero-API-key contact-sheet tagging loop', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-mcp-'));
   try {
-    const { handleMessage } = createMcpHandler({ dataDir: tmp, pluginRoot: ROOT });
+    const { handleMessage } = createMcpHandler({ dataDir: tmp, pluginRoot: ROOT, seedStarter: false });
 
     const init = handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
     assert.equal(init.result.serverInfo.name, 'agy-stickers');
@@ -33,14 +33,14 @@ test('MCP server protocol: initialize, studio UI resource, and zero-API-key cont
     assert.equal(resRead.result.contents[0].mimeType, APP_MIME);
     assert.ok(resRead.result.contents[0].text.includes('AGY Stickers'));
 
-    // 1. Import local folder (stages 4 untagged demo stickers)
+    // 1. Import local folder (stages 16 untagged starter stickers)
     const imp = handleMessage({
       jsonrpc: '2.0',
       id: 4,
       method: 'tools/call',
       params: { name: 'import_folder', arguments: { path: DEMO_DIR } },
     });
-    assert.equal(imp.result.structuredContent.added, 4);
+    assert.equal(imp.result.structuredContent.added, 16);
 
     // 2. Prepare zero-API-key contact-sheet batch
     const prep = handleMessage({
@@ -51,7 +51,7 @@ test('MCP server protocol: initialize, studio UI resource, and zero-API-key cont
     });
     const prepData = prep.result.structuredContent;
     assert.equal(prepData.done, false);
-    assert.equal(prepData.sheet_items.length, 4);
+    assert.equal(prepData.sheet_items.length, 16);
     assert.ok(fs.existsSync(prepData.contact_sheet_path));
 
     // 3. Apply batch tags + auto-cleanup contact sheet
@@ -73,7 +73,7 @@ test('MCP server protocol: initialize, studio UI resource, and zero-API-key cont
         },
       },
     });
-    assert.equal(applied.result.structuredContent.updated, 4);
+    assert.equal(applied.result.structuredContent.updated, 16);
     assert.equal(applied.result.structuredContent.remaining_pending, 0);
     assert.equal(fs.existsSync(prepData.contact_sheet_path), false);
 
@@ -82,9 +82,9 @@ test('MCP server protocol: initialize, studio UI resource, and zero-API-key cont
       jsonrpc: '2.0',
       id: 7,
       method: 'tools/call',
-      params: { name: 'search_stickers', arguments: { query: '开心' } },
+      params: { name: 'search_stickers', arguments: { query: '开心', limit: 20 } },
     });
-    assert.equal(searchRes.result.structuredContent.returned, 4);
+    assert.equal(searchRes.result.structuredContent.returned, 16);
 
     const getRes = handleMessage({
       jsonrpc: '2.0',
@@ -128,14 +128,14 @@ test('MCP server protocol: initialize, studio UI resource, and zero-API-key cont
 test('MCP ui_load_demo_pack localizes names & keywords for English users', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-mcp-en-'));
   try {
-    const { handleMessage } = createMcpHandler({ dataDir: tmp, pluginRoot: ROOT });
+    const { handleMessage } = createMcpHandler({ dataDir: tmp, pluginRoot: ROOT, seedStarter: false });
     const loaded = handleMessage({
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
       params: { name: 'ui_load_demo_pack', arguments: { lang: 'en' } },
     });
-    assert.equal(loaded.result.structuredContent.added, 4);
+    assert.equal(loaded.result.structuredContent.added, 16);
     const listed = handleMessage({
       jsonrpc: '2.0',
       id: 2,
@@ -143,10 +143,10 @@ test('MCP ui_load_demo_pack localizes names & keywords for English users', () =>
       params: { name: 'ui_list', arguments: {} },
     });
     const names = listed.result.structuredContent.stickers.map((s) => s.name);
-    assert.ok(names.includes('Party Bounce'));
-    assert.ok(names.includes('Huh Question'));
-    assert.ok(names.includes('All Good OK'));
-    assert.ok(names.includes('Sweat Bruh'));
+    assert.ok(names.includes('Ice Cube Happy Cheer'));
+    assert.ok(names.includes('Ice Cube Confused'));
+    assert.ok(names.includes('Ice Cube Thumbs Up'));
+    assert.ok(names.includes('Ice Cube Melted'));
 
     // ui_delete_batch must reject non-boolean clearAll (e.g. string "false") and ambiguous ids+clearAll
     const ids = listed.result.structuredContent.stickers.map((s) => s.id);
@@ -173,7 +173,7 @@ test('MCP ui_load_demo_pack localizes names & keywords for English users', () =>
       params: { name: 'ui_delete_batch', arguments: { ids: ids.slice(0, 2) } },
     });
     assert.equal(partDel.result.structuredContent.deletedCount, 2);
-    assert.equal(partDel.result.structuredContent.stats.total, 2);
+    assert.equal(partDel.result.structuredContent.stats.total, 14);
 
     const clearRes = handleMessage({
       jsonrpc: '2.0',
@@ -181,7 +181,7 @@ test('MCP ui_load_demo_pack localizes names & keywords for English users', () =>
       method: 'tools/call',
       params: { name: 'ui_delete_batch', arguments: { clearAll: true } },
     });
-    assert.equal(clearRes.result.structuredContent.deletedCount, 2);
+    assert.equal(clearRes.result.structuredContent.deletedCount, 14);
     assert.equal(clearRes.result.structuredContent.stats.total, 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

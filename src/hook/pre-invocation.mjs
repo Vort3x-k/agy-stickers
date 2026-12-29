@@ -104,7 +104,8 @@ function resolvePluginRootFromHook() {
   for (const cand of [process.env.PLUGIN_ROOT, path.resolve(here, '..'), path.resolve(here, '..', '..')]) {
     if (
       cand &&
-      (fs.existsSync(path.join(cand, 'assets', 'starter', 'welcome_sticker.png')) ||
+      (fs.existsSync(path.join(cand, 'assets', 'demo-pack', 'manifest.json')) ||
+        fs.existsSync(path.join(cand, 'assets', 'starter', 'welcome_sticker.png')) ||
         fs.existsSync(path.join(cand, 'assets', 'starter', 'welcome_sticker_en.png')))
     ) {
       return cand;
