@@ -77,7 +77,15 @@ const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),
 
 export function resolveSavedTarget(savedState) {
   const saved = typeof savedState?.target === 'string' ? savedState.target : '';
-  return saved.trim() && fs.existsSync(saved) ? saved : undefined;
+  if (!saved.trim()) return undefined;
+  try {
+    if (path.basename(saved).toLowerCase() !== 'app.asar') return undefined;
+    if (!fs.existsSync(saved) || !fs.statSync(saved).isFile()) return undefined;
+    const probe = probeAsarCompatibility(fs.readFileSync(saved));
+    return probe.compatible ? saved : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function decodeCommandOutput(val) {
@@ -257,7 +265,11 @@ export function statusDesktop({ target, dataDir } = {}) {
   } catch (err) {
     return { found: false, error: err.message, enabledInState: Boolean(state?.enabled) };
   }
-  return { found: true, target: asarPath, enabledInState: Boolean(state?.enabled), ...probeAsarCompatibility(fs.readFileSync(asarPath)) };
+  try {
+    return { found: true, target: asarPath, enabledInState: Boolean(state?.enabled), ...probeAsarCompatibility(fs.readFileSync(asarPath)) };
+  } catch (err) {
+    return { found: true, target: asarPath, enabledInState: Boolean(state?.enabled), compatible: false, reason: err?.message || String(err) };
+  }
 }
 
 const WATCH_DEFAULT_TIMEOUT_MS = 6 * 3600 * 1000;

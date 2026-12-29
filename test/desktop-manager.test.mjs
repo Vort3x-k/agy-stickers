@@ -66,11 +66,24 @@ function makeStockAsar() {
   });
 }
 
-test('resolveSavedTarget only keeps existing non-empty cached paths', () => {
+test('resolveSavedTarget only keeps valid compatible app.asar cached paths and rejects corrupt/empty files', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-saved-target-'));
   try {
-    const existing = path.join(tmpDir, 'app.asar');
-    fs.writeFileSync(existing, 'stub');
+    const validAsar = path.join(tmpDir, 'valid', 'app.asar');
+    fs.mkdirSync(path.dirname(validAsar), { recursive: true });
+    fs.writeFileSync(validAsar, makeStockAsar());
+
+    const corruptAsar = path.join(tmpDir, 'corrupt', 'app.asar');
+    fs.mkdirSync(path.dirname(corruptAsar), { recursive: true });
+    fs.writeFileSync(corruptAsar, 'not-an-asar');
+
+    const emptyAsar = path.join(tmpDir, 'empty', 'app.asar');
+    fs.mkdirSync(path.dirname(emptyAsar), { recursive: true });
+    fs.writeFileSync(emptyAsar, '');
+
+    const dirNamedAsar = path.join(tmpDir, 'dir', 'app.asar');
+    fs.mkdirSync(dirNamedAsar, { recursive: true });
+
     const missing = path.join(tmpDir, 'old-machine', 'app.asar');
 
     assert.equal(resolveSavedTarget(null), undefined);
@@ -79,7 +92,10 @@ test('resolveSavedTarget only keeps existing non-empty cached paths', () => {
     assert.equal(resolveSavedTarget({ target: '   ' }), undefined);
     assert.equal(resolveSavedTarget({ target: 123 }), undefined);
     assert.equal(resolveSavedTarget({ target: missing }), undefined);
-    assert.equal(resolveSavedTarget({ target: existing }), existing);
+    assert.equal(resolveSavedTarget({ target: corruptAsar }), undefined);
+    assert.equal(resolveSavedTarget({ target: emptyAsar }), undefined);
+    assert.equal(resolveSavedTarget({ target: dirNamedAsar }), undefined);
+    assert.equal(resolveSavedTarget({ target: validAsar }), validAsar);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -147,7 +163,25 @@ test('Stale cross-machine desktop-state.json falls back to local scan while expl
       /Could not locate Antigravity app\.asar/,
     );
 
-    // 4. applyDesktopAction('uninstall') ignores stale path, restores local app.asar, and clears desktop-state.json
+    // 4. Corrupt existing cached app.asar in desktop-state.json ALSO falls back cleanly; explicit corrupt --target returns compatible:false
+    const corruptCached = path.join(tmpDir, 'corrupt-cached', 'app.asar');
+    fs.mkdirSync(path.dirname(corruptCached), { recursive: true });
+    fs.writeFileSync(corruptCached, 'broken-asar-bytes');
+    fs.writeFileSync(
+      path.join(dataDir, 'desktop-state.json'),
+      JSON.stringify({ enabled: true, target: corruptCached, updatedAt: new Date().toISOString() }, null, 2),
+      'utf8',
+    );
+    const stAfterCorrupt = statusDesktop({ dataDir });
+    assert.equal(stAfterCorrupt.found, true);
+    assert.equal(stAfterCorrupt.target, localAsarReal);
+    assert.equal(stAfterCorrupt.compatible, true);
+
+    const explicitCorruptSt = statusDesktop({ target: corruptCached, dataDir });
+    assert.equal(explicitCorruptSt.found, true);
+    assert.equal(explicitCorruptSt.compatible, false);
+
+    // 5. applyDesktopAction('uninstall') ignores stale path, restores local app.asar, and clears desktop-state.json
     const uninstRes = applyDesktopAction('uninstall', { dataDir });
     assert.equal(uninstRes.changed, true);
     assert.equal(uninstRes.target, localAsarReal);

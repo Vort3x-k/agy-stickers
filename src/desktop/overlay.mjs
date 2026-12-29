@@ -990,7 +990,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
     const processedBubbles = new WeakMap();
     const dirtyBubbles = new WeakSet();
     const ownedBubbleShadows = new WeakSet();
-    const SHADOW_ALLOWED_TAGS = new Set(['DIV', 'P', 'SPAN', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'ASIDE', 'HEADER', 'FOOTER', 'MAIN', 'NAV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI']);
+    const SHADOW_ALLOWED_TAGS = new Set(['DIV', 'P', 'SPAN', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'ASIDE', 'HEADER', 'FOOTER', 'MAIN', 'NAV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
     const isSlotable = (n) => Boolean(n && (n.nodeType === 1 || n.nodeType === 3));
     const BUBBLE_SHADOW_CSS = [
       '.agy-stk-img { display: inline-block; object-fit: contain; vertical-align: middle; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.16)); transition: transform .15s ease; }',

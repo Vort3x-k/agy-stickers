@@ -684,7 +684,7 @@ export function createSplitModal({ callTool, refreshLibrary, uploadSingleOrigina
         buildItem({
           sourceKind: 'upload',
           file: it.file,
-          filename: it.file?.name || 'sheet',
+          filename: it.filename || it.file?.name || 'sheet',
           previewDataUrl: it.dataUrl,
           analysis: it.analysis,
           tier: it.tier || (it.analysis.detected ? 'high' : 'uncertain'),

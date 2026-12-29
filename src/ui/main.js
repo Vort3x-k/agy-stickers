@@ -27,7 +27,7 @@ import {
 import { createMediaLoader } from './media-loader.js';
 import { createByokDrawer } from './byok-drawer.js';
 import { createSplitModal } from './split-modal.js';
-import { MEDIA_EXT_RE, classifyTransferFiles, createDropUploader, resolveDroppedFiles, snapshotDropSources } from './drop-upload.js';
+import { MEDIA_EXT_RE, createDropUploader, resolveDroppedFiles, snapshotDropSources } from './drop-upload.js';
 
 const app = new App({ name: 'AGY Stickers Studio', version: STUDIO_VERSION }, {});
 let diceSeq = 0;
@@ -2015,10 +2015,9 @@ function bindEvents() {
     const L = t();
     if (snapshot.hasDir || snapshot.dropItems.some((it) => it.handlePromise)) showToast(L.toastScanningDrop, 10000);
     const files = await resolveDroppedFiles(snapshot);
-    const { zips, images: imgs } = await classifyTransferFiles(files);
-    if (zips.length === 0 && imgs.length === 0) return void showToast(L.toastNoDropImages, 3200);
-    for (const z of zips) await dropUploader.uploadZipFile(z);
-    if (imgs.length > 0) await dropUploader.uploadImageFiles(imgs);
+    await dropUploader.uploadTransferBatch(files, {
+      onEmpty: () => showToast(L.toastNoDropImages, 3200),
+    });
   });
 
   const isOverlayShown = (id) => {
@@ -2058,7 +2057,7 @@ function bindEvents() {
     return Array.from(cd.files || []).filter((f) => f && f.size > 0);
   };
 
-  window.addEventListener('paste', async (e) => {
+  window.addEventListener('paste', (e) => {
     if (
       isOverlayShown('drawer') ||
       isOverlayShown('apiDrawer') ||
@@ -2073,17 +2072,11 @@ function bindEvents() {
     if (files.length === 0) return;
     // Cancel default synchronously for definite image/ZIP pastes so Chromium respects preventDefault
     if (files.some(isDefiniteMediaOrZip)) e.preventDefault?.();
-    let classified;
-    try {
-      classified = await classifyTransferFiles(files);
-    } catch {
-      return;
-    }
-    const { zips, images } = classified;
-    if (zips.length === 0 && images.length === 0) return;
-    if (!e.defaultPrevented) e.preventDefault?.();
-    for (const z of zips) await dropUploader.uploadZipFile(z);
-    if (images.length > 0) await dropUploader.uploadImageFiles(images);
+    dropUploader.uploadTransferBatch(files, {
+      onMatched: () => {
+        if (!e.defaultPrevented) e.preventDefault?.();
+      },
+    });
   });
 }
 

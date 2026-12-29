@@ -115,7 +115,7 @@ test('R1: all 30 MCP tools expose exact standard ToolAnnotations across repeated
     ui_analyze_sheet: RO_LOCAL,
     ui_byok_models: RO_REMOTE,
     collect_sticker: WRITE_IDEM,
-    import_folder: WRITE_IDEM,
+    import_folder: WRITE_NONIDEM,
     apply_tag_batch: WRITE_IDEM,
     import_pack: WRITE_IDEM,
     ui_save_prefs: WRITE_IDEM,
@@ -304,13 +304,17 @@ test('R2A: classifyTransferFiles preserves order, snapshots live lists, ignores 
   assert.deepEqual(images, [lightImg, extlessPng, mimeImg, unnamedGif]);
 });
 
-test('R2A: resolveDroppedFiles collects extensionless files from webkitGetAsEntry and FileSystemHandle while skipping junk files', async () => {
-  const makeEntry = (fullPath, name, tag) => ({
+test('R2A: resolveDroppedFiles collects valid extensionless media from webkitGetAsEntry and FileSystemHandle while skipping non-media & junk files', async () => {
+  const makeEntry = (fullPath, name, tag, bytes = null) => ({
     isFile: true,
     isDirectory: false,
     name,
     fullPath,
-    file(cb) { cb({ name, size: 1024, _tag: tag }); },
+    file(cb) {
+      const f = bytes ? makeMockSliceFile({ name, size: 1024, bytes }) : { name, size: 1024 };
+      f._tag = tag;
+      cb(f);
+    },
   });
   const makeDir = (name, children) => ({
     isFile: false,
@@ -329,12 +333,13 @@ test('R2A: resolveDroppedFiles collects extensionless files from webkitGetAsEntr
   });
 
   const entryRoot = makeDir('wechat_cache', [
-    makeEntry('/wechat_cache/abc123', 'abc123', 'extless1'),
+    makeEntry('/wechat_cache/abc123', 'abc123', 'extless1', PNG_MAGIC),
+    makeEntry('/wechat_cache/plain_cache', 'plain_cache', 'extless_junk', [0x48, 0x45, 0x4c, 0x4c, 0x4f]),
     makeEntry('/wechat_cache/.DS_Store', '.DS_Store', 'dot'),
     makeEntry('/wechat_cache/Thumbs.db', 'Thumbs.db', 'thumbs'),
     makeEntry('/wechat_cache/notes.txt', 'notes.txt', 'txt'),
     makeEntry('/wechat_cache/ok.gif', 'ok.gif', 'gif'),
-    makeDir('__MACOSX', [makeEntry('/wechat_cache/__MACOSX/junk', 'junk', 'mac')]),
+    makeDir('__MACOSX', [makeEntry('/wechat_cache/__MACOSX/junk', 'junk', 'mac', PNG_MAGIC)]),
   ]);
   const res1 = await resolveDroppedFiles({ dropItems: [{ entry: entryRoot }], fallbackFiles: [] });
   assert.deepEqual(res1.map((f) => f._tag), ['extless1', 'gif']);
@@ -343,7 +348,15 @@ test('R2A: resolveDroppedFiles collects extensionless files from webkitGetAsEntr
     kind: 'directory',
     name: 'dir',
     async *values() {
-      yield { kind: 'file', name: '无后缀表情', async getFile() { return { name: '无后缀表情', size: 2048, _tag: 'utf8_extless' }; } };
+      yield {
+        kind: 'file',
+        name: '无后缀表情',
+        async getFile() {
+          const f = makeMockSliceFile({ name: '无后缀表情', size: 2048, bytes: WEBP_MAGIC });
+          f._tag = 'utf8_extless';
+          return f;
+        },
+      };
       yield { kind: 'file', name: '.env', async getFile() { return { name: '.env', size: 200, _tag: 'dot' }; } };
       yield { kind: 'file', name: 'bad.json', async getFile() { return { name: 'bad.json', size: 200, _tag: 'json' }; } };
     },
@@ -851,7 +864,7 @@ test('R3: bridge.mjs supports BaseWindow + WebContentsView, minimal mocks, loopb
 
 // ── Requirement 4: overlay.mjs & sidecar/server.mjs cleanups ──
 
-test('R4: overlay.mjs allows H1-H6/LI manual shadow slots and removes dead ipc: prefix guard across overlay & sidecar', async () => {
+test('R4: overlay.mjs allows H1-H6 manual shadow slots (excluding non-spec LI) and removes dead ipc: prefix guard across overlay & sidecar', async () => {
   const preload = buildPreloadOverlaySnippet();
   const cdp = buildCdpOverlayScript({ baseUrl: 'http://127.0.0.1:1', token: 'tok', instanceId: 'i1' });
   const sidecarSrc = fs.readFileSync(path.join(ROOT, 'src', 'sidecar', 'server.mjs'), 'utf8');
@@ -860,9 +873,12 @@ test('R4: overlay.mjs allows H1-H6/LI manual shadow slots and removes dead ipc: 
   assert.equal(cdp.includes("startsWith('ipc:')"), false);
   assert.equal(sidecarSrc.includes("startsWith('ipc:')"), false);
 
-  for (const tag of ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI']) {
-    assert.match(preload, new RegExp(`'${tag}'`), `SHADOW_ALLOWED_TAGS must include ${tag}`);
+  const shadowSetMatch = preload.match(/SHADOW_ALLOWED_TAGS\s*=\s*new Set\(\[([^\]]+)\]\)/);
+  assert.ok(shadowSetMatch, 'SHADOW_ALLOWED_TAGS declaration must exist');
+  for (const tag of ['H1', 'H2', 'H3', 'H4', 'H5', 'H6']) {
+    assert.match(shadowSetMatch[1], new RegExp(`'${tag}'`), `SHADOW_ALLOWED_TAGS must include ${tag}`);
   }
+  assert.doesNotMatch(shadowSetMatch[1], /'LI'/, 'SHADOW_ALLOWED_TAGS must not include non-WHATWG shadow host LI');
 
   // Sidecar syncOnce: 'ipc' stays alreadyMounted, 'ipc:legacy' is NOT treated as IPC owner and gets mounted
   await withTempDirAsync(async (tmp) => {
@@ -983,7 +999,142 @@ test('R5: rules/AGENTS.md is compact (<=2400 chars), preserves all functional ru
 });
 
 // Ensure helper stays unused-free sanity check for real PNG buffers
-test('R2A sanity: real PNG buffer magic detection matches pngjs output', () => {
+test('R2A sanity: real PNG buffer magic detection matches pngjs output and cross-realm ArrayBuffer', () => {
   const pngBuf = makeSolidPng(10, 20, 30, 8, 8);
   assert.equal(detectFileMagicFromBytes(pngBuf), 'png');
+  const crossRealmAb = vm.runInNewContext(`Uint8Array.from([${PNG_MAGIC.join(',')}]).buffer`);
+  assert.equal(detectFileMagicFromBytes(crossRealmAb), 'png');
+});
+
+test('R2A/R2B structural hardening: batch FIFO ordering, partial-read resilience, refresh error isolation, extensionless quota filter & split-modal filename', async () => {
+  // 1. Extensionless non-image blobs MUST NOT starve real images out of the 2000-entry drop cap
+  const junkNodes = Array.from({ length: 2005 }, (_, i) => ({
+    isFile: true,
+    name: `cache_${i}`,
+    fullPath: `/dir/cache_${i}`,
+    file: (ok) => ok(makeMockSliceFile({ name: `cache_${i}`, size: 64, type: '', bytes: [0x01, 0x02, 0x03, 0x04] })),
+  }));
+  const realPngNode = {
+    isFile: true,
+    name: 'real_after_junk.png',
+    fullPath: '/dir/real_after_junk.png',
+    file: (ok) => ok(makeMockSliceFile({ name: 'real_after_junk.png', size: 128, type: 'image/png', bytes: PNG_MAGIC })),
+  };
+  const allEntries = [...junkNodes, realPngNode];
+  let readDone = false;
+  const dropped = await resolveDroppedFiles({
+    dropItems: [{
+      entry: {
+        isDirectory: true,
+        name: 'dir',
+        fullPath: '/dir',
+        createReader: () => ({
+          readEntries: (cb) => {
+            if (readDone) return cb([]);
+            readDone = true;
+            cb(allEntries);
+          },
+        }),
+      },
+      handlePromise: null,
+    }],
+    fallbackFiles: [],
+    hasDir: true,
+  });
+  assert.deepEqual(dropped.map((f) => f.name), ['real_after_junk.png']);
+
+  const prevDoc = globalThis.document;
+  const prevFR = globalThis.FileReader;
+  const prevImg = globalThis.Image;
+  const toastEl = { textContent: '', classList: { add() {}, remove() {}, toggle() {}, contains: () => false } };
+  globalThis.document = { getElementById: (id) => (id === 'toast' ? toastEl : null) };
+  globalThis.FileReader = class {
+    readAsDataURL(file) {
+      if (file._failRead) {
+        queueMicrotask(() => this.onerror?.());
+        return;
+      }
+      this.result = `data:image/png;base64,${file._b64 || 'AAAA'}`;
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+  globalThis.Image = class {
+    set src(url) {
+      this.naturalWidth = url.includes('SHEET') ? 320 : 100;
+      this.naturalHeight = url.includes('SHEET') ? 320 : 100;
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+
+  try {
+    // 2. uploadTransferBatch keeps [zipA, zipB] contiguous before subsequent [img1] (no interleaving)
+    const order = [];
+    let releaseZipA;
+    const zipAGate = new Promise((r) => { releaseZipA = r; });
+    const uploader1 = createDropUploader({
+      callTool: async (name, args) => {
+        if (name === 'ui_import_zip') {
+          const tag = args.data.includes('ZIP_A') ? 'zipA' : 'zipB';
+          order.push(`start:${tag}`);
+          if (tag === 'zipA') await zipAGate;
+          order.push(`end:${tag}`);
+          return { added: 1, skippedDuplicate: 0, errors: [] };
+        }
+        if (name === 'ui_upload_files') {
+          order.push(`img:${args.files.map((f) => f.filename).join(',')}`);
+          return { added: args.files.length, duplicates: 0, errors: [] };
+        }
+        return {};
+      },
+      refreshLibrary: async () => {},
+    });
+    const batch1 = uploader1.uploadTransferBatch([
+      { name: 'a.zip', size: 100, type: 'application/zip', _b64: 'ZIP_A' },
+      { name: 'b.zip', size: 100, type: 'application/zip', _b64: 'ZIP_B' },
+    ]);
+    const batch2 = uploader1.uploadTransferBatch([
+      { name: 'solo.png', size: 100, type: 'image/png', _b64: 'SOLO' },
+    ]);
+    await new Promise((r) => setTimeout(r, 20));
+    releaseZipA();
+    await Promise.all([batch1, batch2]);
+    assert.deepEqual(order, ['start:zipA', 'end:zipA', 'start:zipB', 'end:zipB', 'img:solo.png']);
+
+    // 3. Partial read failure (1 bad + 2 good) still uploads the 2 healthy files, AND refreshLibrary() throw still triggers onSheetsDetected
+    const uploadedNames = [];
+    const sheets = [];
+    const uploader2 = createDropUploader({
+      callTool: async (name, args) => {
+        if (name === 'ui_analyze_sheet') {
+          return { canSplit: true, detected: true, width: 320, height: 320, rows: 2, cols: 2, colCuts: [0, 160, 320], rowCuts: [0, 160, 320] };
+        }
+        if (name === 'ui_upload_files') {
+          uploadedNames.push(...args.files.map((f) => f.filename));
+          return { added: args.files.length, duplicates: 0, errors: [] };
+        }
+        return {};
+      },
+      refreshLibrary: async () => { throw new Error('transient refresh failure'); },
+      onSheetsDetected: (list) => sheets.push(...list),
+    });
+    const res2 = await uploader2.uploadImageFiles([
+      { name: 'good1.png', size: 1024, type: 'image/png', _b64: 'G1' },
+      { name: 'broken.png', size: 1024, type: 'image/png', _failRead: true },
+      { name: 'good2.png', size: 1024, type: 'image/png', _b64: 'G2' },
+      { name: '', size: 8192, type: 'image/png', _b64: 'SHEET' },
+    ]);
+    assert.deepEqual(uploadedNames, ['good1.png', 'good2.png']);
+    assert.equal(res2.added, 2);
+    assert.equal(res2.errors.length, 1);
+    assert.equal(sheets.length, 1);
+    assert.match(sheets[0].filename, /^pasted_\d+\.png$/);
+
+    // 4. split-modal.js preserves normalized it.filename over empty it.file.name
+    const splitModalSrc = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'split-modal.js'), 'utf8');
+    assert.match(splitModalSrc, /filename:\s*it\.filename\s*\|\|\s*it\.file\?\.name\s*\|\|\s*'sheet'/);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.FileReader = prevFR;
+    globalThis.Image = prevImg;
+  }
 });

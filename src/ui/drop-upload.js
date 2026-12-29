@@ -195,6 +195,14 @@ async function collectDropNode(node, out, depth = 0, limit = 2000, parentPath = 
           ? await node.getFile()
           : await new Promise((r) => node.file(r, () => r(null)));
       if (f && f.size > 0 && out.length < limit) {
+        if (!MEDIA_OR_ZIP_RE.test(name)) {
+          const mime = String(f.type || '').trim().toLowerCase();
+          const knownMime = mime.startsWith('image/') || ZIP_MIMES.has(mime);
+          if (!knownMime) {
+            const kind = await sniffFileKind(f);
+            if (!kind) return;
+          }
+        }
         out.push({ file: f, relPath: nodePath || f.webkitRelativePath });
       }
     } catch {}
@@ -398,17 +406,24 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
       for (let i = 0; i < regularItems.length; i += 8) {
         const slice = regularItems.slice(i, i + 8);
         try {
-          const payload = await Promise.all(
+          const settled = await Promise.allSettled(
             slice.map(async (it) => ({
               filename: it.filename,
               data: preReadMap.get(it.file) || (await fileToBase64(it.file)),
             })),
           );
-          const sc = await callTool('ui_upload_files', { files: payload });
-          if (sc) {
-            totalAdded += sc.added || 0;
-            totalDup += sc.duplicates || 0;
-            if (Array.isArray(sc.errors) && sc.errors.length > 0) failMsgs.push(...sc.errors);
+          const payload = [];
+          for (const r of settled) {
+            if (r.status === 'fulfilled') payload.push(r.value);
+            else failMsgs.push(r.reason?.message || String(r.reason));
+          }
+          if (payload.length > 0) {
+            const sc = await callTool('ui_upload_files', { files: payload });
+            if (sc) {
+              totalAdded += sc.added || 0;
+              totalDup += sc.duplicates || 0;
+              if (Array.isArray(sc.errors) && sc.errors.length > 0) failMsgs.push(...sc.errors);
+            }
           }
         } catch (err) {
           failMsgs.push(err?.message || String(err));
@@ -416,7 +431,7 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
         const done = Math.min(regularItems.length, i + slice.length);
         if (regularItems.length > 8 && done < regularItems.length) showToast(L.toastImportingProgress(done, regularItems.length, totalAdded), 15000);
       }
-      await refreshLibrary();
+      try { await refreshLibrary(); } catch {}
       if (failMsgs.length > 0 && totalAdded === 0 && totalDup === 0) {
         showToast(L.toastImportFail(failMsgs[0]), 4200);
       } else if (failMsgs.length > 0) {
@@ -464,5 +479,22 @@ export function createDropUploader({ callTool, refreshLibrary, onSheetsDetected 
     }
   }
 
-  return { uploadImageFiles, uploadSingleOriginal, uploadZipFile };
+  function uploadTransferBatch(fileList, { onEmpty = null, onMatched = null } = {}) {
+    const snapshot = Array.from(fileList || []);
+    const task = uploadChain.then(async () => {
+      const { zips, images } = await classifyTransferFiles(snapshot);
+      if (zips.length === 0 && images.length === 0) {
+        if (typeof onEmpty === 'function') onEmpty();
+        return { zips: 0, images: 0 };
+      }
+      if (typeof onMatched === 'function') onMatched({ zips, images });
+      for (const z of zips) await runUploadZipFile(z);
+      const imageResult = images.length > 0 ? await runUploadImageFiles(images) : null;
+      return { zips: zips.length, images: images.length, imageResult };
+    });
+    uploadChain = task.catch(() => {});
+    return task;
+  }
+
+  return { uploadImageFiles, uploadSingleOriginal, uploadZipFile, uploadTransferBatch };
 }

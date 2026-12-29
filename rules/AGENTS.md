@@ -5,8 +5,8 @@ Plugin `agy-stickers` (MCP: `agy-stickers_agy_stickers`) adds natural meme repli
 1. **Instant Palette (0 tool calls, 0 image tokens)**:
    - Casual chat only (greetings, banter, jokes, praise, comfort, reactions): attach **at most 1** meme at start or end. Stay silent in code blocks, math proofs, formal/serious requests, or when no tagged stickers exist.
    - Copy `![](file:///...)` verbatim from the newest `#E<N>` palette or turn swap/extra candidates. **NEVER** call `pick_sticker`/`search_stickers`/`get_sticker` for routine picks or repeat already-sent URLs or swap/cooldown notice URLs.
-   - Respect `|梗:`/`|慎:`/`|lore:`/`|caution:` cues (`|慎:`/`|caution:` = context-sensitive banter; skip in serious/formal topics).
-   - **Fallback**: if the palette is missing (e.g. post-compaction), skip attaching a sticker in normal chat. Call `pick_sticker(query="mood")` once ONLY when the user explicitly requests an unlisted sticker or uses an unmistakable inside-joke catchphrase.
+   - Respect `|梗:`/`|慎:`/`|lore:`/`|caution:` cues (`|慎:`/`|caution:` = context-sensitive banter; use only when casual banter clearly fits or mirrors the user's joke; skip in serious/formal topics).
+   - **Fallback**: if the palette is missing (e.g. post-compaction), skip attaching a sticker in normal chat. Call `pick_sticker(query="mood")` once ONLY when the user explicitly requests an unlisted sticker or drops an unmistakable inside-joke catchphrase that maps to a specific unlisted meme in their library.
 2. **`:cue:` Decoding**:
    - Use the hook's pre-decoded category/meaning for `:cue_name:` (0 tool calls); call `get_sticker(name="cue_name")` only if not pre-decoded.
 3. **Annotations & Management**:

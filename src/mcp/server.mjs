@@ -241,7 +241,7 @@ export const TOOLS = [
     },
     ['path'],
     undefined,
-    ANN_WRITE_IDEM,
+    ANN_WRITE_NONIDEM,
   ),
   makeTool(
     'prepare_tag_batch',
