@@ -8,9 +8,10 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { DEFAULT_CATEGORIES, StickerStore, detectImageFormat, mergeBilingualKeywords, normalizeBubbleSize } from '../src/core/store.mjs';
-import { inspectImage } from '../src/core/media.mjs';
+import { decodeImageRGBA, inspectImage } from '../src/core/media.mjs';
 import { searchStickers } from '../src/core/search.mjs';
 import { readUsageState, updateUsageState } from '../src/core/usage.mjs';
+import { runHookPayload } from '../src/hook/pre-invocation.mjs';
 import { buildCdpOverlayScript, buildPreloadOverlaySnippet } from '../src/desktop/overlay.mjs';
 import { createMcpHandler } from '../src/mcp/server.mjs';
 
@@ -353,5 +354,182 @@ describe('v1.4.0 starter ice-cube pack, bubble size, orphan recovery & npm readi
     assert.match(cdpScript, /if \(!existed\) document\.head\.appendChild\(style\)/);
     assert.match(cdpScript, /getElementById\('agy-stickers-scoped-css'\)\?\.remove\?\.\(\)/);
     assert.match(cdpScript, /removeProperty\('--agy-stk-ai'\)/);
+    assert.match(cdpScript, /mySeq !== refreshSeq/);
+    assert.match(cdpScript, /hasAppliedBubbleSize/);
+  });
+
+  it('5-way audit regressions: protects personal copies of starter bytes, prevents swapped-hash overwrite, heals renamed media in place, rejects header-only WebP, and keeps Studio open on corrupt index', () => {
+    const demoDir = path.join(ROOT, 'assets', 'demo-pack');
+    const bobaBuf = fs.readFileSync(path.join(demoDir, 'ice_boba.gif'));
+    const cheerBuf = fs.readFileSync(path.join(demoDir, 'ice_cheer.gif'));
+    const bobaHash = crypto.createHash('sha256').update(bobaBuf).digest('hex');
+    const cheerHash = crypto.createHash('sha256').update(cheerBuf).digest('hex');
+
+    // 1. P0 #1: Personal meme with identical bytes to a bundled ice-cube GIF must NEVER be deleted by 1-click remove
+    const dir1 = makeTempDir('agy-v140-own-');
+    try {
+      const { handleMessage, store } = createMcpHandler({ dataDir: dir1, pluginRoot: ROOT, seedStarter: false });
+      store.addSticker({
+        name: '我的私藏奶茶',
+        category: '敷衍摸鱼',
+        keywords: '奶茶 私藏',
+        buffer: bobaBuf,
+        annotated: true,
+        pendingTag: false,
+      });
+      store.togglePin('我的私藏奶茶');
+      const loadRes = callMcpTool(handleMessage, 'ui_load_demo_pack', { lang: 'zh' }, 1).structuredContent;
+      assert.equal(loadRes.added, 15);
+      assert.equal(loadRes.duplicates, 1);
+      const listRes = callMcpTool(handleMessage, 'ui_list', {}, 2).structuredContent;
+      assert.equal(store.stats().starterCount, 15, 'store.stats().starterCount must match isStarter provenance');
+      assert.equal(listRes.stats.starterCount, 15, 'ui_list starterCount must agree with store.stats()');
+
+      const rmRes = callMcpTool(handleMessage, 'ui_remove_demo_pack', {}, 3).structuredContent;
+      assert.equal(rmRes.removedCount, 15);
+      assert.equal(store.listAll({ fresh: true }).length, 1);
+      assert.equal(store.listAll({ fresh: true })[0].name, '我的私藏奶茶');
+      assert.equal(store.hasLiveMedia(store.listAll({ fresh: true })[0]), true);
+    } finally {
+      fs.rmSync(dir1, { recursive: true, force: true });
+    }
+
+    // 2. P0 #2: Swapped hash filenames under doctor --recover must recover BOTH images losslessly without overwrite
+    const dir2 = makeTempDir('agy-v140-swap-');
+    try {
+      const store = new StickerStore(dir2);
+      fs.writeFileSync(path.join(store.mediaDir, `${bobaHash}.gif`), cheerBuf);
+      fs.writeFileSync(path.join(store.mediaDir, `${cheerHash}.gif`), bobaBuf);
+      const rec = store.doctor({ recover: true, inspectBuffer: (b) => inspectImage(b, { includeFingerprint: true }) });
+      assert.equal(rec.healthy, true);
+      assert.equal(rec.repairedCounts.recoveredOrphanMedia, 2);
+      assert.equal(store.listAll({ fresh: true }).length, 2);
+      assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(store.mediaDir, `${bobaHash}.gif`))).digest('hex'), bobaHash);
+      assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(store.mediaDir, `${cheerHash}.gif`))).digest('hex'), cheerHash);
+    } finally {
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
+
+    // 3. P1: Renamed original media heals broken record in place (preserving tags) + --repair --recover prunes stale fps/usage
+    const dir3 = makeTempDir('agy-v140-heal-');
+    try {
+      const store = new StickerStore(dir3);
+      const added = store.addSticker({ name: '珍藏奶茶', category: '敷衍摸鱼', keywords: '定制标签', buffer: bobaBuf, annotated: true });
+      const origPath = store.mediaPathFor(added.sticker);
+      fs.renameSync(origPath, path.join(store.mediaDir, 'moved_boba.gif'));
+
+      const healRes = store.doctor({ repair: true, recover: true, inspectBuffer: (b) => inspectImage(b, { includeFingerprint: true }) });
+      assert.equal(healRes.healthy, true);
+      const all = store.listAll({ fresh: true });
+      assert.equal(all.length, 1, 'Healing renamed media must not create duplicate or lose record');
+      assert.equal(all[0].name, '珍藏奶茶');
+      assert.equal(all[0].keywords, '定制标签');
+      assert.equal(all[0].annotated, true);
+
+      // Corrupt library.json alongside stale fingerprint & stale usage -> repair+recover must prune both and reach healthy:true
+      store.writeFingerprints({ ...store.readFingerprints(), ['0'.repeat(64)]: { dhash: 'dead' } });
+      updateUsageState(dir3, (u) => {
+        u.items.stk_stale_ghost = { fSent: 1, fExp: 1, fEcho: 0, lastTau: 1, lastTs: Date.now(), muteUntilMs: 0, lastSentTau: 1, lastSentTs: Date.now(), aiSent: 1, userSent: 0 };
+      });
+      fs.writeFileSync(store.indexPath, '{BROKEN_JSON', 'utf8');
+
+      // Corrupted index must NOT crash tools/list, resources/list, open_studio, or ui_list!
+      const { handleMessage } = createMcpHandler({ dataDir: dir3, pluginRoot: ROOT, seedStarter: false });
+      const toolsResp = handleMessage({ jsonrpc: '2.0', id: 10, method: 'tools/list' });
+      assert.equal(toolsResp.error, undefined);
+      assert.equal(toolsResp.result.tools.length, 32);
+      const resResp = handleMessage({ jsonrpc: '2.0', id: 11, method: 'resources/list' });
+      assert.equal(resResp.error, undefined);
+      const openResp = callMcpTool(handleMessage, 'open_studio', {}, 12);
+      assert.ok(openResp.structuredContent.indexError);
+      const uiListResp = callMcpTool(handleMessage, 'ui_list', {}, 13);
+      assert.ok(uiListResp.structuredContent.indexError);
+
+      const rebuildRes = store.doctor({ repair: true, recover: true, inspectBuffer: (b) => inspectImage(b, { includeFingerprint: true }) });
+      assert.equal(rebuildRes.healthy, true, `Expected healthy after rebuild+repair: ${JSON.stringify(rebuildRes.issues)}`);
+      assert.equal(Object.hasOwn(store.readFingerprints(), '0'.repeat(64)), false);
+      assert.equal(Object.hasOwn(readUsageState(dir3).items, 'stk_stale_ghost'), false);
+    } finally {
+      fs.rmSync(dir3, { recursive: true, force: true });
+    }
+
+    // 4. P1: Header-only 30-byte WebP (RIFF+WEBP+VP8X with no VP8/VP8L/ANMF chunk) must be rejected
+    const fakeWebp = Buffer.alloc(30);
+    fakeWebp.write('RIFF', 0, 'ascii');
+    fakeWebp.writeUInt32LE(22, 4);
+    fakeWebp.write('WEBP', 8, 'ascii');
+    fakeWebp.write('VP8X', 12, 'ascii');
+    fakeWebp.writeUInt32LE(10, 16);
+    assert.throws(() => decodeImageRGBA(fakeWebp), /missing image payload/i);
+    const metaFakeWebp = inspectImage(fakeWebp);
+    assert.equal(metaFakeWebp.width, 0);
+    assert.equal(metaFakeWebp.height, 0);
+    const dir4 = makeTempDir('agy-v140-webp-');
+    try {
+      const store4 = new StickerStore(dir4);
+      fs.writeFileSync(path.join(store4.mediaDir, 'header_only.webp'), fakeWebp);
+      const rec4 = store4.doctor({ recover: true, inspectBuffer: (b) => inspectImage(b, { includeFingerprint: true }) });
+      assert.equal(rec4.repairedCounts.recoveredOrphanMedia, 0);
+      assert.equal(rec4.repairedCounts.skippedInvalidOrphans, 1);
+      assert.equal(store4.listAll({ fresh: true }).length, 0);
+    } finally {
+      fs.rmSync(dir4, { recursive: true, force: true });
+    }
+
+    // 5. P2: Zero-dependency npm package (all 5 bundled libs live in devDependencies)
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    assert.equal(pkg.dependencies, undefined, 'Published npm package should have zero runtime dependencies (dist/ is self-contained)');
+  });
+
+  it('5-way audit Hook regressions: single animated starter stays live, monotonic #E<N> across __EMPTY__, and remove->reload resyncs palette', () => {
+    const dir = makeTempDir('agy-v140-hook-reg-');
+    const prevData = process.env.AGY_STICKERS_DATA;
+    const prevLang = process.env.AGY_STICKERS_LANG;
+    process.env.AGY_STICKERS_DATA = dir;
+    process.env.AGY_STICKERS_LANG = 'zh';
+    try {
+      // Turn 1: 16 starters -> emits #E1
+      const t1 = runHookPayload({ hookEventName: 'SessionStart', conversationId: 'conv-reg' });
+      const msg1 = t1.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+      assert.match(msg1, /#E1/);
+
+      // Remove all 16 -> Turn 2 transitions to __EMPTY__
+      const store = new StickerStore(dir);
+      assert.equal(store.removeStarterPack(ROOT).removedCount, 16);
+      const t2 = runHookPayload({ hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'conv-reg', lastUserInput: '哈哈' });
+      assert.match(t2.injectSteps?.[0]?.systemMessage?.systemMessage || '', /暂无已打标表情/);
+
+      // User adds & tags a meme -> Turn 3 MUST emit #E2 (monotonic, never duplicate #E1!)
+      store.addSticker({ name: '我的猫', category: '开心大笑', keywords: '哈哈 开心', buffer: makeTinyPng(20, 200, 90), annotated: true });
+      const t3 = runHookPayload({ hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'conv-reg', lastUserInput: '今天不错' });
+      const msg3 = t3.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+      assert.match(msg3, /#E2/, `Expected monotonic #E2 after __EMPTY__, got: ${msg3}`);
+
+      // Remove -> reload exact same starters in a fresh conversation: activePalette emptied must force full palette rebuild
+      const conv2 = 'conv-reload';
+      const { handleMessage } = createMcpHandler({ dataDir: dir, pluginRoot: ROOT, seedStarter: false });
+      callMcpTool(handleMessage, 'ui_load_demo_pack', { lang: 'zh' }, 1);
+      const c2t1 = runHookPayload({ hookEventName: 'SessionStart', conversationId: conv2 });
+      assert.match(c2t1.injectSteps?.[0]?.systemMessage?.systemMessage || '', /#E1/);
+      store.removeStarterPack(ROOT);
+      callMcpTool(handleMessage, 'ui_load_demo_pack', { lang: 'zh' }, 2);
+      const c2t2 = runHookPayload({ hookEventName: 'PreInvocation', invocationNum: 0, conversationId: conv2, lastUserInput: '摸鱼去咯' });
+      assert.match(c2t2.injectSteps?.[0]?.systemMessage?.systemMessage || '', /瞬发表情板 #E2/);
+
+      // Keeping ONLY 1 animated ice cube must NOT trigger legacy auto-prune placeholder wording
+      const starters = store.listAll({ fresh: true }).filter((s) => s.isStarter);
+      store.deleteStickersBatch({ ids: [store.getByName('我的猫').id, ...starters.slice(1).map((s) => s.id)] });
+      assert.equal(store.listAll({ fresh: true }).length, 1);
+      const singleAnim = runHookPayload({ hookEventName: 'SessionStart', conversationId: 'conv-single-anim' });
+      const singleMsg = singleAnim.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+      assert.doesNotMatch(singleMsg, /默认引导占位示例/);
+      assert.match(singleMsg, /瞬发表情板 #E1/);
+    } finally {
+      if (prevData === undefined) delete process.env.AGY_STICKERS_DATA;
+      else process.env.AGY_STICKERS_DATA = prevData;
+      if (prevLang === undefined) delete process.env.AGY_STICKERS_LANG;
+      else process.env.AGY_STICKERS_LANG = prevLang;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -338,12 +338,21 @@ export function runHookPayload(payload, options = {}) {
         : Math.random;
 
   const dataDir = resolveDataDir();
-  if (!fs.existsSync(path.join(dataDir, 'library.json'))) {
+  const indexPath = path.join(dataDir, 'library.json');
+  let indexMissingEnoent = false;
+  try {
+    fs.lstatSync(indexPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') indexMissingEnoent = true;
+  }
+  if (indexMissingEnoent) {
     try {
       const root = resolvePluginRootFromHook();
-      if (root) new StickerStore(dataDir).ensureStarterSeeded(root);
+      if (root) new StickerStore(dataDir).ensureStarterSeeded(root, { lockTimeoutMs: 1200 });
     } catch {}
   }
+
+  for (let attempt = 0; attempt < 2; attempt++) {
   const doc = readLibraryFast(dataDir);
   const lang = detectSystemLang(doc?.prefs?.lang);
   const isZh = lang === 'zh';
@@ -391,7 +400,13 @@ export function runHookPayload(payload, options = {}) {
     );
   }
 
-  if (eligible.length === 1 && eligible[0].isStarter) {
+  if (
+    eligible.length === 1 &&
+    eligible[0].isStarter &&
+    !eligible[0].animated &&
+    !eligible[0].pinned &&
+    !eligible[0].annotated
+  ) {
     if (event === 'PreInvocation' && isCodingTurn(String(payload.lastUserInput || ''))) {
       return {};
     }
@@ -509,6 +524,12 @@ export function runHookPayload(payload, options = {}) {
 
   // 3. Lock-protected idempotent state merge + palette / MICRO_DELTA / extras selection (150ms Fail-Open)
   const { result: turnOut } = updateUsageState(dataDir, (st) => {
+    // Guard against concurrent starter removal / library mutation between initial read and usage commit
+    const liveDocNow = readLibraryFast(dataDir);
+    const liveRevNow = computeCatalogRev(liveDocNow ? liveDocNow.stickers : []);
+    if (liveRevNow !== catalogRev) {
+      return { staleSnapshot: true, lines: [] };
+    }
     if (event === 'PreInvocation') {
       st.globalTau = (Number(st.globalTau) || 0) + 1;
     }
@@ -582,7 +603,9 @@ export function runHookPayload(payload, options = {}) {
       !sess.bootstrapped ||
       sess.statusTag === '__EMPTY__' ||
       sess.statusTag === '__STARTER__' ||
-      (sess.catalogRev && sess.catalogRev !== catalogRev) ||
+      !Array.isArray(sess.activePalette) ||
+      sess.activePalette.length === 0 ||
+      (sess.bootstrapped && sess.catalogRev !== catalogRev) ||
       sess.epochSendCount >= epochThreshold ||
       sess.casualTurnsNoSend >= IDLE_CASUAL_REFRESH_TURNS;
 
@@ -590,7 +613,7 @@ export function runHookPayload(payload, options = {}) {
     const deltaReplacementIds = [];
 
     if (needsFullPalette) {
-      const nextEpoch = sess.bootstrapped && sess.statusTag === '' ? (sess.epoch || 1) + 1 : 1;
+      const nextEpoch = Math.max(0, Number(sess.epoch) || 0) + 1;
       const palette = sampleCorePalette(stickers, MAX_PALETTE, {
         usageState: st,
         convId,
@@ -750,11 +773,15 @@ export function runHookPayload(payload, options = {}) {
     return { lines };
   });
 
+  if (turnOut?.staleSnapshot && attempt === 0) continue;
+
   const outLines = turnOut?.lines || [];
   if (outLines.length === 0) return {};
 
   const msg = clampUtf8Lines(outLines, MAX_INJECT_BYTES);
   return msg ? injectMsg(msg) : {};
+  }
+  return {};
 }
 
 if (isMainEntry(import.meta.url)) {

@@ -1159,6 +1159,7 @@ export function pruneUsageOrphans(dataDir, validIds, { timeoutMs = 400, resetOnC
               if (next.length !== sess[field].length) {
                 sessionPruned += sess[field].length - next.length;
                 sess[field] = next;
+                if (field === 'activePalette') sess.catalogRev = '__INVALIDATED__';
                 sessionDirty = true;
               }
             }

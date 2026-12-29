@@ -66,12 +66,17 @@ export const UI_STRINGS = {
     toastNoDemoToRemove: 'No built-in starter stickers in your library',
     toastRemoveDemoFail: (m) => `Failed to remove starter pack: ${m}`,
     menuRecoverOrphans: 'Recover Orphan Images',
-    toastRecoverResult: (n, skipped) =>
+    toastRecoverResult: (n, skipped, healthy = true, rebuilt = false) =>
       n > 0
-        ? `✓ Recovered ${n} orphan image${n === 1 ? '' : 's'} into untagged queue${skipped > 0 ? ` (${skipped} invalid skipped)` : ''}`
+        ? `✓ ${rebuilt ? 'Rebuilt index & recovered' : 'Recovered'} ${n} orphan image${n === 1 ? '' : 's'} into untagged queue${skipped > 0 ? ` (${skipped} invalid skipped)` : ''}${healthy === false ? ' (run CLI doctor --repair to clean remaining issues)' : ''}`
         : skipped > 0
           ? `No valid orphan images found (${skipped} unreadable skipped)`
-          : '✓ Library is clean — no orphan images found',
+          : healthy === false
+            ? 'No new orphan images recovered, but library issues remain (run CLI doctor --repair)'
+            : '✓ Library is clean — no orphan images found',
+    toastIndexWarning: '⚠ Library index is damaged — open Packs menu and click "Recover Orphan Images" to rebuild.',
+    toastDemoAlreadyLoaded: (d) => `All ${d} built-in ice-cube stickers are already in your library`,
+    toastDemoErr: (m) => `Failed to load starter pack: ${m}`,
     menuClearAll: 'Clear Entire Library',
     bulkSelected: (sel, vis) => `${sel} / ${vis} selected`,
     btnBulkSelectAll: 'Select All',
@@ -379,12 +384,17 @@ export const UI_STRINGS = {
     toastNoDemoToRemove: '当前图库中没有内置冰块示例',
     toastRemoveDemoFail: (m) => `移除内置示例失败：${m}`,
     menuRecoverOrphans: '找回孤立图片',
-    toastRecoverResult: (n, skipped) =>
+    toastRecoverResult: (n, skipped, healthy = true, rebuilt = false) =>
       n > 0
-        ? `✓ 已捞回 ${n} 张孤立图片到待打标队列${skipped > 0 ? `（跳过 ${skipped} 个无效文件）` : ''}`
+        ? `✓ 已${rebuilt ? '重建索引并捞回' : '捞回'} ${n} 张孤立图片到待打标队列${skipped > 0 ? `（跳过 ${skipped} 个无效文件）` : ''}${healthy === false ? '（仍有残留问题，可运行 CLI doctor --repair 清理）' : ''}`
         : skipped > 0
           ? `未发现可恢复的有效图片（跳过 ${skipped} 个损坏/非图文件）`
-          : '✓ 图库很健康，未发现孤立图片',
+          : healthy === false
+            ? '未发现新的可恢复孤立图，但图库仍有残留异常（可运行 CLI doctor --repair）'
+            : '✓ 图库很健康，未发现孤立图片',
+    toastIndexWarning: '⚠ 图库索引损坏：请点右上角图包菜单「找回孤立图片」从磁盘原图一键重建。',
+    toastDemoAlreadyLoaded: (d) => `这 ${d} 张内置冰块示例已经在你的图库里了`,
+    toastDemoErr: (m) => `载入内置示例失败：${m}`,
     menuClearAll: '清空全部图库',
     bulkSelected: (sel, vis) => `已选 ${sel} / ${vis} 张`,
     btnBulkSelectAll: '全选当前',

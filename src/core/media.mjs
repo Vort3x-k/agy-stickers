@@ -50,6 +50,7 @@ function parseWebpHeader(buf) {
   let width = 0;
   let height = 0;
   let animated = false;
+  let hasImagePayload = false;
 
   while (pos + 8 <= limit) {
     const fourCC = buf.toString('ascii', pos, pos + 4);
@@ -62,28 +63,39 @@ function parseWebpHeader(buf) {
       animated = Boolean(buf[pos + 8] & 0x02);
       width = 1 + (buf[pos + 12] | (buf[pos + 13] << 8) | (buf[pos + 14] << 16));
       height = 1 + (buf[pos + 15] | (buf[pos + 16] << 8) | (buf[pos + 17] << 16));
-      break;
-    }
-    if (fourCC === 'VP8 ') {
+    } else if (fourCC === 'VP8 ') {
       if (chunkSize < 10) throw new Error('Invalid WebP VP8 chunk size');
       const isKeyFrame = (buf[pos + 8] & 0x01) === 0;
       if (!isKeyFrame || buf[pos + 11] !== 0x9d || buf[pos + 12] !== 0x01 || buf[pos + 13] !== 0x2a) {
         throw new Error('Invalid WebP VP8 keyframe header');
       }
-      width = buf.readUInt16LE(pos + 14) & 0x3fff;
-      height = buf.readUInt16LE(pos + 16) & 0x3fff;
+      if (!width || !height) {
+        width = buf.readUInt16LE(pos + 14) & 0x3fff;
+        height = buf.readUInt16LE(pos + 16) & 0x3fff;
+      }
+      hasImagePayload = true;
       break;
-    }
-    if (fourCC === 'VP8L') {
+    } else if (fourCC === 'VP8L') {
       if (chunkSize < 5 || buf[pos + 8] !== 0x2f) {
         throw new Error('Invalid WebP VP8L header');
       }
       const bits = buf.readUInt32LE(pos + 9);
-      width = (bits & 0x3fff) + 1;
-      height = ((bits >> 14) & 0x3fff) + 1;
+      if (!width || !height) {
+        width = (bits & 0x3fff) + 1;
+        height = ((bits >> 14) & 0x3fff) + 1;
+      }
+      hasImagePayload = true;
       break;
+    } else if (fourCC === 'ANMF') {
+      if (chunkSize < 16) throw new Error('Invalid WebP ANMF chunk size');
+      hasImagePayload = true;
+      if (width > 0 && height > 0) break;
     }
     pos += 8 + chunkSize + (chunkSize & 1);
+  }
+
+  if (!hasImagePayload) {
+    throw new Error('WebP container missing image payload');
   }
 
   if (

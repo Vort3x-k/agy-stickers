@@ -74,14 +74,12 @@
     "release": "node scripts/build.mjs && node scripts/release.mjs",
     "prepublishOnly": "npm run build && npm test"
   },
-  "dependencies": {
+  "devDependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.1",
+    "esbuild": "^0.25.0",
     "fflate": "^0.8.2",
     "jpeg-js": "^0.4.4",
     "omggif": "^1.0.10",
     "pngjs": "^7.0.0"
-  },
-  "devDependencies": {
-    "esbuild": "^0.25.0"
   }
 }

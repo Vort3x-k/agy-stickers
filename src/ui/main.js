@@ -37,7 +37,10 @@ const deletingIds = new Set();
 const manualVisitedIds = new Set();
 let drawerBusy = false;
 let bulkDeleteBusy = false;
-let starterRemoveBusy = false;
+let libraryMutationBusy = false;
+let prefSeq = 0;
+const pendingPrefKeys = new Map();
+let prefWriteChain = Promise.resolve();
 let suppressCtxScrollCloseUntil = 0;
 let suppressNextClickUntil = 0;
 let ctxAnchorCoords = { x: 8, y: 8 };
@@ -79,7 +82,7 @@ function schedulePendingLiveSync() {
 async function executeRefreshOnce({ silent = false } = {}) {
   const sc = await callTool('ui_list');
   if (!sc) return false;
-  const nextSig = `${sc.updatedAt || ''}|${(sc.stickers || []).length}|${sc.stats?.pendingTag || 0}|${sc.stats?.annotated || 0}|${sc.stats?.starterCount || 0}|${sc.prefs?.lang || ''}|${sc.prefs?.aiCooldownLevel || ''}|${sc.usageSummary?.coolingCount || 0}|${sc.usageSummary?.mutedCount || 0}|${sc.usageSummary?.globalTau || 0}|${sc.usageSummary?.coolingSig || ''}`;
+  const nextSig = `${sc.updatedAt || ''}|${(sc.stickers || []).length}|${sc.stats?.pendingTag || 0}|${sc.stats?.annotated || 0}|${sc.stats?.starterCount || 0}|${sc.prefs?.lang || ''}|${sc.prefs?.surface || ''}|${sc.prefs?.density || ''}|${sc.prefs?.bubbleSize || ''}|${sc.prefs?.sortBy || ''}|${sc.prefs?.aiCooldownLevel || ''}|${sc.usageSummary?.coolingCount || 0}|${sc.usageSummary?.mutedCount || 0}|${sc.usageSummary?.globalTau || 0}|${sc.usageSummary?.coolingSig || ''}|${sc.indexError || ''}`;
   if (silent && nextSig === lastSyncSig) return false;
   lastSyncSig = nextSig;
   state.stickers = sc.stickers || [];
@@ -92,11 +95,24 @@ async function executeRefreshOnce({ silent = false } = {}) {
   }
   if (sc.byokEnv) state.byokEnv = { ...state.byokEnv, ...sc.byokEnv };
   if (sc.prefs) {
-    state.prefs = { ...state.prefs, ...sc.prefs };
+    const mergedPrefs = { ...state.prefs, ...sc.prefs };
+    for (const k of pendingPrefKeys.keys()) {
+      if (own(state.prefs, k) !== undefined) mergedPrefs[k] = state.prefs[k];
+    }
+    state.prefs = mergedPrefs;
     applyPrefsToDom();
   }
-  if (state.tab === 'pending' && !(state.stats.pendingTag > 0)) state.tab = 'all';
+  if (
+    state.stats.total === 0 ||
+    (state.tab === 'pending' && !(state.stats.pendingTag > 0)) ||
+    (state.tab === 'gif' && !(state.stats.animated > 0)) ||
+    (state.tab === 'pinned' && !(state.stats.pinned > 0)) ||
+    (state.tab === 'annotated' && !(state.stats.annotated > 0))
+  ) {
+    state.tab = 'all';
+  }
   renderAll();
+  if (sc.indexError && !silent) showToast(t().toastIndexWarning, 4500);
   schedulePendingLiveSync();
   return true;
 }
@@ -280,14 +296,45 @@ function applyPrefsToDom() {
   applyStaticLocaleText();
 }
 
-async function persistPrefs(partial) {
-  state.prefs = { ...state.prefs, ...partial };
+function persistPrefs(partial) {
+  const entries = Object.entries(partial || {});
+  if (entries.length === 0) return Promise.resolve();
+  const myTokens = new Map();
+  for (const [k, v] of entries) {
+    const tok = ++prefSeq;
+    pendingPrefKeys.set(k, tok);
+    myTokens.set(k, tok);
+    state.prefs = { ...state.prefs, [k]: v };
+  }
   applyPrefsToDom();
   renderAll();
-  try {
-    await callTool('ui_save_prefs', partial);
-    if (partial.aiCooldownLevel) await refreshLibrary({ silent: true });
-  } catch {}
+
+  prefWriteChain = prefWriteChain
+    .catch(() => {})
+    .then(async () => {
+      try {
+        const sc = await callTool('ui_save_prefs', partial);
+        if (sc?.prefs) {
+          const reconciled = { ...state.prefs };
+          for (const [k, tok] of myTokens) {
+            if (pendingPrefKeys.get(k) === tok) {
+              pendingPrefKeys.delete(k);
+              if (own(sc.prefs, k) !== undefined) reconciled[k] = sc.prefs[k];
+            }
+          }
+          state.prefs = reconciled;
+          applyPrefsToDom();
+        } else {
+          for (const [k, tok] of myTokens) if (pendingPrefKeys.get(k) === tok) pendingPrefKeys.delete(k);
+        }
+        if (partial.aiCooldownLevel) await refreshLibrary({ silent: true });
+      } catch (err) {
+        for (const [k, tok] of myTokens) if (pendingPrefKeys.get(k) === tok) pendingPrefKeys.delete(k);
+        showToast(t().toastSaveFail(err?.message || 'save prefs failed'), 3000);
+        try { await refreshLibrary({ silent: false }); } catch {}
+      }
+    });
+  return prefWriteChain;
 }
 
 function filteredStickers() {
@@ -1001,8 +1048,18 @@ function openBulkContextCard(anchorSticker, clientX, clientY) {
 function renderAll() {
   mediaLoader.clearPending();
   const validIds = new Set(state.stickers.map((s) => s.id));
-  for (const id of Array.from(state.selectedIds)) if (!validIds.has(id)) state.selectedIds.delete(id);
+  let prunedSelected = false;
+  for (const id of Array.from(state.selectedIds)) {
+    if (!validIds.has(id)) {
+      state.selectedIds.delete(id);
+      prunedSelected = true;
+    }
+  }
+  if (prunedSelected) clearBulkConfirm();
   if (state.stickers.length === 0 && (state.selectedIds.size > 0 || state.clearAllPrompt)) clearSelection({ syncDom: false });
+  if (state.editingId && !validIds.has(state.editingId) && !drawerBusy) {
+    closeDrawer({ force: true });
+  }
   if (state.ctxStickerId === '__bulk__') {
     if (state.selectedIds.size < 2) {
       closeContextCard();
@@ -1381,61 +1438,99 @@ async function saveDrawer(goNext = false) {
   }
 }
 
+function setLibraryMutationBusy(flag) {
+  libraryMutationBusy = Boolean(flag);
+  for (const id of ['btnStarterRemove', 'btnMenuRemoveDemo', 'btnMenuDemo', 'btnLoadDemo', 'btnMenuRecoverOrphans']) {
+    const btn = $(id);
+    if (btn) btn.disabled = libraryMutationBusy;
+  }
+}
+
 async function loadDemoPack() {
+  if (libraryMutationBusy || bulkDeleteBusy) return;
+  setLibraryMutationBusy(true);
+  const L = t();
   try {
     const sc = await callTool('ui_load_demo_pack', { lang: activeLang() });
-    if ((sc?.added || 0) > 0) {
+    const added = Number(sc?.added || 0);
+    const dups = Number(sc?.duplicates || 0);
+    const errs = Array.isArray(sc?.errors) ? sc.errors : [];
+    if (added > 0) {
       state.starterBannerDismissed = false;
       try { localStorage.removeItem('agy-stickers-starter-banner-hidden'); } catch {}
     }
     await refreshLibrary();
-    showToast(t().toastDemoOk(sc?.added || 0));
+    if (added === 0 && errs.length > 0) {
+      showToast(L.toastDemoErr(errs[0]), 3600);
+    } else if (added === 0 && dups > 0) {
+      showToast(L.toastDemoAlreadyLoaded(dups), 2600);
+    } else {
+      showToast(L.toastDemoOk(added));
+    }
   } catch (err) {
-    showToast(err.message, 3000);
+    showToast(L.toastDemoErr(err.message), 3200);
+  } finally {
+    setLibraryMutationBusy(false);
   }
 }
 
 async function removeDemoPack() {
-  if (starterRemoveBusy) return;
+  if (libraryMutationBusy || bulkDeleteBusy) return;
   const L = t();
-  if ((state.stats.starterCount || 0) === 0) {
-    return void showToast(L.toastNoDemoToRemove, 2400);
-  }
-  starterRemoveBusy = true;
-  const btn = $('btnStarterRemove');
-  if (btn) btn.disabled = true;
+  setLibraryMutationBusy(true);
   try {
     const sc = await callTool('ui_remove_demo_pack', {});
-    for (const id of sc?.deletedIds || []) {
+    const deletedSet = new Set(sc?.deletedIds || []);
+    let shrankSelection = false;
+    for (const id of deletedSet) {
       state.mediaCache.delete(id);
-      state.selectedIds.delete(id);
+      if (state.selectedIds.delete(id)) shrankSelection = true;
     }
-    if (state.ctxStickerId && (sc?.deletedIds || []).includes(state.ctxStickerId)) closeContextCard();
-    if (state.selectedIds.size === 0) clearSelection({ syncDom: false });
+    if (shrankSelection) clearBulkConfirm();
+    if (state.ctxStickerId && deletedSet.has(state.ctxStickerId)) closeContextCard();
+    if (state.editingId && deletedSet.has(state.editingId) && !drawerBusy) closeDrawer({ force: true });
+    const remainingTotal = Number(sc?.stats?.total ?? 0);
+    if (remainingTotal === 0) {
+      clearSelection({ syncDom: false });
+      state.tab = 'all';
+    } else {
+      if (state.selectedIds.size === 0 && !state.clearAllPrompt) clearSelection({ syncDom: false });
+      if (
+        (state.tab === 'gif' && !(sc?.stats?.animated > 0)) ||
+        (state.tab === 'pinned' && !(sc?.stats?.pinned > 0)) ||
+        (state.tab === 'pending' && !(sc?.stats?.pendingTag > 0)) ||
+        (state.tab === 'annotated' && !(sc?.stats?.annotated > 0))
+      ) {
+        state.tab = 'all';
+      }
+    }
     const count = Number(sc?.removedCount || 0);
-    if (state.category && !sc?.stats?.categories?.[state.category]) state.category = '';
+    if (state.category && !own(sc?.stats?.categories, state.category)) state.category = '';
     await refreshLibrary();
     showToast(count > 0 ? L.toastRemovedDemo(count) : L.toastNoDemoToRemove, 3200);
   } catch (err) {
     showToast(L.toastRemoveDemoFail(err.message), 3200);
   } finally {
-    starterRemoveBusy = false;
-    if (btn) btn.disabled = false;
+    setLibraryMutationBusy(false);
   }
 }
 
 async function recoverOrphanImages() {
+  if (libraryMutationBusy || bulkDeleteBusy) return;
+  setLibraryMutationBusy(true);
   try {
     const sc = await callTool('ui_recover_orphans', {});
     await refreshLibrary();
-    showToast(t().toastRecoverResult(sc?.recovered || 0, sc?.skipped || 0), 3200);
+    showToast(t().toastRecoverResult(sc?.recovered || 0, sc?.skipped || 0, sc?.healthy, Boolean(sc?.rebuiltIndex)), 3600);
   } catch (err) {
-    showToast(err.message, 3000);
+    showToast(err.message, 3200);
+  } finally {
+    setLibraryMutationBusy(false);
   }
 }
 
 async function runBulkDelete(clearAll) {
-  if (bulkDeleteBusy) return;
+  if (bulkDeleteBusy || libraryMutationBusy) return;
   const ids = Array.from(state.selectedIds);
   if (!clearAll && ids.length === 0) return;
   if (clearAll && state.stickers.length === 0) return;
@@ -1446,6 +1541,7 @@ async function runBulkDelete(clearAll) {
   }
   clearBulkConfirm();
   bulkDeleteBusy = true;
+  setLibraryMutationBusy(true);
   const delBtn = $('btnBulkDelete');
   const clrBtn = $('btnBulkClearAll');
   if (delBtn) delBtn.disabled = true;
@@ -1457,12 +1553,15 @@ async function runBulkDelete(clearAll) {
       state.mediaCache.clear();
       state.category = '';
       state.tab = 'all';
+      if (state.editingId && !drawerBusy) closeDrawer({ force: true });
       clearSelection({ syncDom: false });
     } else {
-      for (const id of sc?.deletedIds || ids) {
+      const deletedSet = new Set(sc?.deletedIds || ids);
+      for (const id of deletedSet) {
         state.mediaCache.delete(id);
         state.selectedIds.delete(id);
       }
+      if (state.editingId && deletedSet.has(state.editingId) && !drawerBusy) closeDrawer({ force: true });
       if (state.selectedIds.size === 0) clearSelection({ syncDom: false });
     }
     const count = sc?.deletedCount ?? (clearAll ? state.stickers.length : ids.length);
@@ -1472,6 +1571,7 @@ async function runBulkDelete(clearAll) {
     showToast(L.toastDeleteFail(err.message), 3200);
   } finally {
     bulkDeleteBusy = false;
+    setLibraryMutationBusy(false);
     renderBulkBar(state.renderedItems);
   }
 }
@@ -2177,4 +2277,8 @@ state.canMessage = Boolean(caps.message);
 state.canUpdateContext = Boolean(caps.updateModelContext);
 applyPrefsToDom();
 
-await refreshLibrary();
+try {
+  await refreshLibrary();
+} catch (err) {
+  showToast(err?.message || t().toastIndexWarning, 4500);
+}

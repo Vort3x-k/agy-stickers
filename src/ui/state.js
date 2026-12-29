@@ -12,7 +12,7 @@ export const state = {
   starterBannerDismissed: (() => {
     try { return localStorage.getItem('agy-stickers-starter-banner-hidden') === '1'; } catch { return false; }
   })(),
-  prefs: { surface: 'auto', density: 'cozy', clickMode: 'attach', lang: 'auto', sortBy: 'newest', autoTagGuided: false, aiCooldownLevel: 'balanced' },
+  prefs: { surface: 'auto', density: 'cozy', bubbleSize: 'medium', clickMode: 'attach', lang: 'auto', sortBy: 'newest', autoTagGuided: false, aiCooldownLevel: 'balanced' },
   usageSummary: { coolingCount: 0, mutedCount: 0, globalTau: 0, coolingSig: '' },
   systemLang: readNavigatorLang().toLowerCase().startsWith('zh') ? 'zh' : 'en',
   byokEnv: { detectedEnvKeys: [] },

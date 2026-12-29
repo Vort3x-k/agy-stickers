@@ -390,8 +390,13 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       medium: Object.freeze({ ai: 136, solo: 112, row: 88, inline: 48 }),
       large: Object.freeze({ ai: 168, solo: 140, row: 108, inline: 56 }),
     });
+    let hasAppliedBubbleSize = false;
+    let activeBubbleSize = 'medium';
     function applyBubbleSize(sizeKey) {
-      const k = sizeKey === 'small' || sizeKey === 'large' ? sizeKey : 'medium';
+      const norm = String(sizeKey || '').trim().toLowerCase();
+      const k = norm === 'small' || norm === 'large' ? norm : 'medium';
+      activeBubbleSize = k;
+      hasAppliedBubbleSize = true;
       const p = BUBBLE_SIZE_PRESETS[k];
       const rootStyle = document.documentElement?.style;
       if (!rootStyle || typeof rootStyle.setProperty !== 'function') return;
@@ -401,16 +406,19 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
       rootStyle.setProperty('--agy-stk-inline', p.inline + 'px');
     }
 
+    let refreshSeq = 0;
     async function refreshList() {
       if (!isAlive()) return false;
+      const mySeq = ++refreshSeq;
       try {
         const [list, prefs] = await Promise.all([
           transport.list(),
           transport.prefs().catch(() => null),
         ]);
-        if (!isAlive()) return false;
+        if (!isAlive() || mySeq !== refreshSeq) return false;
         if (!Array.isArray(list)) return false;
-        if (prefs && typeof prefs === 'object') {
+        const prefsOk = Boolean(prefs && typeof prefs === 'object');
+        if (prefsOk) {
           if (typeof prefs.lang === 'string') {
             prefLang = prefs.lang === 'zh' || prefs.lang === 'en' ? prefs.lang : 'auto';
           }
@@ -419,8 +427,8 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
             prefs.customAliases && typeof prefs.customAliases === 'object' && !Array.isArray(prefs.customAliases)
               ? prefs.customAliases
               : {};
-        } else {
-          applyBubbleSize('medium');
+        } else if (!hasAppliedBubbleSize) {
+          applyBubbleSize(activeBubbleSize);
         }
         syncOverlayLocale();
         for (const s of list) {
@@ -442,7 +450,7 @@ export function buildOverlayKernelScript({ mode = 'ipc', baseUrl = '', token = '
         scanUserBubbles(document);
         if (isOpen) renderGrid();
         if (suggestResult) renderSuggestionDock();
-        return true;
+        return prefsOk;
       } catch {
         return false;
       }

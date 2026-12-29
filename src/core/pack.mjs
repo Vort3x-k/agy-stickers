@@ -10,6 +10,7 @@ import {
   detectImageFormat,
   sanitizeLore,
   sha256Hex,
+  withFileLockSync,
 } from './store.mjs';
 import { isValidAiPolicy, normalizeAiPolicy } from './usage.mjs';
 import { inspectImage } from './media.mjs';
@@ -143,6 +144,7 @@ export function buildDedupIndexFromStore(
 ) {
   const existing = store.listAll({ fresh: true });
   const fps = includePerceptual ? store.readFingerprints() : {};
+  const newlyComputedFps = {};
   let fpsUpgraded = false;
   const idx = new DedupIndex([], thresholds);
 
@@ -159,6 +161,7 @@ export function buildDedupIndexFromStore(
         if (meta.fingerprint) {
           fp = meta.fingerprint;
           fps[s.hash] = fp;
+          newlyComputedFps[s.hash] = fp;
           fpsUpgraded = true;
         }
       } catch {}
@@ -177,7 +180,20 @@ export function buildDedupIndexFromStore(
   }
 
   if (fpsUpgraded) {
-    try { store.writeFingerprints(fps); } catch {}
+    try {
+      withFileLockSync(store.lockPath, () => {
+        const liveHashes = new Set(store.listAll({ fresh: true }).map((s) => s.hash).filter(Boolean));
+        const freshFps = store.readFingerprints();
+        let changed = false;
+        for (const [h, fp] of Object.entries(newlyComputedFps)) {
+          if (liveHashes.has(h) && !freshFps[h]) {
+            freshFps[h] = fp;
+            changed = true;
+          }
+        }
+        if (changed) store.writeFingerprints(freshFps);
+      });
+    } catch {}
   }
   return idx;
 }

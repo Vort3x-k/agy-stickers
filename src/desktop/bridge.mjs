@@ -19,7 +19,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
     const mediaDir = path.join(dataDir, 'media');
     const MIME = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 
-    let libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, valid: false };
+    let libCache = { mtimeMs: -1, size: -1, ino: -1, ctimeMs: -1, list: [], prefs: {}, valid: false };
     const mediaLru = new Map();
     let mediaLruBytes = 0;
     const MAX_LRU_BYTES = 48 * 1024 * 1024;
@@ -28,7 +28,15 @@ export function buildMainBridgeSnippet({ dataDir }) {
     function ensureLibraryCache() {
       try {
         const st = fs.statSync(indexPath);
-        if (libCache.valid && libCache.mtimeMs === st.mtimeMs && libCache.size === st.size) return libCache;
+        if (
+          libCache.valid &&
+          libCache.mtimeMs === st.mtimeMs &&
+          libCache.size === st.size &&
+          libCache.ino === st.ino &&
+          libCache.ctimeMs === st.ctimeMs
+        ) {
+          return libCache;
+        }
         const doc = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
         if (!doc || typeof doc !== 'object' || !Array.isArray(doc.stickers)) {
           return libCache.valid ? libCache : null;
@@ -55,11 +63,11 @@ export function buildMainBridgeSnippet({ dataDir }) {
               ? rawPrefs.customAliases
               : {},
         };
-        libCache = { mtimeMs: st.mtimeMs, size: st.size, list, prefs, valid: true };
+        libCache = { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, ctimeMs: st.ctimeMs, list, prefs, valid: true };
         return libCache;
       } catch (err) {
         if (err && err.code === 'ENOENT') {
-          libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, valid: true };
+          libCache = { mtimeMs: -1, size: -1, ino: -1, ctimeMs: -1, list: [], prefs: {}, valid: true };
           return libCache;
         }
         return libCache.valid ? libCache : null;
@@ -200,7 +208,7 @@ export function buildMainBridgeSnippet({ dataDir }) {
       // Resilient stat watcher survives dataDir recreation & atomic rename across all OSes
       try {
         fs.watchFile(indexPath, { interval: 2000, persistent: false }, (curr, prev) => {
-          if (curr.mtimeMs !== prev.mtimeMs || curr.size !== prev.size) {
+          if (curr.mtimeMs !== prev.mtimeMs || curr.size !== prev.size || curr.ino !== prev.ino || curr.ctimeMs !== prev.ctimeMs) {
             if (!dirWatcher) attachDirWatcher();
             broadcastChange();
           }

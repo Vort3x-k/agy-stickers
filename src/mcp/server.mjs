@@ -16,7 +16,6 @@ import {
   MAX_PACK_BYTES,
   StickerStore,
   atomicWriteFileSync,
-  getBundledStarterHashes,
   mergeBilingualKeywords,
   resolveDataDir,
   sanitizeKeywords,
@@ -385,8 +384,23 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
     } catch {}
   }
 
-  let cachedStarterHashes = null;
-  const getStarterHashes = () => (cachedStarterHashes ||= getBundledStarterHashes(root));
+  function safeGetPrefs() {
+    try {
+      return store.getPrefs();
+    } catch {
+      return {
+        surface: 'auto',
+        density: 'cozy',
+        bubbleSize: 'medium',
+        clickMode: 'attach',
+        lang: 'auto',
+        sortBy: 'newest',
+        autoTagGuided: false,
+        aiCooldownLevel: 'balanced',
+        customAliases: {},
+      };
+    }
+  }
 
   const activeControllers = new Map();
   const preparedBatchSnapshots = new Map();
@@ -555,7 +569,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
   function resolveEffectiveLang(explicit) {
     if (explicit && explicit !== 'auto') return detectSystemLang(explicit);
-    const prefLang = store.getPrefs().lang;
+    const prefLang = safeGetPrefs().lang;
     return detectSystemLang(prefLang && prefLang !== 'auto' ? prefLang : undefined);
   }
 
@@ -583,10 +597,19 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
   function invokeTool(toolName, args = {}, options = {}) {
     switch (toolName) {
       case 'open_studio': {
-        const stats = store.stats();
+        let stats;
+        let indexError = '';
+        try {
+          stats = store.stats();
+        } catch (err) {
+          indexError = err?.message || String(err);
+          stats = { total: 0, animated: 0, annotated: 0, pendingTag: 0, pinned: 0, starterCount: 0, categories: {} };
+        }
         return okRes(
-          { stats, categories: DEFAULT_CATEGORIES, dataDir: store.dataDir },
-          `Opened AGY Stickers Studio (${stats.total} stickers, ${stats.animated} GIFs, ${stats.pendingTag} pending tags).`,
+          { stats, categories: DEFAULT_CATEGORIES, dataDir: store.dataDir, ...(indexError ? { indexError } : {}) },
+          indexError
+            ? `Opened AGY Stickers Studio (index warning: ${indexError} — use Recover Orphan Images to rebuild).`
+            : `Opened AGY Stickers Studio (${stats.total} stickers, ${stats.animated} GIFs, ${stats.pendingTag} pending tags).`,
         );
       }
 
@@ -1015,23 +1038,27 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
 
       // ── App-only UI handlers ──
       case 'ui_list': {
-        const allRaw = store.listAll();
-        const prefs = store.getPrefs();
+        let allRaw = [];
+        let prefs = safeGetPrefs();
+        let stats = { total: 0, animated: 0, annotated: 0, pendingTag: 0, pinned: 0, starterCount: 0, categories: {} };
+        let updatedAt = '';
+        let indexError = '';
+        try {
+          allRaw = store.listAll();
+          prefs = store.getPrefs();
+          stats = store.stats();
+          updatedAt = store.readIndex().updatedAt || '';
+        } catch (err) {
+          indexError = err?.message || String(err);
+        }
         const usageState = readUsageState(store.dataDir);
         const poolSize = Math.max(1, allRaw.filter(isEligibleForAi).length);
         const cooldownLevel = normalizeCooldownLevel(prefs.aiCooldownLevel);
         let coolingCount = 0;
         let mutedCount = 0;
-        let starterCount = 0;
         const coolingTokens = [];
-        const bundledHashes = getStarterHashes();
         const stickers = allRaw.map((s) => {
           const detail = store.toPublicDetail(s);
-          const isStarterSticker = Boolean(
-            s.isStarter || (typeof s.hash === 'string' && bundledHashes.has(s.hash.toLowerCase())),
-          );
-          if (isStarterSticker) starterCount++;
-          detail.isStarter = isStarterSticker;
           const cd = summarizeStickerCooldown(s.id, usageState, { poolSize, cooldownLevel });
           if (cd.cooling) coolingCount++;
           if (cd.muted) mutedCount++;
@@ -1046,22 +1073,23 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         return okRes(
           {
             stickers,
-            stats: { ...store.stats(), starterCount },
+            stats,
             prefs,
+            ...(indexError ? { indexError } : {}),
             usageSummary: {
               coolingCount,
               mutedCount,
               globalTau: Number(usageState.globalTau) || 0,
               coolingSig,
             },
-            updatedAt: store.readIndex().updatedAt || '',
+            updatedAt,
             systemLang: detectSystemLang(),
             categories: Array.from(new Set([...DEFAULT_CATEGORIES, ...allRaw.map((s) => s.category).filter(Boolean)])),
             categoryMap: CATEGORY_MAP.map(({ key, en, zh }) => ({ key, en, zh })),
             byokEnv: getStandardByokEnvStatus(),
             dataDir: store.dataDir,
           },
-          `${stickers.length} stickers`,
+          indexError ? `Index warning: ${indexError}` : `${stickers.length} stickers`,
         );
       }
 
@@ -1330,33 +1358,57 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         return jsonRes(exportStickerPack(store));
 
       case 'ui_load_demo_pack': {
-        const demoManifestPath = path.join(root, 'assets', 'demo-pack', 'manifest.json');
+        const demoDir = path.join(root, 'assets', 'demo-pack');
+        const demoManifestPath = path.join(demoDir, 'manifest.json');
         if (!fs.existsSync(demoManifestPath)) throw new Error('Bundled demo pack manifest not found');
         const targetLang = resolveEffectiveLang(args.lang);
         const doc = JSON.parse(fs.readFileSync(demoManifestPath, 'utf8'));
+        const entries = Array.isArray(doc?.stickers) ? doc.stickers : [];
         const staged = [];
-        for (const item of doc.stickers || []) {
-          const imgPath = path.join(root, 'assets', 'demo-pack', item.file);
-          if (!fs.existsSync(imgPath)) continue;
-          const buf = fs.readFileSync(imgPath);
-          staged.push({
-            name: targetLang === 'en' && item.name_en ? item.name_en : item.name,
-            category: item.category,
-            keywords: mergeBilingualKeywords(
-              targetLang === 'en' ? item.keywords_en : item.keywords,
-              targetLang === 'en' ? item.keywords : item.keywords_en,
-            ),
-            buffer: buf,
-            meta: inspectImage(buf, { includeFingerprint: true }),
-            annotated: false,
-            pendingTag: false,
-            isStarter: true,
-            dedupeByHash: true,
-            autoRename: true,
-          });
+        const loadErrors = [];
+        for (const item of entries) {
+          const relFile = typeof item?.file === 'string' ? item.file.trim() : '';
+          if (!relFile) continue;
+          const imgPath = path.resolve(demoDir, relFile);
+          const rel = path.relative(demoDir, imgPath);
+          if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+            loadErrors.push(`Invalid demo asset path: ${relFile}`);
+            continue;
+          }
+          let st;
+          try { st = fs.lstatSync(imgPath); } catch { st = null; }
+          if (!st || !st.isFile() || st.isSymbolicLink()) continue;
+          try {
+            const buf = fs.readFileSync(imgPath);
+            staged.push({
+              name: targetLang === 'en' && item.name_en ? item.name_en : item.name,
+              category: item.category,
+              keywords: mergeBilingualKeywords(
+                targetLang === 'en' ? item.keywords_en : item.keywords,
+                targetLang === 'en' ? item.keywords : item.keywords_en,
+              ),
+              buffer: buf,
+              meta: inspectImage(buf, { includeFingerprint: true }),
+              annotated: false,
+              pendingTag: false,
+              isStarter: true,
+              dedupeByHash: true,
+              autoRename: true,
+            });
+          } catch (err) {
+            loadErrors.push(`${relFile}: ${err?.message || err}`);
+          }
         }
         const batchRes = store.addStickersBatch(staged);
-        return jsonRes({ added: batchRes.added.length, duplicates: batchRes.duplicates.length, stats: store.stats() });
+        const allErrors = [...loadErrors, ...(batchRes.errors || [])];
+        return jsonRes({
+          added: batchRes.added.length,
+          ...(batchRes.repaired > 0 ? { repaired: batchRes.repaired } : {}),
+          duplicates: batchRes.duplicates.length,
+          ...(allErrors.length > 0 ? { errors: allErrors } : {}),
+          ...(batchRes.warnings?.length > 0 ? { warnings: batchRes.warnings } : {}),
+          stats: store.stats(),
+        });
       }
 
       case 'ui_remove_demo_pack': {
@@ -1426,7 +1478,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
       }
       if (method === 'notifications/initialized' || method === 'ping') return ok({});
       if (method === 'tools/list') {
-        const uiTitle = detectSystemLang(store.getPrefs().lang) === 'zh' ? '个人表情库' : 'AGY Stickers';
+        const uiTitle = detectSystemLang(safeGetPrefs().lang) === 'zh' ? '个人表情库' : 'AGY Stickers';
         const localizedTools = TOOLS.map((tool) => {
           const base = tool.annotations ? { ...tool, annotations: { ...tool.annotations } } : { ...tool };
           return tool.name !== 'open_studio'
@@ -1447,7 +1499,7 @@ export function createMcpHandler({ dataDir, pluginRoot, seedStarter = true, fetc
         return ok({ tools: localizedTools });
       }
       if (method === 'resources/list') {
-        const uiTitle = detectSystemLang(store.getPrefs().lang) === 'zh' ? '个人表情库' : 'AGY Stickers Studio';
+        const uiTitle = detectSystemLang(safeGetPrefs().lang) === 'zh' ? '个人表情库' : 'AGY Stickers Studio';
         return ok({
           resources: [
             {

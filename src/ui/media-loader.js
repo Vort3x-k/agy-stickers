@@ -43,8 +43,15 @@ export function createMediaLoader(callTool) {
       callTool('ui_media_batch', { ids })
         .then((sc) => {
           const map = sc?.items || {};
+          const liveIds = new Set(state.stickers.map((s) => s.id));
           for (const id of ids) {
-            if (!map[id]) continue;
+            if (!map[id] || !liveIds.has(id)) continue;
+            if (state.mediaCache.has(id)) state.mediaCache.delete(id);
+            while (state.mediaCache.size >= 512) {
+              const oldest = state.mediaCache.keys().next().value;
+              if (oldest === undefined) break;
+              state.mediaCache.delete(oldest);
+            }
             state.mediaCache.set(id, map[id]);
             applyMediaUrlToDom(id, map[id], inflightTargets.get(id) || []);
           }

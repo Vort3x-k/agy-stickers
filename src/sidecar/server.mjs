@@ -136,7 +136,7 @@ export class SidecarController {
     this.baseUrl = '';
     this.pollTimer = null;
 
-    this._libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, sig: '0:0', valid: false };
+    this._libCache = { mtimeMs: -1, size: -1, ino: -1, ctimeMs: -1, list: [], prefs: {}, sig: '0:0:0', valid: false };
     this._mediaLru = new Map();
     this._mediaLruBytes = 0;
   }
@@ -144,7 +144,13 @@ export class SidecarController {
   _ensureLibraryCache() {
     try {
       const st = fs.statSync(this.indexPath);
-      if (this._libCache.valid && this._libCache.mtimeMs === st.mtimeMs && this._libCache.size === st.size) {
+      if (
+        this._libCache.valid &&
+        this._libCache.mtimeMs === st.mtimeMs &&
+        this._libCache.size === st.size &&
+        this._libCache.ino === st.ino &&
+        this._libCache.ctimeMs === st.ctimeMs
+      ) {
         return this._libCache;
       }
       const doc = JSON.parse(fs.readFileSync(this.indexPath, 'utf8'));
@@ -173,11 +179,21 @@ export class SidecarController {
             ? rawPrefs.customAliases
             : {},
       };
-      this._libCache = { mtimeMs: st.mtimeMs, size: st.size, list, prefs, sig: `${st.mtimeMs}:${st.size}`, valid: true };
+      const updatedAt = typeof doc.updatedAt === 'string' ? doc.updatedAt : '';
+      this._libCache = {
+        mtimeMs: st.mtimeMs,
+        size: st.size,
+        ino: st.ino,
+        ctimeMs: st.ctimeMs,
+        list,
+        prefs,
+        sig: `${st.mtimeMs}:${st.size}:${st.ino}:${updatedAt}`,
+        valid: true,
+      };
       return this._libCache;
     } catch (err) {
       if (err?.code === 'ENOENT') {
-        this._libCache = { mtimeMs: -1, size: -1, list: [], prefs: {}, sig: '0:0', valid: true };
+        this._libCache = { mtimeMs: -1, size: -1, ino: -1, ctimeMs: -1, list: [], prefs: {}, sig: '0:0:0', valid: true };
         return this._libCache;
       }
       return this._libCache.valid ? this._libCache : null;

@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`npm` Package & `npx agy-stickers` CLI Readiness**: Configured `bin` (`agy-stickers` -> `dist/cli.mjs`), a strict `files` whitelist matching the release archive layout, and `prepublishOnly` build + test verification so users can install or run CLI tools via `npx agy-stickers` once published.
 
 ### Changed
-- **Test Coverage & Demo-Pack Verification**: Updated store, hook, MCP, media, pack, ToolAnnotations, and cross-platform E2E tests for pre-installed bilingual animated starters and `ui_remove_demo_pack` / `ui_recover_orphans`, and added `test/v140-features.test.mjs`. Expanded the automated test suite to **152 tests** (`151` passed, `1` POSIX-specific skip on Windows) across 5-way CI.
+- **Test Coverage & Demo-Pack Verification**: Updated store, hook, MCP, media, pack, ToolAnnotations, and cross-platform E2E tests for pre-installed bilingual animated starters and `ui_remove_demo_pack` / `ui_recover_orphans`, and added `test/v140-features.test.mjs` covering provenance isolation, swapped-hash and renamed-media recovery, corrupted-index Studio fallback, Hook epoch monotonicity, and zero-dependency `npm` packaging. Expanded the automated test suite to **154 tests** (`153` passed, `1` POSIX-specific skip on Windows) across 5-way CI.
 
 ## [1.3.1] - 2026-12-29
 
