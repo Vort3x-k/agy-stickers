@@ -1,7 +1,7 @@
 {
   "name": "agy-stickers",
   "version": "1.4.0",
-  "description": "Local-first bidirectional meme & GIF chat MCP App (EN/ZH) for Google Antigravity: zero-token AI meme replies with anti-repeat rotation, Studio sidebar with sheet splitting, 4-stage dedup, Fast/Precision 16-in-1 vision tagging, and optional Alt+E / semantic suggest.",
+  "description": "100% local bidirectional meme & GIF MCP App (EN/ZH) for Google Antigravity: 0-token AI Agent replies, 16 CC0 animated GIFs, Alt+E & semantic suggest, sheet splitter, 4-stage dedup, 16-in-1 vision tagging, zero-patch Sidecar & S/M/L sizing.",
   "author": "Vort3x",
   "type": "module",
   "license": "MIT",

@@ -52,7 +52,7 @@ npx agy-stickers doctor --recover   # Recover orphan images or rebuild a damaged
 npx agy-stickers uninstall          # Remove plugin while keeping local memes
 ```
 
-Pass `--interactive` to `uninstall` to revert an active ASAR patch interactively, or `--purge` to delete local data as well. After install, enable **AGY Stickers** in Antigravity's Plugins Manager, open **AGY Stickers** from the sidebar `+` menu, and drag your meme folder in (toggle English / Chinese anytime from the topbar `🌐` button).
+Pass `--interactive` to `uninstall` to revert an active ASAR patch interactively, or `--purge` to delete local data as well.
 
 ### Option 2: Download ZIP & Double-Click (No Command Line)
 
@@ -61,7 +61,8 @@ Pass `--interactive` to `uninstall` to revert an active ASAR patch interactively
    - **Windows**: double-click `install.bat`
    - **macOS / Linux**: run `./install.sh` (or `sh install.sh`)
 3. The wizard installs the **100% zero-modification official core plugin** first, then asks whether to enable the optional inline composer UI (`Alt+E` popup sticker picker + semantic type-to-suggest autocomplete + full-speed animated GIF user bubbles). Enter `Y` for both, or `N` to stay strictly unmodified.
-4. Enable **AGY Stickers** in Antigravity's Plugins Manager, open **AGY Stickers** from the sidebar `+` menu, and drag your own meme folder straight in (toggle English / Chinese anytime from the topbar `🌐` button).
+
+After installing via Option 1 or Option 2, enable **AGY Stickers** in Antigravity's Plugins Manager, open **AGY Stickers** from the sidebar `+` menu, and drag your meme folder straight in (toggle English / Chinese anytime from the topbar `🌐` button).
 
 ### Option 3: Let Antigravity Install It for You
 

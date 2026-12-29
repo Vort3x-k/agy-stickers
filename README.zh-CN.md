@@ -52,7 +52,7 @@ npx agy-stickers doctor --recover   # 捞回漏掉的孤立图片或重建损坏
 npx agy-stickers uninstall          # 卸载插件，默认保留本机图库
 ```
 
-如果启用了可选 ASAR 补丁，卸载时加 `--interactive` 可按向导无损还原；若想连同删除本机图库可加 `--purge`。装好后在 Antigravity 插件管理启用 **AGY Stickers**，从侧边栏 `+` 打开 **个人表情库**，把表情包文件夹拖进去即可开始使用（顶栏 `🌐` 按钮随时切换中文 / English）。
+如果启用了可选 ASAR 补丁，卸载时加 `--interactive` 可按向导无损还原；若想连同删除本机图库可加 `--purge`。
 
 ### 方式二：下载解压，双击装完（免敲命令）
 
@@ -61,7 +61,8 @@ npx agy-stickers uninstall          # 卸载插件，默认保留本机图库
    - **Windows**：直接双击 `install.bat`
    - **macOS / Linux**：终端执行 `./install.sh`（或 `sh install.sh`）
 3. 安装向导会先装好 **100% 零修改的官方核心插件**，再询问是否顺带开启可选的输入框交互增强（`Alt+E` 快捷弹窗选图 + 打字语义联想 + 原速 GIF 聊天气泡）：输入 `Y` 回车全套配齐，输入 `N` 保持纯官方零改包。
-4. 在 Antigravity 插件管理确认启用 **AGY Stickers**，从侧边栏 `+` 打开 **AGY Stickers**，把你的表情包文件夹**整个拖进去**就能开始斗图（顶栏 `🌐` 按钮随时切换中文 / English）。
+
+无论选方式一还是方式二，装完后在 Antigravity 插件管理启用 **AGY Stickers**，从侧边栏 `+` 打开 **AGY Stickers / 个人表情库**，把你的表情包文件夹拖进去即可开始斗图（顶栏 `🌐` 按钮随时切换中文 / English）。
 
 ### 方式三：懒人一键法——直接复制发给 Antigravity，让 AI 帮你装
 
