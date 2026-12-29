@@ -11,6 +11,7 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -21,11 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
         node: [20, 22]
         exclude:
-          # Keep 5-way cross-OS coverage while avoiding GitHub macOS runner queue timeouts
-          - os: macos-latest
+          # Keep 5-way cross-OS coverage; macos-15-intel avoids GitHub ARM64 runner queue timeouts
+          - os: macos-15-intel
             node: 20
     runs-on: ${{ matrix.os }}
     steps:
