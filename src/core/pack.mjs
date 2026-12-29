@@ -302,7 +302,8 @@ export function safeUnzipLimited(
     const normName = safeZipRelPath(rawName);
     const isJunk = isZipJunkEntry(normName);
     if (!isJunk && ++entryCount > maxEntries) throw new Error(`Too many entries in pack (limit ${MAX_PACK_COUNT})`);
-    const perEntryLimit = normName === 'manifest.json' ? Math.min(maxEntryBytes, 4 * 1024 * 1024) : maxEntryBytes;
+    const isManifest = normName === 'manifest.json' || normName.endsWith('/manifest.json');
+    const perEntryLimit = isManifest ? Math.min(maxEntryBytes, 4 * 1024 * 1024) : maxEntryBytes;
     if (typeof file.originalSize === 'number' && file.originalSize >= 0) {
       if (file.originalSize > perEntryLimit) throw new Error(`${normName} exceeds per-image size limit`);
       declaredTotal += file.originalSize;
@@ -336,6 +337,29 @@ export function safeUnzipLimited(
   return entries;
 }
 
+function readPackManifest(entries) {
+  if (Object.hasOwn(entries, 'manifest.json')) {
+    return { prefix: '', parsed: JSON.parse(strFromU8(entries['manifest.json'])) };
+  }
+
+  // Re-zipping an extracted folder adds a common prefix. Keep mixed archives and
+  // unrelated manifests on the plain-image import path.
+  const paths = Object.keys(entries);
+  const manifests = paths.filter((p) => p.endsWith('/manifest.json'));
+  if (manifests.length !== 1) return null;
+  const [manifestPath] = manifests;
+  const prefix = path.posix.dirname(manifestPath) + '/';
+  if (!paths.every((p) => p.startsWith(prefix))) return null;
+
+  let parsed;
+  try {
+    parsed = JSON.parse(strFromU8(entries[manifestPath]));
+  } catch {
+    return null;
+  }
+  return parsed?.format === PACK_FORMAT ? { prefix, parsed } : null;
+}
+
 export function importStickerPack(store, zipBuffer, { dedupePerceptual = false } = {}) {
   if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length === 0) throw new Error('Pack archive is empty');
   if (zipBuffer.length > MAX_PACK_BYTES) {
@@ -346,8 +370,9 @@ export function importStickerPack(store, zipBuffer, { dedupePerceptual = false }
   const cleanField = (v) => String(v || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
   const errors = [];
   let sourceItems = [];
-  if (Object.hasOwn(entries, 'manifest.json')) {
-    const parsed = JSON.parse(strFromU8(entries['manifest.json']));
+  const manifest = readPackManifest(entries);
+  if (manifest) {
+    const { prefix, parsed } = manifest;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.stickers)) {
       throw new Error('Invalid pack manifest: stickers must be an array');
     }
@@ -360,7 +385,7 @@ export function importStickerPack(store, zipBuffer, { dedupePerceptual = false }
         continue;
       }
       sourceItems.push({
-        rel: safeZipRelPath(item.file),
+        rel: prefix + safeZipRelPath(item.file),
         name: cleanField(item.name),
         category: cleanField(item.category) || '日常反应',
         keywords: cleanField(item.keywords),

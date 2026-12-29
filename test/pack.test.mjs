@@ -40,6 +40,62 @@ test('importLocalFolder stages untagged stickers, dedups, and ZIP pack roundtrip
   }
 });
 
+test('re-zipping an exported folder preserves sticker metadata and manual-only policy', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-wrapped-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const source = new StickerStore(path.join(tmp, 'source'));
+  const fields = {
+    name: '收到', category: '开心大笑', keywords: '确认 收到', lore: '仅回复熟人',
+    aiPolicy: 'manual_only', annotated: true, pendingTag: false,
+  };
+  source.addSticker({ ...fields, buffer: fs.readFileSync(path.join(DEMO_DIR, 'demo_ok.png')) });
+  const exported = safeUnzipLimited(fs.readFileSync(exportStickerPack(source).path));
+  const wrapped = Buffer.from(zipSync({
+    '我的表情': exported,
+    '__MACOSX/._我的表情': strToU8('ignored'),
+  }));
+
+  const dest = new StickerStore(path.join(tmp, 'dest'));
+  const result = importStickerPack(dest, wrapped);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.added, 1);
+  const [sticker] = dest.listAll();
+  for (const [key, value] of Object.entries(fields)) assert.equal(sticker[key], value, key);
+  assert.equal(result.pendingTag, 0);
+  assert.equal(importStickerPack(dest, wrapped).skippedExact, 1);
+});
+
+test('nested manifests do not take over unrelated or mixed plain-image ZIPs', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-plain-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const image = fs.readFileSync(path.join(DEMO_DIR, 'demo_ok.png'));
+  const other = Buffer.from(zipSync({
+    'photos/manifest.json': strToU8(JSON.stringify({ format: 'other', stickers: [] })),
+    'photos/ok.png': image,
+  }));
+  const plain = importStickerPack(new StickerStore(path.join(tmp, 'other')), other);
+  assert.equal(plain.added, 1);
+  assert.equal(plain.pendingTag, 1);
+
+  const mixed = Buffer.from(zipSync({
+    'pack/manifest.json': strToU8(JSON.stringify({ format: 'agy-stickers/1', stickers: [] })),
+    'pack/ok.png': image,
+    'party.gif': fs.readFileSync(path.join(DEMO_DIR, 'demo_party.gif')),
+  }));
+  assert.equal(importStickerPack(new StickerStore(path.join(tmp, 'mixed')), mixed).added, 2);
+});
+
+test('a recognized wrapped pack uses the same manifest validation as a root pack', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stk-invalid-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const store = new StickerStore(tmp);
+  const invalid = strToU8(JSON.stringify({ format: 'agy-stickers/1', stickers: null }));
+  for (const prefix of ['', 'backup/pack/']) {
+    const bytes = Buffer.from(zipSync({ [prefix + 'manifest.json']: invalid }));
+    assert.throws(() => importStickerPack(store, bytes), /stickers must be an array/);
+  }
+});
+
 test('safeUnzipLimited aborts oversized ZIP bombs and path-traversal entries before exhausting memory', () => {
   const bigZip = Buffer.from(
     zipSync({ 'media/bomb.png': new Uint8Array(64 * 1024).fill(65) }, { level: 9 }),
