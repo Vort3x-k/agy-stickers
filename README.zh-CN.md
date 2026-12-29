@@ -9,6 +9,7 @@
   </p>
   <p>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=%E4%B8%8B%E8%BD%BD%E6%9C%80%E6%96%B0%E7%89%88" alt="下载最新版 Release" /></a>
+    <a href="https://www.npmjs.com/package/agy-stickers"><img src="https://img.shields.io/npm/v/agy-stickers?style=flat-square&logo=npm&logoColor=white&color=CB3837&label=npm" alt="npm 最新版本" /></a>
     <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=5-way%20CI" alt="5 路跨平台 CI 状态" /></a>
     <img src="https://img.shields.io/badge/Tests-154%20suite-10B981?style=flat-square" alt="154 项自动化测试" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
@@ -27,7 +28,7 @@
 
 # AGY Stickers
 
-**AGY Stickers** 是专为 **Google Antigravity** 打造的纯本地**双向斗图与个人表情包 MCP App**（MIT 开源，纯 Node.js `20+`）。**AI 会按语境自动用你的私藏表情回复你**（静默 Hook 直出，**0 图片 Token、0 工具调用卡**，支持防复读轮换与单图频率控制），**你也可以用 `Alt+E` 弹窗或中英打字语义联想发原速 GIF 回怼**。
+**AGY Stickers** 是专为 **Google Antigravity** 打造的纯本地**双向斗图与个人表情包 MCP App**（MIT 开源，纯 Node.js `20+`，0 运行时依赖）。**AI 会按语境自动用你的私藏表情回复你**（静默 Hook 直出，**0 图片 Token、0 工具调用卡**，支持防复读轮换与单图频率控制），**你也可以用 `Alt+E` 弹窗或中英打字语义联想发原速 GIF 回怼**。
 
 直接拖入或 `Ctrl+V` 粘贴本地文件夹、ZIP 图包、无后缀图片缓存或**多格合集大图**，自动完成**合集切图**、**四级像素去重**与**快速 / 精准双档 16 合 1 免 Key 识图**（每图约 `66.5` 图片 / `118.5` 输入 Token，另支持 BYOK / 本地 Ollama / 纯手工，新装即预装 **16 张中英双语打标就绪的原创小冰块动态 GIF** 且支持图库一键清除）。采用**纯官方零改客户端核心**与可选桌面增强解耦设计（支持**零改包 Sidecar + CDP** 或 **SHA-256 可逆 ASAR**，支持聊天贴图小 / 中 / 大尺寸切换），配备 `doctor --repair` / `--recover` 图库自愈与孤立图捞回、**154 项测试 5 路 Win/Mac/Linux CI** 与中英双语实时切换。
 
@@ -35,7 +36,25 @@
 
 前置要求：已安装支持 MCP Apps 的 Antigravity 桌面端，以及 Node.js `20+`。
 
-### 方式一：下载解压，双击装完（最省事，推荐）
+### 方式一：`npx` 一行零依赖安装（推荐，官方 npm）
+
+前置需要 Node.js `20+`，直接从官方 npm 包 [`agy-stickers`](https://www.npmjs.com/package/agy-stickers) 拉起（**0 运行时依赖**，无需手动下载解压）：
+
+```bash
+# 交互安装向导（先装纯官方零修改核心，再询问是否开启可选桌面增强）
+npx agy-stickers install --interactive
+
+# 静默安装纯核心插件（不改任何客户端文件）
+npx agy-stickers install
+
+# 常用维护命令
+npx agy-stickers doctor --recover   # 捞回漏掉的孤立图片或重建损坏索引
+npx agy-stickers uninstall          # 卸载插件，默认保留本机图库
+```
+
+如果启用了可选 ASAR 补丁，卸载时加 `--interactive` 可按向导无损还原；若想连同删除本机图库可加 `--purge`。装好后在 Antigravity 插件管理启用 **AGY Stickers**，从侧边栏 `+` 打开 **个人表情库**，把表情包文件夹拖进去即可开始使用（顶栏 `🌐` 按钮随时切换中文 / English）。
+
+### 方式二：下载解压，双击装完（免敲命令）
 
 1. 点这里直接下载最新预打包压缩包（免 `npm install`）：**[前往 Latest Release 下载 `agy-stickers-v*.zip` / `agy-stickers.tar.gz`](https://github.com/Vort3x-k/agy-stickers/releases/latest)**
 2. 解压后运行对应系统的一键脚本：
@@ -44,12 +63,12 @@
 3. 安装向导会先装好 **100% 零修改的官方核心插件**，再询问是否顺带开启可选的输入框交互增强（`Alt+E` 快捷弹窗选图 + 打字语义联想 + 原速 GIF 聊天气泡）：输入 `Y` 回车全套配齐，输入 `N` 保持纯官方零改包。
 4. 在 Antigravity 插件管理确认启用 **AGY Stickers**，从侧边栏 `+` 打开 **AGY Stickers**，把你的表情包文件夹**整个拖进去**就能开始斗图（顶栏 `🌐` 按钮随时切换中文 / English）。
 
-### 方式二：懒人一键法——直接复制发给 Antigravity，让 AI 帮你装
+### 方式三：懒人一键法——直接复制发给 Antigravity，让 AI 帮你装
 
-把下面这段话直接发给 Antigravity，它会自动帮你下包并执行安装向导：
+把下面这段话直接发给 Antigravity，它会自动帮你安装：
 
 ```text
-请帮我安装 GitHub 开源表情包插件 Vort3x-k/agy-stickers（从 https://github.com/Vort3x-k/agy-stickers/releases/latest 下载最新压缩包或克隆源码构建，并运行安装脚本安装到本机 Antigravity），装好后告诉我怎么从侧边栏打开并导入我的本地表情包文件夹。
+请帮我安装开源表情包插件 Vort3x-k/agy-stickers（运行 npx agy-stickers install 或从 https://github.com/Vort3x-k/agy-stickers/releases/latest 下载最新压缩包并运行安装脚本安装到本机 Antigravity），装好后告诉我怎么从侧边栏打开并导入我的本地表情包文件夹。
 ```
 
 <details>
@@ -69,11 +88,9 @@ node dist/cli.mjs install --interactive
 
 双击 `uninstall.bat`（Windows）或执行 `./uninstall.sh`（macOS / Linux）。向导会按字节无损还原可选桌面补丁（若已启用），并询问是否连同删除 `~/.gemini/antigravity/plugin_data/agy-stickers/` 里的本机图库（默认直接回车保留个人表情包；想彻底清空零残留请输入 `Y` 或加 `--purge`）。
 
-**常用命令行（脚本/CI 静默装、单独开关桌面轨道、图库体检与孤立图找回，亦支持 `npx agy-stickers`）：**
+**进阶命令行（单独开关桌面轨道与图库体检；在任意目录可将 `node dist/cli.mjs` 替换为 `npx agy-stickers`）：**
 
 ```bash
-npx agy-stickers install --interactive                                   # 通过 npm 一行拉起安装向导（Node 20+）
-node dist/cli.mjs install                                                # 静默安装纯核心插件
 node dist/cli.mjs desktop install|uninstall|status                       # ASAR 本地补丁轨道
 node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status  # 零改包 Sidecar + CDP 轨道
 node dist/cli.mjs doctor [--repair] [--recover]                          # 图库健康体检、备份修复与孤立图捞回

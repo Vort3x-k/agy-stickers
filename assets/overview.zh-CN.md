@@ -39,8 +39,11 @@ node dist/cli.mjs desktop sidecar-enable  # 启用零修改 Sidecar + CDP 通道
 
 Windows 双击插件目录下的 `uninstall.bat`（macOS / Linux 运行 `./uninstall.sh`）即可干净卸载，默认保留你的个人图库。
 
+在任意目录（需 Node.js `20+`，0 运行时依赖）也可直接用 `npx agy-stickers` 运行同名命令，例如：`npx agy-stickers install --interactive`、`npx agy-stickers doctor --recover`、`npx agy-stickers uninstall`。
+
 ## 相关链接
 
 - [GitHub 仓库（源码与更新日志）](https://github.com/Vort3x-k/agy-stickers)
+- [npm 官方包（`agy-stickers`）](https://www.npmjs.com/package/agy-stickers)
 - [最新安装包下载（Releases）](https://github.com/Vort3x-k/agy-stickers/releases/latest)
 - [中文完整文档（README.zh-CN）](https://github.com/Vort3x-k/agy-stickers/blob/main/README.zh-CN.md)

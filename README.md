@@ -9,6 +9,7 @@
   </p>
   <p>
     <a href="https://github.com/Vort3x-k/agy-stickers/releases/latest"><img src="https://img.shields.io/github/v/release/Vort3x-k/agy-stickers?style=flat-square&color=F25C3B&label=Download%20Latest" alt="Download Latest Release" /></a>
+    <a href="https://www.npmjs.com/package/agy-stickers"><img src="https://img.shields.io/npm/v/agy-stickers?style=flat-square&logo=npm&logoColor=white&color=CB3837&label=npm" alt="npm package version" /></a>
     <a href="https://github.com/Vort3x-k/agy-stickers/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vort3x-k/agy-stickers/ci.yml?branch=main&style=flat-square&label=5-way%20CI" alt="5-way Cross-Platform CI Status" /></a>
     <img src="https://img.shields.io/badge/Tests-154%20suite-10B981?style=flat-square" alt="154 Automated Tests" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F25C3B?style=flat-square" alt="MIT License" /></a>
@@ -27,7 +28,7 @@
 
 # AGY Stickers
 
-**AGY Stickers** brings **bidirectional meme & GIF chat** to **Google Antigravity** using your own local collection (MIT, pure Node.js `20+`, 100% local). **AI replies with your personal memes automatically** via a silent hook at **0 image tokens and 0 tool cards** (with anti-repeat rotation and frequency controls), while **you fire back full-speed animated GIFs** through an optional `Alt+E` popup picker or WeChat-style EN/ZH semantic type-to-suggest.
+**AGY Stickers** brings **bidirectional meme & GIF chat** to **Google Antigravity** using your own local collection (MIT, pure Node.js `20+`, 0 runtime deps, 100% local). **AI replies with your personal memes automatically** via a silent hook at **0 image tokens and 0 tool cards** (with anti-repeat rotation and frequency controls), while **you fire back full-speed animated GIFs** through an optional `Alt+E` popup picker or WeChat-style EN/ZH semantic type-to-suggest.
 
 Drop in or `Ctrl+V` paste folders, ZIP packs, extensionless image caches, or **multi-sticker sheets** for **built-in sheet splitting**, **4-stage pixel dedup**, and **Fast / Precision 16-in-1 no-key vision tagging** (`~66.5` image / `~118.5` input tokens per sticker; plus BYOK, local Ollama, manual queue, and **16 pre-installed bilingual animated CC0 ice-cube GIFs** with 1-click removal). Ships with a **zero-modification official core plugin** decoupled from optional desktop bubbles (**zero-patch Sidecar + CDP** or **SHA-256 reversible ASAR**, with Small / Medium / Large chat sizing), `doctor --repair` / `--recover`, **154 tests across 5-way Win/Mac/Linux CI**, and live EN/ZH switching.
 
@@ -35,7 +36,25 @@ Drop in or `Ctrl+V` paste folders, ZIP packs, extensionless image caches, or **m
 
 Prerequisites: Antigravity Desktop (with MCP Apps support) and Node.js `20+`.
 
-### Option 1: Download ZIP & Double-Click (Recommended, No `npm install`)
+### Option 1: One-Line Install via npm (`npx`, Recommended, 0 Runtime Dependencies)
+
+Requires Node.js `20+` and installs straight from the official [`agy-stickers`](https://www.npmjs.com/package/agy-stickers) npm package (`0` runtime dependencies):
+
+```bash
+# Interactive wizard (core plugin first, then optional desktop UI)
+npx agy-stickers install --interactive
+
+# Silent core-only install (zero client file changes)
+npx agy-stickers install
+
+# Common maintenance commands
+npx agy-stickers doctor --recover   # Recover orphan images or rebuild a damaged index
+npx agy-stickers uninstall          # Remove plugin while keeping local memes
+```
+
+Pass `--interactive` to `uninstall` to revert an active ASAR patch interactively, or `--purge` to delete local data as well. After install, enable **AGY Stickers** in Antigravity's Plugins Manager, open **AGY Stickers** from the sidebar `+` menu, and drag your meme folder in (toggle English / Chinese anytime from the topbar `🌐` button).
+
+### Option 2: Download ZIP & Double-Click (No Command Line)
 
 1. Download the latest pre-bundled archive directly: **[Download Latest Release (`agy-stickers-v*.zip` / `agy-stickers.tar.gz`)](https://github.com/Vort3x-k/agy-stickers/releases/latest)**
 2. Unzip it and run the installer for your OS:
@@ -44,12 +63,12 @@ Prerequisites: Antigravity Desktop (with MCP Apps support) and Node.js `20+`.
 3. The wizard installs the **100% zero-modification official core plugin** first, then asks whether to enable the optional inline composer UI (`Alt+E` popup sticker picker + semantic type-to-suggest autocomplete + full-speed animated GIF user bubbles). Enter `Y` for both, or `N` to stay strictly unmodified.
 4. Enable **AGY Stickers** in Antigravity's Plugins Manager, open **AGY Stickers** from the sidebar `+` menu, and drag your own meme folder straight in (toggle English / Chinese anytime from the topbar `🌐` button).
 
-### Option 2: Let Antigravity Install It for You
+### Option 3: Let Antigravity Install It for You
 
-Paste this prompt straight into Antigravity so your agent downloads and installs the plugin for you:
+Paste this prompt straight into Antigravity so your agent installs the plugin for you:
 
 ```text
-Please install the open-source personal meme & sticker plugin Vort3x-k/agy-stickers from GitHub (download the latest Release ZIP from https://github.com/Vort3x-k/agy-stickers/releases/latest or build from source, and run its installer for Antigravity), then tell me how to open Sticker Studio and import my local meme folder.
+Please install the open-source personal meme & sticker plugin Vort3x-k/agy-stickers (run npx agy-stickers install or download the latest Release ZIP from https://github.com/Vort3x-k/agy-stickers/releases/latest and run its installer for Antigravity), then tell me how to open Sticker Studio and import my local meme folder.
 ```
 
 <details>
@@ -69,11 +88,9 @@ node dist/cli.mjs install --interactive
 
 Double-click `uninstall.bat` (Windows) or run `./uninstall.sh` (macOS / Linux). The wizard restores `app.asar` byte-for-byte if the optional desktop patch is active, then asks whether to delete `~/.gemini/antigravity/plugin_data/agy-stickers/` (defaults to keeping your local memes on Enter; enter `Y` or pass `--purge` for a full wipe).
 
-**Useful CLI commands (headless install, desktop channels, library repair & recovery, or via `npx agy-stickers`):**
+**Advanced CLI commands (desktop channels & diagnostics; replace `node dist/cli.mjs` with `npx agy-stickers` from any directory):**
 
 ```bash
-npx agy-stickers install --interactive                                   # One-line install via npm (Node 20+)
-node dist/cli.mjs install                                                # Silent core-only install
 node dist/cli.mjs desktop install|uninstall|status                       # ASAR local patch channel
 node dist/cli.mjs desktop sidecar-enable|sidecar-disable|sidecar-status  # Zero-patch Sidecar + CDP channel
 node dist/cli.mjs doctor [--repair] [--recover]                          # Audit, backup-first repair & orphan recovery

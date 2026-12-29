@@ -39,8 +39,11 @@ node dist/cli.mjs desktop sidecar-enable  # Enable zero-patch Sidecar + CDP mode
 
 Run `uninstall.bat` (Windows) or `./uninstall.sh` (macOS / Linux) for a clean uninstall (defaults to keeping your personal meme library).
 
+From any directory with Node.js `20+` (0 runtime deps), you can also use `npx agy-stickers` directly (for example: `npx agy-stickers install --interactive`, `npx agy-stickers doctor --recover`, or `npx agy-stickers uninstall`).
+
 ## Resources
 
 - [GitHub Repository & Full Documentation](https://github.com/Vort3x-k/agy-stickers)
+- [npm Package (`agy-stickers`)](https://www.npmjs.com/package/agy-stickers)
 - [Download Latest Release](https://github.com/Vort3x-k/agy-stickers/releases/latest)
 - [中文文档 (Simplified Chinese)](https://github.com/Vort3x-k/agy-stickers/blob/main/README.zh-CN.md)
