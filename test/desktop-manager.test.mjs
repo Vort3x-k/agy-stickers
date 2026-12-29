@@ -196,7 +196,7 @@ test('Stale cross-machine desktop-state.json falls back to local scan while expl
   }
 });
 
-test('parseTaskkillFailure, stopAntigravityWindows, and elevation error diagnostics handle tree kill, not-found, and access-denied', () => {
+test('parseTaskkillFailure, stopAntigravityWindows, and elevation error diagnostics handle process kill, not-found, and access-denied', () => {
   const enDenied = parseTaskkillFailure({
     status: 1,
     stderr: 'ERROR: The process with PID 4242 could not be terminated.\r\nReason: Access is denied.',
@@ -245,7 +245,7 @@ test('parseTaskkillFailure, stopAntigravityWindows, and elevation error diagnost
   assert.equal(called, false);
   assert.equal(nonWin.notFound, true);
 
-  // Verify /f /t /im Antigravity.exe + stdio: 'pipe' + silent not-found handling
+  // Verify /f /im Antigravity.exe (no /t so child terminals/tasks are never killed) + stdio: 'pipe' + silent not-found handling
   const calls = [];
   let sleeps = 0;
   const nfRes = stopAntigravityWindows({
@@ -265,7 +265,7 @@ test('parseTaskkillFailure, stopAntigravityWindows, and elevation error diagnost
   assert.equal(sleeps, 0, 'Not-found should return immediately without polling');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].cmd, 'taskkill');
-  assert.deepEqual(calls[0].args, ['/f', '/t', '/im', 'Antigravity.exe']);
+  assert.deepEqual(calls[0].args, ['/f', '/im', 'Antigravity.exe']);
   assert.equal(calls[0].opts.stdio, 'pipe');
   assert.equal(calls[0].opts.windowsHide, true);
 

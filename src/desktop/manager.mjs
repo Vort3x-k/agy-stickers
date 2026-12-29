@@ -139,7 +139,7 @@ export function stopAntigravityWindows({
   if (platform !== 'win32') return { accessDenied: false, notFound: true, output: '' };
   let killInfo = { accessDenied: false, notFound: false, output: '' };
   try {
-    const out = execFn('taskkill', ['/f', '/t', '/im', 'Antigravity.exe'], {
+    const out = execFn('taskkill', ['/f', '/im', 'Antigravity.exe'], {
       stdio: 'pipe',
       windowsHide: true,
     });
