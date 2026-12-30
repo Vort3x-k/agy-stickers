@@ -101,6 +101,21 @@ node dist/cli.mjs doctor [--repair] [--recover]                          # Audit
 
 ## See It in Action
 
+### v1.4.0 Real-Capture Highlight: 0-Tool Replies, Inline Suggest, Sheet Splitter & Marquee Select
+
+Captured directly in native Antigravity Desktop: zero-tool cat & dog GIF replies, code-silent WeChat-style inline suggestions, draggable `2×3` sticker-sheet splitting, and 60fps marquee multi-select:
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/4853b790-1654-45d5-892e-975850d2af74" alt="AGY Stickers v1.4.0 real-capture highlight: zero-tool replies, inline suggest, sheet splitting, and marquee multi-select" width="92%" />
+</p>
+
+<details>
+<summary>Expand: Full 82s v1.4.0 Real-Capture Promo Video with Audio (Click to Play)</summary>
+
+https://github.com/user-attachments/assets/3d46e446-2e22-4a1e-8eff-5cc88b3330c9
+
+</details>
+
 ### WeChat-Style Inline Suggest & 0-Image-Token Instant Replies
 
 With the optional Desktop UI enhancement enabled, typing keywords opens an inline reaction picker above the composer (`↓` to pick, `Enter` to append, `Shift+Enter` to replace text and send; stays quiet inside code blocks and URLs), user bubbles animate full-speed GIFs, and an `Alt+E` picker sits next to `+`. AI replies render directly from local links via the silent hook with 0 tool cards and 0 image tokens:
@@ -132,13 +147,6 @@ Built as a sidebar MCP App on `@modelcontextprotocol/ext-apps` with 4 themes (in
 <p align="center">
   <img src="https://github.com/user-attachments/assets/d461560c-a0d9-4688-b94d-7b6e7be66675" alt="Dual-theme Studio, bulk multi-select, and live English/Chinese toggle demo" width="92%" />
 </p>
-
-<details>
-<summary>Expand: Full End-to-End Video Walkthrough (Click to Play)</summary>
-
-https://github.com/user-attachments/assets/d0a1c88c-85a3-4399-aae1-4cb4a28f0aeb
-
-</details>
 
 ## Import & Tag Your Own Memes
 

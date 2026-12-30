@@ -101,6 +101,21 @@ node dist/cli.mjs doctor [--repair] [--recover]                          # 图�
 
 ## 实机效果一眼看懂
 
+### v1.4.0 实机高光：零工具秒回、微信联想、合集切图与 60fps 拉框多选
+
+原生 Antigravity 桌面端实拍：AI 零工具秒回猫狗动图、写代码自动静默的微信同款语义联想、`2×3` 合集橙线拖拽一键拆图，以及独立大页 60fps 拉框批量多选：
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/4853b790-1654-45d5-892e-975850d2af74" alt="AGY Stickers v1.4.0 实机高光演示：零工具秒回、微信联想、合集切图与拉框多选" width="92%" />
+</p>
+
+<details>
+<summary>展开观看：完整 82 秒 v1.4.0 1080p 有声实机宣传片（点击播放）</summary>
+
+https://github.com/user-attachments/assets/3d46e446-2e22-4a1e-8eff-5cc88b3330c9
+
+</details>
+
 ### 微信同款打字联想，AI 聊天 0 图片 Token 秒斗图
 
 启用可选「桌面 UI 增强」后，打字输入关键词就像微信一样原地弹出表情包联想条（`↓` 选图、`Enter` 追加、`Shift+Enter` 直接替换发送，写代码或输入网址自动静默），聊天气泡原速播 GIF，底栏左侧解锁 `Alt+E` 快捷入口；AI 日常配图通过静默 Hook 本地直出，全程 0 工具卡片、0 图片 Token：
@@ -132,13 +147,6 @@ node dist/cli.mjs doctor [--repair] [--recover]                          # 图�
 <p align="center">
   <img src="https://github.com/user-attachments/assets/4bba1920-1d54-4e4b-90df-c236e50bb9f7" alt="双主题工作台、批量多选与中英双语瞬切演示" width="92%" />
 </p>
-
-<details>
-<summary>展开观看：完整端到端实机演示视频（点击播放）</summary>
-
-https://github.com/user-attachments/assets/82551db6-1f91-4540-999f-c3793e23be89
-
-</details>
 
 ## 导入你的表情包与识图打标
 
